@@ -84,7 +84,7 @@ E0 01 family members (`const.IOTBT_E0_PRODUCT_IDS`), chosen by advertised produc
 |---------|--------|--------|
 | 197 (0xC5) | Minetom / Aurelux string lights, also Surplife-app string lights (#126) | Confirmed on firmware 0x08 (flags2 0x2A) and firmware 43 (flags2 0x07) |
 | 100 (0x64) | Surplife-app Christmas string lights (PR #129) | Confirmed by direct writes |
-| 253 (0xFD) | Surplife Christmas tree star, IOTBTAF1 (#130) | Provisional since 2.0.1-beta27, awaiting a user test |
+| 253 (0xFD) | Surplife Christmas tree star, IOTBTAF1 (#130) | Confirmed on 2.0.1-beta27 (power, colour, brightness, 27 of 42 scenes). Scenes with fx >= 0x19 hidden since beta28 |
 
 Detection order: a manual `CONF_IOTBT_PROTOCOL` override (`telink` / `segment` / `v3`)
 wins, then the advertised product ID lists (`IOTBT_E0_PRODUCT_IDS`,

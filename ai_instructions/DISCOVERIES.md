@@ -793,3 +793,21 @@ before anything else. Product 253 was added provisionally in 2.0.1-beta27.
 
 Note the mode bytes are not uniform across the family: product 100 reports `0xA3`
 (solid) and `0x71` (scene). See `protocol_docs/10_device_specific.md`.
+
+### E0 01 products do not all have the same scene engines
+
+**Date**: 28 November 2026 (issue #130, 2.0.1-beta27 test)
+
+The 42 `E1 21` scene templates were captured from product 197, which has 22 animation
+engines (fx byte, byte 4 of the payload). The tree star (product 253) ran 27 of the 42.
+The 15 that failed are exactly the scenes with fx `0x19` or above; the star has the
+engines up to `0x16` only. The star accepts an unsupported fx and echoes it in byte 8 of
+its `EA 81` reply, so the state reply cannot tell you a scene failed: only the user's
+eyes can. When a new E0 01 product reports some scenes dead, sort the failures by fx byte
+before anything else. Unsupported scenes are hidden per product via
+`const.IOTBT_E0_HIDDEN_SCENES_BY_PRODUCT` (2.0.1-beta28).
+
+Also from the same log: dimming a running scene with the IR remote changes no byte of the
+`EA 81` reply, so scene brightness cannot be confirmed from notifications. Byte 3 of
+`E1 21` is wired to the brightness slider on the strength of the #126 capture notes and
+still needs a test by eye.
