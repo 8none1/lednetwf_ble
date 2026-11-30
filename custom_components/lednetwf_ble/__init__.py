@@ -173,9 +173,18 @@ async def async_options_updated(hass: HomeAssistant, entry: ConfigEntry) -> None
     device.set_disconnect_delay(new_delay)
 
     # Apply IOTBT protocol override (Telink vs segment)
+    old_override = device.iotbt_protocol_override
     device.set_iotbt_protocol_override(
         entry.options.get(CONF_IOTBT_PROTOCOL, IOTBT_PROTOCOL_AUTO)
     )
+    if device.iotbt_protocol_override != old_override:
+        # A family change alters the colour modes and effect list, which the
+        # light entity builds once at setup, so reload. The LED fields in this
+        # form were built for the old family; skip them rather than writing
+        # defaults to the device.
+        _LOGGER.info("IOTBT protocol changed, reloading entry %s", entry.entry_id)
+        hass.async_create_task(hass.config_entries.async_reload(entry.entry_id))
+        return
 
     device.default_transition = entry.options.get(CONF_DEFAULT_TRANSITION)
 
@@ -186,6 +195,12 @@ async def async_options_updated(hass: HomeAssistant, entry: ConfigEntry) -> None
     if device.is_iotbt_segment:
         # IOTBT segment lamps: only LEDs-per-segment and segment count apply,
         # written via the 0xE1 0x08 command (no LED type / colour order).
+        # Only write when the form carried LED fields and the device has
+        # reported its live values; otherwise the defaults (60 LEDs, 1 segment)
+        # would be committed with E0 14 on an unrelated options save.
+        if CONF_LED_COUNT not in entry.options or device._led_count is None:
+            _LOGGER.debug("IOTBT segment LED settings not known yet, not applying")
+            return
         new_led_count = entry.options.get(CONF_LED_COUNT, DEFAULT_LED_COUNT)
         new_segments = entry.options.get(CONF_SEGMENTS, DEFAULT_SEGMENTS)
 

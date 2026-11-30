@@ -811,3 +811,25 @@ Also from the same log: dimming a running scene with the IR remote changes no by
 `EA 81` reply, so scene brightness cannot be confirmed from notifications. Byte 3 of
 `E1 21` is wired to the brightness slider on the strength of the #126 capture notes and
 still needs a test by eye.
+
+### State replies lag commands; some adverts replay old states for minutes
+
+**Date**: 30 November 2026 (found while testing the issue #137 branch on Will's 0xA3 lights)
+
+Two separate sources of stale state, both fixed in 2.0.1-beta29 (`device.py`):
+
+1. **0x81 replies lag their command by 100-200 ms** (product 0xA3 and 0x1D). With
+   commands sent back to back, each reply describes a state the device has already left.
+   Applying it reverted the optimistic state, so the next colour went out at an old
+   brightness and the `73 00` sound-reactive exit was skipped because `_effect` had been
+   cleared. Fix: frames arriving within `STATE_SETTLE_SECONDS` (0.5 s) of the last
+   non-query command are held and only the newest is applied once commands stop. Query
+   replies are never held, because `query_state_and_wait` is waiting on them.
+2. **Adverts can carry old states long after a session.** A 0xA3 light left on and blue
+   was advertised as power OFF with two different older colours 52 s after disconnecting;
+   in another run the advert took about 5 minutes to reflect the new state. A time window
+   after disconnect does not work, the replays arrive whenever. Fix: once HA has talked to
+   the device, an advert whose parsed state was already seen is ignored as a replay; a
+   state not seen before (remote, app) applies. Known gap: the seen set is in memory, so
+   the first sighting of an old advert right after an HA restart is still applied (Will
+   accepted this on 30 Nov 2026).

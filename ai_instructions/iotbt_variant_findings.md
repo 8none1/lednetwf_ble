@@ -695,8 +695,8 @@ Full command and state layout: `protocol_docs/10_device_specific.md`, section
 
 - Parse the `EA 81` state reply (mode byte differs: `0x24`/`0x25` on 197 and 253,
   `0xA3`/`0x71` on 100).
-- Speed on a running `E1 21` scene. The speed byte position (byte 8) is confirmed but
-  not wired to the slider.
+- Speed on a running `E1 21` scene: byte 8 follows the slider (1-100 direct) since
+  2.0.1-beta29, unconfirmed by eye.
 - Brightness on a running `E1 21` scene: byte 3 follows the slider since 2.0.1-beta28,
   unconfirmed by eye. The `EA 81` reply does not reflect remote dimming. Asked on #130.
 - The 5 `EC 07` multi-colour presets.
