@@ -161,8 +161,10 @@ Transport is the standard wrapper with cmd_family 0x0A. Payloads (after the 8-by
 Brightness is the V byte of the colour tuple. The 42 scene payloads are stored verbatim
 (`protocol.IOTBT_E0_SCENES`) apart from byte 3, which the integration replaces with the
 requested brightness (`0x01`-`0x64`; the captures all have `0x64`). The #126 capture
-notes label byte 3 as overall brightness; the effect is not yet confirmed by eye. The
-speed slider does not alter a running scene yet. The speed byte position is confirmed: a tester on product 197 (firmware 43)
+notes label byte 3 as overall brightness; the effect is not yet confirmed by eye. Since
+2.0.1-beta29 byte 8 carries the speed slider value (`0x01`-`0x64`, higher is faster;
+the captures all have `0x50`), so moving the slider resends the scene at the new speed.
+The speed byte position is confirmed: a tester on product 197 (firmware 43)
 sent `E1 21` frames with different speed values, the state reply echoed each one, and
 `0xC8` (above the app's maximum of `0x64`) was accepted and visibly faster. The
 dir/opt1/opt2 bytes are still unconfirmed.

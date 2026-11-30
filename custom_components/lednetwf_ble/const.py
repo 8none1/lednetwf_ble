@@ -34,7 +34,11 @@ IOTBT_PROTOCOL_V3: Final = "v3"
 # colour_data_v3 / switch_led_v3 / protocol common2_0 in the vendor app's
 # ble_devices.json, and confirmed on hardware to ignore the Telink 0xE2 colour
 # command while accepting 0xE0 0x01. Source: PR #101.
-IOTBT_V3_PRODUCT_IDS: Final = frozenset({62})
+#
+# Product 134 (0x86): IOTBT549 Dazzle Bright Christmas tree (448 LEDs). Not in
+# the Surplife ble_devices.json. flags2 0x2C says segment, but the segment 0xE1
+# 0x03 colour does nothing while the v3 0xE0 0x01 colour works. Source: issue #137.
+IOTBT_V3_PRODUCT_IDS: Final = frozenset({62, 134})
 
 # Real product IDs (advertisement bytes 8-9) known to need the segment command
 # family (0xE1 0x03 colour, 0xE1 0x01 scenes). When the protocol override is
@@ -893,7 +897,7 @@ def get_effect_list(
 
     # Add sound reactive option for devices with built-in microphone (non-IOTBT)
     # IOTBT devices have specific music effects listed above instead
-    if has_builtin_mic and effect_type != EffectType.IOTBT:
+    if has_builtin_mic and effect_type not in _IOTBT_EFFECT_TYPES:
         effects.append("Sound Reactive")
 
     # Add candle mode option for devices that support it (0x54, 0x5B)
@@ -902,6 +906,12 @@ def get_effect_list(
 
     return effects
 
+
+# IOTBT families use their own music effects (0xE1 0x05); the generic
+# "Sound Reactive" (0x73) command does nothing on them.
+_IOTBT_EFFECT_TYPES: Final = frozenset(
+    {EffectType.IOTBT, EffectType.IOTBT_SEGMENT, EffectType.IOTBT_E0}
+)
 
 # Special marker for sound reactive mode (not a real effect ID)
 SOUND_REACTIVE_MARKER: Final = 0xFFFF
@@ -941,7 +951,8 @@ def get_effect_id(
         Returns CANDLE_MODE_MARKER (0xFFFE) for "Candle Mode" effect.
     """
     # Check for special modes first (not real effect IDs)
-    if effect_name == "Sound Reactive" and has_builtin_mic:
+    if (effect_name == "Sound Reactive" and has_builtin_mic
+            and effect_type not in _IOTBT_EFFECT_TYPES):
         return SOUND_REACTIVE_MARKER
     if effect_name == "Candle Mode" and has_candle_mode:
         return CANDLE_MODE_MARKER

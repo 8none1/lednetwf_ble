@@ -161,3 +161,66 @@ def test_set_white_sends_command_and_sets_mode():
     assert sent[0][-6] == 50  # 128/255 -> 50%
     assert device.white_mode is True
     assert device.rgb_color is None
+
+
+# IOTBT549, issue #137: product 0x0086 (134), flags2 0x2C (bit 0x08 set), but
+# the device needs v3 colour and v3 (0xE0 0x02) scenes. Advertised on 0x5A02.
+ADV_IOTBT549 = bytes.fromhex("5b070865f067c54900865008012c")
+SERVICE_UUID_5A02 = "00005a02-0000-1000-8000-00805f9b34fb"
+
+
+def test_iotbt549_auto_detects_as_v3():
+    device = make_device("IOTBT549")
+    device.update_from_advertisement({}, {SERVICE_UUID_5A02: ADV_IOTBT549})
+    assert device.is_iotbt_v3 is True
+    assert device.is_iotbt_segment is False
+    assert device.effect_type == EffectType.IOTBT
+
+
+def test_v3_override_drives_effect_type():
+    # An unlisted product with the flags2 bit set auto-detects as segment; the
+    # v3 override must move effects off the segment 0xE1 0x01 path too.
+    device = make_device("IOTBTXXX")
+    advertise(device, with_product_and_flags2(ADV_IOTBTC68, 0x1234, 0x0D))
+    assert device.effect_type == EffectType.IOTBT_SEGMENT
+    device.set_iotbt_protocol_override("v3")
+    assert device.effect_type == EffectType.IOTBT
+
+
+def test_non_iotbt_device_never_gets_iotbt_family():
+    # Symphony_Line (0xAA) shares product ID 170 with IOTBT_SEGMENT_PRODUCT_IDS.
+    # Without an is_iotbt check it got segment colour while its effects stayed
+    # Symphony. Same for the v3 and E0 tables.
+    for pid in (170, 62, 100):
+        device = LEDNetWFDevice(MagicMock(), "AA:BB:CC:DD:EE:FF", "LEDnetWF02AA", product_id=pid)
+        advertise(device, with_product_and_flags2(ADV_IOTBTC68, pid, 0x0D))
+        assert device.is_iotbt is False
+        assert device.is_iotbt_segment is False
+        assert device.is_iotbt_v3 is False
+        assert device.is_iotbt_e0 is False
+        assert device.has_segment_white is False
+
+
+def test_no_generic_sound_reactive_on_iotbt():
+    for adv in (ADV_IOTBT6BA, ADV_IOTBT812):
+        device = make_device()
+        advertise(device, adv)
+        assert "Sound Reactive" not in device.effect_list
+
+
+def test_override_switch_clears_effect_from_old_family():
+    device = make_device("IOTBT6BA")
+    advertise(device, ADV_IOTBT6BA)
+    assert device.effect_type == EffectType.IOTBT_SEGMENT
+    device._effect = device.effect_list[0]
+    device.set_iotbt_protocol_override("telink")
+    assert device.effect is None
+
+
+def test_override_switch_keeps_effect_still_listed():
+    device = make_device("IOTBT812")
+    advertise(device, ADV_IOTBT812)
+    device._effect = device.effect_list[0]
+    device.set_iotbt_protocol_override("v3")
+    # Telink and v3 share the 0xE0 0x02 effect list
+    assert device.effect == device.effect_list[0]

@@ -117,7 +117,8 @@ def test_known_scene_matches_capture():
 def test_effect_list_and_dispatch():
     assert "Christmas 1" in get_effect_list(EffectType.IOTBT_E0)
     pkt = protocol.build_effect_command(EffectType.IOTBT_E0, 1, 50, 100)
-    assert body(pkt).startswith("e12100640200015050")
+    # byte 8 carries the requested speed (50 = 0x32), not the template's 0x50
+    assert body(pkt).startswith("e12100640200015032")
 
 
 def test_identity_line_logged_once_per_debug_session(caplog):
@@ -196,3 +197,26 @@ def test_star_effect_list_hides_unsupported_scenes():
 def test_other_e0_products_keep_all_scenes():
     d = make_device()  # product 197
     assert all(name in d.effect_list for name in IOTBT_E0_EFFECTS.values())
+
+
+# --- Speed on a running E1 21 scene ---------------------------------------------
+
+def test_scene_speed_goes_in_byte_8():
+    p = bytes(protocol.build_iotbt_e0_effect_command(1, 100, 77)[8:])
+    assert p[8] == 77
+    tpl = bytes.fromhex(protocol.IOTBT_E0_SCENES[1])
+    assert p[:8] == tpl[:8] and p[9:] == tpl[9:]
+
+
+def test_scene_speed_none_keeps_template():
+    assert body(protocol.build_iotbt_e0_effect_command(1, 100)) == protocol.IOTBT_E0_SCENES[1]
+
+
+@pytest.mark.parametrize("pct,expected", [(0, 1), (150, 100)])
+def test_scene_speed_clamped(pct, expected):
+    assert protocol.build_iotbt_e0_effect_command(1, 100, pct)[8 + 8] == expected
+
+
+def test_dispatch_passes_speed():
+    pkt = protocol.build_effect_command(EffectType.IOTBT_E0, 1, 90, 100)
+    assert pkt[8 + 8] == 90

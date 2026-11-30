@@ -408,18 +408,27 @@ IOTBT_E0_SCENES: Final = {
 }
 
 
-def build_iotbt_e0_effect_command(effect_id: int, brightness: int = 100) -> bytearray | None:
+def build_iotbt_e0_effect_command(
+    effect_id: int, brightness: int = 100, speed: int | None = None
+) -> bytearray | None:
     """Scene command (E1 21) for the E0 01 string-light family, or None if unknown.
 
     brightness is 0-100 and goes in byte 3 (E1 21 00 <bright> <fx> ...), the field
     the issue #126 capture notes label as overall brightness. At 100 the payload is
     the captured template unchanged.
+
+    speed is 0-100 and goes in byte 8 (... <opt2> <speed> 00 <bg> ...), clamped to
+    the app's 1-100 range; higher is faster. A #126 tester confirmed the byte by
+    sending different values and seeing the state reply echo each one. None keeps
+    the captured value (0x50 in nearly every template).
     """
     template = IOTBT_E0_SCENES.get(effect_id)
     if template is None:
         return None
     raw_cmd = bytearray.fromhex(template)
     raw_cmd[3] = max(1, min(100, brightness))
+    if speed is not None:
+        raw_cmd[8] = max(1, min(100, speed))
     return wrap_command(raw_cmd, cmd_family=0x0A)
 
 
@@ -1399,7 +1408,7 @@ def build_effect_command(
           Speed parameter is used as mic sensitivity for music mode
     """
     if effect_type == EffectType.IOTBT_E0:
-        return build_iotbt_e0_effect_command(effect_id, brightness)
+        return build_iotbt_e0_effect_command(effect_id, brightness, speed)
     if effect_type == EffectType.IOTBT_SEGMENT:
         # Standard IOTBT devices use different commands for regular effects vs music effects
         if effect_id >= 0x100:

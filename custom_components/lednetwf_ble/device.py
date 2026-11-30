@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from typing import Any, Callable
 
 from bleak import BleakClient
@@ -54,6 +55,14 @@ from .commands import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+# How long after the last command a state frame is treated as possibly stale.
+# Replies seen on product 0xA3 and 0x1D arrive 100-200 ms after their command.
+STATE_SETTLE_SECONDS = 0.5
+
+# Advertised states remembered per device for replay detection (see
+# update_from_advertisement). Small: a light only cycles a few stale payloads.
+MAX_SEEN_ADVERT_STATES = 32
 
 
 class LEDNetWFDevice:
@@ -171,6 +180,25 @@ class LEDNetWFDevice:
         self._pending_state_response: asyncio.Event | None = None
         self._last_state_response: dict | None = None
 
+        # Stale-reply guard. Devices answer each command with a state frame
+        # 100-200 ms later, so when commands are sent back to back the replies
+        # describe a state the device has already left. Applying them undid the
+        # optimistic state (wrong brightness on the next colour, a lost "Sound
+        # Reactive" so its exit command was skipped). Frames that arrive within
+        # STATE_SETTLE_SECONDS of the last command are held, and only the newest
+        # is applied once commands stop.
+        self._last_command_time: float = float("-inf")
+        # Advert replay detection. Some firmware (0xA3, seen 2026-11-30) keeps
+        # advertising old states, power OFF included, long after HA set a new
+        # one over the connection: a light left on and blue was advertised as
+        # off with two different old colours 52 s after disconnecting. Once HA
+        # has talked to the device, an advert repeating a state already seen is
+        # a replay and is ignored; a state not seen before (remote, app) applies.
+        self._seen_advert_states: dict[tuple, None] = {}
+        self._had_session: bool = False
+        self._held_state_frame: bytes | None = None
+        self._held_state_timer: asyncio.TimerHandle | None = None
+
     @property
     def address(self) -> str:
         """Return the BLE address."""
@@ -284,17 +312,16 @@ class LEDNetWFDevice:
         # telink/segment protocol override wins over auto-detection, as it does
         # for colour (is_iotbt_segment); without this, a device auto-detected as
         # segment kept the segment effect list after being overridden to telink.
-        # The v3 override and the v3 product check are left on auto-detection.
-        override = self._iotbt_protocol_override
+        # v3 devices (override or known v3 product) take the Telink 0xE0 0x02
+        # effect path: the app's scene_data_v3 template is e002{preview}{model}
+        # {speed}{bright}, byte-identical to build_iotbt_effect_command. Before
+        # this, a v3 device whose flags2 bit was set kept sending segment 0xE1
+        # 0x01 scenes, which it ignores (issue #137).
+        # Reuse the family properties rather than re-deriving the decision, so
+        # colour and effects cannot disagree again.
         if self.is_iotbt_e0:
             return EffectType.IOTBT_E0
-        if override == "telink":
-            segment = False
-        elif override == "segment":
-            segment = True
-        else:
-            segment = self._is_iotbt_segment
-        if segment:
+        if self.is_iotbt_segment:
             return EffectType.IOTBT_SEGMENT
 
         val = self._capabilities.get("effect_type", EffectType.NONE)
@@ -645,6 +672,10 @@ class LEDNetWFDevice:
         auto-detection (service-data flags2) can be wrong. A manual protocol
         override takes precedence when set.
         """
+        # Only IOTBT devices: non-IOTBT products such as Symphony_Line (0xAA)
+        # advertise the same product IDs as the IOTBT tables.
+        if not self.is_iotbt:
+            return False
         if self._iotbt_protocol_override == "segment":
             return True
         if self._iotbt_protocol_override in ("telink", "v3"):
@@ -671,6 +702,8 @@ class LEDNetWFDevice:
         Power E0 01 00 23/24, colour E0 01 00 C1 ..., scenes E1 21. Keyed on the
         advertised product ID; a manual telink/segment/v3 override wins.
         """
+        if not self.is_iotbt:
+            return False
         if self._iotbt_protocol_override in ("telink", "segment", "v3"):
             return False
         return self._advertised_product_id in IOTBT_E0_PRODUCT_IDS
@@ -698,6 +731,8 @@ class LEDNetWFDevice:
         dispatch, and is_iotbt_segment returns False for a 'v3'
         override, so the two cannot both win.
         """
+        if not self.is_iotbt:
+            return False
         if self._iotbt_protocol_override == "v3":
             return True
         if self.is_iotbt_e0:
@@ -708,12 +743,24 @@ class LEDNetWFDevice:
             return False
         return self._advertised_product_id in IOTBT_V3_PRODUCT_IDS
 
+    @property
+    def iotbt_protocol_override(self) -> str | None:
+        """Return the manual IOTBT protocol override (None = auto)."""
+        return self._iotbt_protocol_override
+
     def set_iotbt_protocol_override(self, override: str | None) -> None:
         """Set the manual IOTBT protocol override ('auto'/None, 'telink', 'segment', 'v3')."""
         self._iotbt_protocol_override = override if override in ("telink", "segment", "v3") else None
         _LOGGER.info("[%s] IOTBT protocol override set to %s (effective segment=%s, v3=%s)",
                      self._name, self._iotbt_protocol_override or "auto",
                      self.is_iotbt_segment, self.is_iotbt_v3)
+        # A running effect from the old family's list cannot be resent (speed and
+        # brightness changes would be silently dropped), and white mode only
+        # exists on segment-white products.
+        if self._effect is not None and self._effect not in self.effect_list:
+            self._effect = None
+        if not self.has_segment_white:
+            self._white_mode = False
         self._notify_callbacks()
 
     @property
@@ -1007,12 +1054,8 @@ class LEDNetWFDevice:
         _LOGGER.debug("Notification payload (%d bytes): %s", len(payload), payload_hex)
 
         # Parse based on first byte (or first two bytes for status+type responses)
-        if len(payload) >= 2 and payload[0] == 0xEA and payload[1] == 0x81:
-            # DeviceState2 format (IOTBT devices with firmware >= 11)
-            # Magic header 0xEA 0x81, different byte positions than standard 0x81
-            self._parse_device_state2_response(payload)
-        elif payload[0] == 0x81:
-            self._parse_state_response(payload)
+        if (len(payload) >= 2 and payload[0] == 0xEA and payload[1] == 0x81) or payload[0] == 0x81:
+            self._handle_state_frame(bytes(payload))
         elif payload[0] == 0x63:
             self._parse_led_settings_response(payload)
         elif len(payload) >= 2 and payload[0] == 0x00 and payload[1] == 0x63:
@@ -1217,6 +1260,52 @@ class LEDNetWFDevice:
             self._pending_state_response.set()
 
         self._notify_callbacks()
+
+    def _handle_state_frame(self, payload: bytes) -> None:
+        """Apply a state frame now, or hold it while commands are still going out.
+
+        A reply to an explicit state query is always applied at once, because a
+        caller is waiting on it.
+        """
+        since = time.monotonic() - self._last_command_time
+        if self._pending_state_response is None and since < STATE_SETTLE_SECONDS:
+            _LOGGER.debug(
+                "Holding state frame from %s (%.0f ms after last command)",
+                self._name, since * 1000,
+            )
+            self._held_state_frame = payload
+            if self._held_state_timer is None:
+                self._held_state_timer = self._hass.loop.call_later(
+                    STATE_SETTLE_SECONDS - since, self._apply_held_state
+                )
+            return
+        self._held_state_frame = None
+        self._apply_state_frame(payload)
+
+    def _apply_held_state(self) -> None:
+        """Apply the newest held state frame once commands have stopped."""
+        self._held_state_timer = None
+        since = time.monotonic() - self._last_command_time
+        if since < STATE_SETTLE_SECONDS:
+            # Another command went out meanwhile; wait for it to settle too.
+            self._held_state_timer = self._hass.loop.call_later(
+                STATE_SETTLE_SECONDS - since, self._apply_held_state
+            )
+            return
+        payload, self._held_state_frame = self._held_state_frame, None
+        if payload is not None:
+            _LOGGER.debug("Applying held state frame from %s", self._name)
+            self._apply_state_frame(payload)
+
+    def _apply_state_frame(self, payload: bytes) -> None:
+        """Parse a 0x81 or 0xEA 0x81 state frame into device state."""
+        self._had_session = True
+        if len(payload) >= 2 and payload[0] == 0xEA and payload[1] == 0x81:
+            # DeviceState2 format (IOTBT devices with firmware >= 11)
+            # Magic header 0xEA 0x81, different byte positions than standard 0x81
+            self._parse_device_state2_response(payload)
+        else:
+            self._parse_state_response(payload)
 
     def _parse_state_response(self, data: bytes) -> None:
         """Parse 0x81 state response.
@@ -1686,13 +1775,17 @@ class LEDNetWFDevice:
             " ".join(f"{b:02X}" for b in sd) if sd else "none seen",
         )
 
-    async def _send_command(self, packet: bytearray, with_response: bool = False) -> bool:
+    async def _send_command(
+        self, packet: bytearray, with_response: bool = False, is_query: bool = False
+    ) -> bool:
         """Send a command packet to the device.
 
         Args:
             packet: Command packet to send
             with_response: If True, wait for BLE acknowledgement (slower).
                           Default False for faster writes like the old integration.
+            is_query: True for state queries, which change nothing on the
+                device and so do not start the stale-reply hold.
         """
         try:
             client = await self._ensure_connected()
@@ -1707,6 +1800,9 @@ class LEDNetWFDevice:
             pkt_hex = ' '.join(f'0x{b:02X}' for b in packet)
             _LOGGER.debug("Sending to %s: %s", self._name, pkt_hex)
 
+            self._had_session = True
+            if not is_query:
+                self._last_command_time = time.monotonic()
             await client.write_gatt_char(
                 WRITE_CHARACTERISTIC_UUID,
                 packet,
@@ -2291,7 +2387,7 @@ class LEDNetWFDevice:
             packet = protocol.build_iotbt_state_query()
         else:
             packet = protocol.build_state_query()
-        return await self._send_command(packet)
+        return await self._send_command(packet, is_query=True)
 
     async def query_state_and_wait(self, timeout: float = 3.0) -> dict | None:
         """Query device state and wait for response.
@@ -2751,8 +2847,18 @@ class LEDNetWFDevice:
 
         changed = False
 
+        # Replay detection, see _seen_advert_states. The key is the parsed
+        # state, so bytes that do not describe state cannot defeat it.
+        state_key = tuple(sorted((k, repr(v)) for k, v in result.items()))
+        replay = self._had_session and state_key in self._seen_advert_states
+        if not replay:
+            self._seen_advert_states[state_key] = None
+            if len(self._seen_advert_states) > MAX_SEEN_ADVERT_STATES:
+                del self._seen_advert_states[next(iter(self._seen_advert_states))]
+        trust_state = not replay
+
         # Power state
-        if result.get("power_state") is not None:
+        if trust_state and result.get("power_state") is not None:
             if self._is_on != result["power_state"]:
                 self._is_on = result["power_state"]
                 changed = True
@@ -2768,6 +2874,14 @@ class LEDNetWFDevice:
                 "[%s] BLE version from manufacturer data: %d",
                 self._name, self._ble_version
             )
+
+        if not trust_state:
+            _LOGGER.debug(
+                "[%s] Ignoring advertised state: repeats one seen before the "
+                "last connection, so it is older than the connection's state",
+                self._name,
+            )
+            return False
 
         # Color mode and associated values
         color_mode = result.get("color_mode")
@@ -2972,7 +3086,7 @@ class LEDNetWFDevice:
                 packet = protocol.build_iotbt_state_query()
             else:
                 packet = protocol.build_state_query()
-            if not await self._send_command(packet):
+            if not await self._send_command(packet, is_query=True):
                 return None
 
             # Wait for response
