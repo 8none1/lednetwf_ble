@@ -812,7 +812,7 @@ Also from the same log: dimming a running scene with the IR remote changes no by
 `E1 21` is wired to the brightness slider on the strength of the #126 capture notes and
 still needs a test by eye.
 
-### State replies lag commands; some adverts replay old states for minutes
+### State replies lag commands; some adverts carry old states for minutes
 
 **Date**: 30 November 2026 (found while testing the issue #137 branch on Will's 0xA3 lights)
 
@@ -827,12 +827,21 @@ Two separate sources of stale state, both fixed in 2.0.1-beta29 (`device.py`):
    replies are never held, because `query_state_and_wait` is waiting on them.
 2. **Adverts can carry old states long after a session.** A 0xA3 light left on and blue
    was advertised as power OFF with two different older colours 52 s after disconnecting;
-   in another run the advert took about 5 minutes to reflect the new state. A time window
-   after disconnect does not work, the replays arrive whenever. Fix: once HA has talked to
-   the device, an advert whose parsed state was already seen is ignored as a replay; a
-   state not seen before (remote, app) applies. Known gap: the seen set is in memory, so
-   the first sighting of an old advert right after an HA restart is still applied (Will
-   accepted this on 30 Nov 2026).
+   in another run the advert took about 5 minutes to reflect the new state. beta29 added a
+   guard that ignored any advert repeating a state seen earlier in the HA run. **Removed
+   in beta32** (audit, 1 Dec 2026): the seen set was never cleared, so a remote, app or
+   button returning a light to an earlier state was ignored for the rest of the HA run, on
+   every device. IOTBT adverts carry power only, so those lights stopped tracking after one
+   on/off round trip. The cure was worse than the disease (one product, temporary,
+   self-correcting). Adverts apply as in v2.0.0 again.
+
+   Open question: the stale states may be relayed copies from Bluetooth proxies or HA's
+   advert cache rather than the light itself (two different old colours in a row looks
+   like delayed copies). The advert callback logs `Advert via <source> (rssi ...)` at
+   debug level since beta32, so a log of a repeat of the test shows which scanner
+   delivered each stale advert. Any advert data alone cannot tell a stale state from a
+   remote setting the same state again, so a future fix must use something other than the
+   state itself (source, timing, or a confirming query).
 
 ### IOTBT segment Festival scenes were paired with the wrong names
 

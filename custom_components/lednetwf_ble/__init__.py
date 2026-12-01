@@ -123,6 +123,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     ) -> None:
         """Handle Bluetooth advertisement updates."""
         if service_info.manufacturer_data or service_info.service_data:
+            # Source and RSSI show which scanner or proxy relayed the advert,
+            # for tracking down stale states (0xA3, 30 Nov 2026).
+            _LOGGER.debug(
+                "[%s] Advert via %s (rssi %s): %s",
+                device.name, service_info.source, service_info.rssi,
+                {k: v.hex() for k, v in service_info.manufacturer_data.items()},
+            )
             device.update_from_advertisement(
                 service_info.manufacturer_data,
                 service_info.service_data,

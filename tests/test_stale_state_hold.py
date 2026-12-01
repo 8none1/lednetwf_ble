@@ -94,9 +94,11 @@ def test_query_reply_is_never_held(clock):
     assert d.rgb_color == (255, 126, 0)
 
 
-# --- Replayed adverts after a session ---------------------------------------------
-# Seen 2026-11-30 on a 0xA3 light left on and blue: 52 s after disconnecting it
-# advertised power OFF with two older colours, (89,0,0) and (87,43,0).
+# --- Adverts after a session --------------------------------------------------------
+# beta29-31 ignored any advert repeating a state seen earlier in the HA run, to
+# hide stale 0xA3 adverts. That also dropped every real remote/app change back to
+# an earlier state, on every device (audit, 1 Dec 2026), so it was removed. Adverts
+# apply as in v2.0.0.
 
 def _advert(monkeypatch, power: bool, rgb: tuple[int, int, int]) -> None:
     monkeypatch.setattr(
@@ -105,46 +107,49 @@ def _advert(monkeypatch, power: bool, rgb: tuple[int, int, int]) -> None:
     )
 
 
-def _send(d: LEDNetWFDevice, monkeypatch) -> None:
-    """Stand-in for a command over the connection."""
-    d._had_session = True
-    d._is_on = True
+def _off_frame() -> bytes:
+    """ORANGE with the power byte set to off (0x24), checksum recomputed."""
+    body = bytearray(ORANGE[:-1])
+    body[2] = 0x24
+    return bytes(body) + bytes([sum(body) & 0xFF])
 
 
-def test_advert_applies_before_any_session(clock, monkeypatch):
+def _session(d: LEDNetWFDevice, frame: bytes) -> None:
+    """HA talks to the light: a state reply over the connection applies."""
+    d._handle_state_frame(frame)
+
+
+def test_advert_applies_before_any_command(clock, monkeypatch):
     d = make_symphony()
     _advert(monkeypatch, power=False, rgb=(89, 0, 0))
     assert d.update_from_advertisement({0x5A02: b"x"}) is True
     assert d.is_on is False
 
 
-def test_replayed_advert_after_session_is_ignored(clock, monkeypatch):
+def test_remote_returning_to_earlier_state_applies(clock, monkeypatch):
+    # Remote: on red. HA: off. Remote: on red again. The second "on red" must apply.
     d = make_symphony()
-    for rgb in ((89, 0, 0), (87, 43, 0)):
-        _advert(monkeypatch, power=False, rgb=rgb)
-        d.update_from_advertisement({0x5A02: b"x"})
-    _send(d, monkeypatch)  # HA turns it on, blue
-    for rgb in ((89, 0, 0), (87, 43, 0)):
-        _advert(monkeypatch, power=False, rgb=rgb)
-        assert d.update_from_advertisement({0x5A02: b"x"}) is False
-    assert d.is_on is True
-
-
-def test_new_advert_state_after_session_applies(clock, monkeypatch):
-    # A remote or the app produces a state not advertised before.
-    d = make_symphony()
-    _advert(monkeypatch, power=False, rgb=(89, 0, 0))
-    d.update_from_advertisement({0x5A02: b"x"})
-    _send(d, monkeypatch)
-    _advert(monkeypatch, power=True, rgb=(0, 255, 0))
+    _advert(monkeypatch, power=True, rgb=(255, 0, 0))
+    assert d.update_from_advertisement({0x5A02: b"x"}) is True
+    _advert(monkeypatch, power=False, rgb=(255, 0, 0))
+    assert d.update_from_advertisement({0x5A02: b"x"}) is True
+    _session(d, _off_frame())  # HA turns it off over the connection
+    assert d.is_on is False
+    _advert(monkeypatch, power=True, rgb=(255, 0, 0))
     assert d.update_from_advertisement({0x5A02: b"x"}) is True
     assert d.is_on is True
-    assert d.rgb_color == (0, 255, 0)
 
 
-def test_seen_states_are_bounded(clock, monkeypatch):
+def test_power_only_adverts_track_every_toggle(clock, monkeypatch):
+    # IOTBT adverts carry power only; every toggle must come through.
     d = make_symphony()
-    for i in range(device_mod.MAX_SEEN_ADVERT_STATES + 10):
-        _advert(monkeypatch, power=False, rgb=(i, 0, 0))
+    _session(d, ORANGE)
+    seen = []
+    for power in (False, True, False, True, False):
+        monkeypatch.setattr(
+            device_mod.protocol, "parse_manufacturer_data",
+            lambda *a, p=power, **k: {"power_state": p},
+        )
         d.update_from_advertisement({0x5A02: b"x"})
-    assert len(d._seen_advert_states) == device_mod.MAX_SEEN_ADVERT_STATES
+        seen.append(d.is_on)
+    assert seen == [False, True, False, True, False]
