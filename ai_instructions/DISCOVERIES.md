@@ -833,3 +833,22 @@ Two separate sources of stale state, both fixed in 2.0.1-beta29 (`device.py`):
    state not seen before (remote, app) applies. Known gap: the seen set is in memory, so
    the first sighting of an old advert right after an HA restart is still applied (Will
    accepted this on 30 Nov 2026).
+
+### IOTBT segment Festival scenes were paired with the wrong names
+
+**Date**: 1 December 2026 (issue #139, IOTBTD82 "BT SPI LED Controller", `ZJ_YBCUAS_HCQ2_1K`)
+
+The 46 `E1 01` templates in `protocol.IOTBT_SEGMENT_EFFECT_SCENES` came from the issue
+#83 capture, matched to names by write order. The reporter on #139 tapped every scene with
+the app's names logged next to each write. 34 of 46 payloads matched byte for byte. The 12
+Festival scenes (25-36) were all present, with names shifted four places: our 25-28 held
+their 33-36 and our 29-36 held their 25-32. The colours settle it: the old "Thanksgiving"
+was red/white/green/white (Christmas 2), and the old "Fathers Day" was pink/magenta
+(Valentines Day). Fixed in 2.0.1-beta30 by rotating the templates, with names and ids left
+alone. `tests/test_iotbt_segment_scenes.py` pins all 46 app payloads.
+
+Lesson: when names come from write order, look for a whole tab sliding by a fixed offset,
+and sanity-check names against palette colours.
+
+The same report says byte 3 of `E1 01` is scene brightness (1-100). Every one of the 46
+captures has `0x64`, so the builder still hardcodes `0x64` until someone tests by eye.
