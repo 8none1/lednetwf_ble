@@ -60,10 +60,6 @@ _LOGGER = logging.getLogger(__name__)
 # Replies seen on product 0xA3 and 0x1D arrive 100-200 ms after their command.
 STATE_SETTLE_SECONDS = 0.5
 
-# Advertised states remembered per device for replay detection (see
-# update_from_advertisement). Small: a light only cycles a few stale payloads.
-MAX_SEEN_ADVERT_STATES = 32
-
 
 class LEDNetWFDevice:
     """Represents a LEDnetWF BLE device."""
@@ -188,14 +184,6 @@ class LEDNetWFDevice:
         # STATE_SETTLE_SECONDS of the last command are held, and only the newest
         # is applied once commands stop.
         self._last_command_time: float = float("-inf")
-        # Advert replay detection. Some firmware (0xA3, seen 2026-11-30) keeps
-        # advertising old states, power OFF included, long after HA set a new
-        # one over the connection: a light left on and blue was advertised as
-        # off with two different old colours 52 s after disconnecting. Once HA
-        # has talked to the device, an advert repeating a state already seen is
-        # a replay and is ignored; a state not seen before (remote, app) applies.
-        self._seen_advert_states: dict[tuple, None] = {}
-        self._had_session: bool = False
         self._held_state_frame: bytes | None = None
         self._held_state_timer: asyncio.TimerHandle | None = None
 
@@ -1299,7 +1287,6 @@ class LEDNetWFDevice:
 
     def _apply_state_frame(self, payload: bytes) -> None:
         """Parse a 0x81 or 0xEA 0x81 state frame into device state."""
-        self._had_session = True
         if len(payload) >= 2 and payload[0] == 0xEA and payload[1] == 0x81:
             # DeviceState2 format (IOTBT devices with firmware >= 11)
             # Magic header 0xEA 0x81, different byte positions than standard 0x81
@@ -1800,7 +1787,6 @@ class LEDNetWFDevice:
             pkt_hex = ' '.join(f'0x{b:02X}' for b in packet)
             _LOGGER.debug("Sending to %s: %s", self._name, pkt_hex)
 
-            self._had_session = True
             if not is_query:
                 self._last_command_time = time.monotonic()
             await client.write_gatt_char(
@@ -2847,18 +2833,8 @@ class LEDNetWFDevice:
 
         changed = False
 
-        # Replay detection, see _seen_advert_states. The key is the parsed
-        # state, so bytes that do not describe state cannot defeat it.
-        state_key = tuple(sorted((k, repr(v)) for k, v in result.items()))
-        replay = self._had_session and state_key in self._seen_advert_states
-        if not replay:
-            self._seen_advert_states[state_key] = None
-            if len(self._seen_advert_states) > MAX_SEEN_ADVERT_STATES:
-                del self._seen_advert_states[next(iter(self._seen_advert_states))]
-        trust_state = not replay
-
         # Power state
-        if trust_state and result.get("power_state") is not None:
+        if result.get("power_state") is not None:
             if self._is_on != result["power_state"]:
                 self._is_on = result["power_state"]
                 changed = True
@@ -2874,14 +2850,6 @@ class LEDNetWFDevice:
                 "[%s] BLE version from manufacturer data: %d",
                 self._name, self._ble_version
             )
-
-        if not trust_state:
-            _LOGGER.debug(
-                "[%s] Ignoring advertised state: repeats one seen before the "
-                "last connection, so it is older than the connection's state",
-                self._name,
-            )
-            return False
 
         # Color mode and associated values
         color_mode = result.get("color_mode")
