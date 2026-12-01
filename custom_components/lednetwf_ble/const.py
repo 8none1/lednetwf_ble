@@ -51,7 +51,11 @@ IOTBT_V3_PRODUCT_IDS: Final = frozenset({62, 134})
 # command set, and the manual 'segment' override is confirmed working.
 # Product 173 (0xAD): IOTBT6BA, issue #83. Already detected as segment from
 # flags2 = 0x0D (bit 0x08 set); listed so it no longer depends on that bit.
-IOTBT_SEGMENT_PRODUCT_IDS: Final = frozenset({170, 173})
+# Product 121 (0x79): Philips Chromabright string lights (IOTBTD0B), issue #141.
+# flags2 = 0x0D, service data under UUID 0x5A02. Vendor capture shows E1 03
+# colour and E1 01 scenes; the 'segment' override is confirmed working. Listed
+# for the same reason as 173.
+IOTBT_SEGMENT_PRODUCT_IDS: Final = frozenset({121, 170, 173})
 
 # Segment products with a fixed warm-white channel driven by 0xE0 0x01 0x00 0xB1
 # (brightness only, no colour temperature). Issue #114 capture; 173 is not

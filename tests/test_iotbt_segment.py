@@ -18,6 +18,10 @@ ADV_IOTBTC68 = bytes.fromhex("80070865F0065C6800AA210A0107")
 ADV_IOTBT6BA = bytes.fromhex("80070865F0BBB6BA00AD1F0A010D")
 # IOTBT812: product 0x00C2 (194), flags2 0x05 (Telink).
 ADV_IOTBT812 = bytes.fromhex("80070865F017581200C20E030105")
+# IOTBTD0B, issue #141: product 0x0079 (121), flags2 0x0D, under UUID 0x5A02.
+# MAC bytes redacted in the report, filled with placeholders here.
+ADV_IOTBTD0B = bytes.fromhex("80070865F0AABBD00079240A010D")
+SERVICE_UUID_5A02 = "00005a02-0000-1000-8000-00805f9b34fb"
 
 
 def make_device(name: str = "IOTBTC68") -> LEDNetWFDevice:
@@ -224,3 +228,14 @@ def test_override_switch_keeps_effect_still_listed():
     device.set_iotbt_protocol_override("v3")
     # Telink and v3 share the 0xE0 0x02 effect list
     assert device.effect == device.effect_list[0]
+
+
+@pytest.mark.parametrize("flags2", [0x0D, 0x05])
+def test_product_121_chromabright_is_segment(flags2):
+    # Issue #141: Philips Chromabright string lights. Advertised under 0x5A02.
+    device = make_device("IOTBTD0B")
+    adv = with_product_and_flags2(ADV_IOTBTD0B, 121, flags2)
+    device.update_from_advertisement({}, {SERVICE_UUID_5A02: adv})
+    assert device._advertised_product_id == 121
+    assert device.is_iotbt_segment
+    assert device.effect_type == EffectType.IOTBT_SEGMENT
