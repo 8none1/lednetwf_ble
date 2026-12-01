@@ -88,3 +88,13 @@ def test_festival_names_follow_issue_139():
     valentines = bytes(build_iotbt_segment_effect_command(29, speed=40))[HEADER_LEN:]
     assert IOTBT_SEGMENT_EFFECTS[29] == "Valentines Day"
     assert valentines.hex().endswith("a1aa6464a191e464")
+
+
+@pytest.mark.parametrize("brightness, expected", [(20, 0x14), (100, 0x64), (0, 0x01), (150, 0x64)])
+def test_scene_brightness_goes_in_byte_3(brightness, expected):
+    # Issue #139: byte 3 of E1 01 is scene brightness, confirmed by eye.
+    payload = bytes(build_iotbt_segment_effect_command(11, speed=80, brightness=brightness))[HEADER_LEN:]
+    assert payload[3] == expected
+    # Everything else is the app's Iceland Blue template unchanged.
+    app = bytes.fromhex(APP_SCENE_PAYLOADS[11])
+    assert payload[:3] == app[:3] and payload[4:] == app[4:]

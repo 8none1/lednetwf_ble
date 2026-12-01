@@ -850,5 +850,7 @@ alone. `tests/test_iotbt_segment_scenes.py` pins all 46 app payloads.
 Lesson: when names come from write order, look for a whole tab sliding by a fixed offset,
 and sanity-check names against palette colours.
 
-The same report says byte 3 of `E1 01` is scene brightness (1-100). Every one of the 46
-captures has `0x64`, so the builder still hardcodes `0x64` until someone tests by eye.
+Byte 3 of `E1 01` is scene brightness (1-100). Every one of the 46 captures has `0x64`,
+but the #139 reporter tested by eye: Iceland Blue at 20 is clearly dimmer, and 100 restores
+full brightness. The builder now puts HA's brightness there (beta30), and a brightness
+change on a running scene re-sends the scene with the new byte 3.

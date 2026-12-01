@@ -768,10 +768,13 @@ def build_iotbt_segment_effect_command(effect_id: int, speed: int = 50, brightne
     because the device's scene byte is not unique across the list.
 
     speed: 1-100 (sent directly; the device is NOT inverted-speed).
-    brightness: accepted for API compatibility; the app sends a fixed 0x64 here.
+    brightness: 1-100, scene brightness in byte 3. Every app capture has 0x64
+        here; the issue #139 reporter confirmed by eye that 20 visibly dims a
+        running scene and 100 restores it.
     segment_count: unused (kept for signature compatibility).
     """
     speed = max(1, min(100, speed))
+    brightness = max(1, min(100, brightness))
 
     scene = IOTBT_SEGMENT_EFFECT_SCENES.get(effect_id, DEFAULT_SEGMENT_SCENE)
     palette = scene["palette"]
@@ -779,7 +782,7 @@ def build_iotbt_segment_effect_command(effect_id: int, speed: int = 50, brightne
     payload = bytearray([
         0xE1, 0x01,
         0x00,
-        0x64,                    # brightness (fixed 0x64 in every captured scene)
+        brightness & 0xFF,       # scene brightness 1-100 (issue #139)
         scene["scene"] & 0xFF,   # device scene byte (from template, not effect_id)
         scene["m1"] & 0xFF,      # mode byte 1 (animation style)
         scene["m2"] & 0xFF,      # mode byte 2 (direction/variant)
