@@ -1093,3 +1093,30 @@ not 0x7FFF. The constructor stops when the value is 0.
 Fix: `_adopt_product_id_from_state` fills `_advertised_product_id` from either reply when
 it is unset and the value is not 0. An advert value is never replaced, a later advert
 replaces the state value, and the manual protocol override still wins.
+
+### v7 advert in warm white was classed as IOTBT product 0x00
+
+**Date**: 2 December 2026
+
+**Products**: non-IOTBT-named BLE v7 devices that advertise service data plus state-only
+manufacturer data (the issue #119 format).
+
+`parse_manufacturer_data` tested `data[8:10] == 0 and data[1] in (0x23, 0x24)` for the old
+"IOTBT with a 0x5Axx company ID" format before it tested for the v7 state-only format. In
+a v7 frame `data[1 + c]` is state content `c`, and the app's
+`parserWifiBleV2ColorCCTStateData` puts the colour value in content 7 and the colour
+temperature % in content 8. So `data[8]` and `data[9]` are both 0 for a light in white
+mode at its warm end, and that advert came back as `product_id 0x00`, format
+`iotbt_5axx`. `config_flow._parse_discovery` then used product 0 instead of the
+service-data product ID.
+
+Frame used in the test: the real IOTWF1BB advert from issue #119
+(`52 24 61 01 50 0F 00 00 00 64 64 ...`) with the colour temperature byte changed from
+0x64 to 0x00. It is derived, not captured. No capture of a v7 CCT light at 0% is in the
+repo.
+
+Fix: the `iotbt_5axx` branch no longer runs when service data is present. Frames without
+service data are unchanged.
+
+Also settled by the app layout: in the v7 frame `data[9]` is colour temperature % and
+`data[10]` is white brightness %, so the dimmer brightness read from `data[10]` is right.

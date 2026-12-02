@@ -2683,7 +2683,10 @@ def parse_manufacturer_data(
         byte1 = data[1] & 0xFF
         bytes8_9_product = (data[8] << 8) | data[9]
 
-        if bytes8_9_product == 0x00 and byte1 in (0x23, 0x24):
+        # Not when service data is present: that is a BLE v7 state-only frame
+        # (handled next), where bytes 8-9 are the colour value and the colour
+        # temperature %, and both are 0 for a light in warm white.
+        if bytes8_9_product == 0x00 and byte1 in (0x23, 0x24) and not has_service_data:
             # IOTBT device using 0x5Axx company ID with IOTBT data format
             # Byte 1 = power state (0x23=ON, 0x24=OFF)
             # Byte 2 = mode (0x66=solid, 0x67=effect, 0x69=music)
