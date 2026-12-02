@@ -14,16 +14,6 @@
         "data": {
           "test_device": "Probar dispositivo (parpadear colores)"
         }
-      },
-      "options": {
-        "title": "Opciones del dispositivo",
-        "description": "Configurar opciones para **{name}**.",
-        "data": {
-          "disconnect_delay": "Retraso de desconexión (segundos)",
-          "led_count": "Cantidad de LEDs",
-          "led_type": "Tipo de chip LED",
-          "color_order": "Orden de colores"
-        }
       }
     },
     "error": {

@@ -14,16 +14,6 @@
         "data": {
           "test_device": "Gerät testen (Farben blinken)"
         }
-      },
-      "options": {
-        "title": "Geräteoptionen",
-        "description": "Optionen für **{name}** konfigurieren.",
-        "data": {
-          "disconnect_delay": "Trennverzögerung (Sekunden)",
-          "led_count": "LED-Anzahl",
-          "led_type": "LED-Chip-Typ",
-          "color_order": "Farbreihenfolge"
-        }
       }
     },
     "error": {

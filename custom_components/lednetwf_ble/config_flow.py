@@ -313,7 +313,7 @@ class LEDNetWFConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                             led_settings.get("ic_type"),
                             led_settings.get("color_order"),
                         )
-                        # Store for use in options step
+                        # Stored as the defaults for the entry (_create_entry)
                         self._discovery_info["queried_led_settings"] = led_settings
 
                 # For SIMPLE devices with color order support, explicitly query state
@@ -375,128 +375,6 @@ class LEDNetWFConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         # Device flashed successfully - create entry with defaults
         return self._create_entry({})
-
-    async def async_step_options(
-        self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
-        """Handle LED configuration options."""
-        if user_input is not None:
-            return self._create_entry(user_input)
-
-        caps = get_device_capabilities(self._discovery_info.get("product_id"))
-
-        # Get queried LED settings if available (from device test step)
-        queried = self._discovery_info.get("queried_led_settings", {})
-
-        # Build options schema based on device capabilities
-        schema_dict: dict[vol.Marker, Any] = {
-            vol.Optional(
-                CONF_DISCONNECT_DELAY,
-                default=DEFAULT_DISCONNECT_DELAY,
-            ): vol.All(vol.Coerce(int), vol.Range(min=0, max=300)),
-        }
-
-        # Only show LED config for addressable strips
-        if caps.get("has_ic_config"):
-            # Use queried values as defaults if available, otherwise use hardcoded defaults
-            default_led_count = queried.get("led_count") or DEFAULT_LED_COUNT
-            default_segments = queried.get("segments") or DEFAULT_SEGMENTS
-
-            # Map IC type value to enum name
-            queried_ic_type = queried.get("ic_type")
-            default_led_type = LedType.WS2812B.name
-            if queried_ic_type is not None:
-                for lt in LedType:
-                    if lt.value == queried_ic_type:
-                        default_led_type = lt.name
-                        break
-
-            # Map color order value to enum name
-            queried_color_order = queried.get("color_order")
-            default_color_order = ColorOrder.GRB.name
-            if queried_color_order is not None:
-                for co in ColorOrder:
-                    if co.value == queried_color_order:
-                        default_color_order = co.name
-                        break
-
-            schema_dict.update({
-                vol.Optional(CONF_LED_COUNT, default=default_led_count): NumberSelector(
-                    NumberSelectorConfig(min=1, max=1000, mode=NumberSelectorMode.BOX)
-                ),
-                vol.Optional(CONF_SEGMENTS, default=default_segments): NumberSelector(
-                    NumberSelectorConfig(min=1, max=100, mode=NumberSelectorMode.BOX)
-                ),
-                vol.Optional(CONF_LED_TYPE, default=default_led_type): vol.In(
-                    [t.name for t in LedType]
-                ),
-                vol.Optional(CONF_COLOR_ORDER, default=default_color_order): vol.In(
-                    [o.name for o in ColorOrder]
-                ),
-            })
-
-        # Ring / FillLight (ADDRESSABLE_0x53): LED count + chip type + colour order,
-        # single segment, ring-specific chip-type numbering.
-        elif caps.get("effect_type") == EffectType.ADDRESSABLE_0x53:
-            default_led_count = queried.get("led_count") or DEFAULT_LED_COUNT
-
-            queried_ic_type = queried.get("ic_type")
-            default_led_type = RingLedType.WS2812B.name
-            if queried_ic_type is not None:
-                for lt in RingLedType:
-                    if lt.value == queried_ic_type:
-                        default_led_type = lt.name
-                        break
-
-            queried_color_order = queried.get("color_order")
-            default_color_order = ColorOrder.GRB.name
-            if queried_color_order is not None:
-                for co in ColorOrder:
-                    if co.value == queried_color_order:
-                        default_color_order = co.name
-                        break
-
-            schema_dict.update({
-                vol.Optional(CONF_LED_COUNT, default=default_led_count): NumberSelector(
-                    NumberSelectorConfig(min=1, max=255, mode=NumberSelectorMode.BOX)
-                ),
-                vol.Optional(CONF_LED_TYPE, default=default_led_type): vol.In(
-                    [t.name for t in RingLedType]
-                ),
-                vol.Optional(CONF_COLOR_ORDER, default=default_color_order): vol.In(
-                    [o.name for o in ColorOrder]
-                ),
-            })
-
-        # Color order for SIMPLE devices (0x33, etc.) - only RGB, GRB, BRG
-        elif caps.get("has_color_order"):
-            queried_color_order = self._discovery_info.get("queried_color_order")
-            default_color_order = SimpleColorOrder.GRB.name
-            if queried_color_order is not None:
-                for co in SimpleColorOrder:
-                    if co.value == queried_color_order:
-                        default_color_order = co.name
-                        break
-
-            schema_dict.update({
-                vol.Optional(CONF_COLOR_ORDER, default=default_color_order): vol.In(
-                    [o.name for o in SimpleColorOrder]
-                ),
-            })
-
-        # Calculate total LEDs for display in description
-        placeholders = {"name": self._discovery_info["name"]}
-        if caps.get("has_ic_config"):
-            total_leds = default_led_count * default_segments
-            placeholders["total_leds"] = str(total_leds)
-        elif caps.get("effect_type") == EffectType.ADDRESSABLE_0x53:
-            placeholders["total_leds"] = str(default_led_count)
-
-        return self.async_show_form(
-            step_id="options",
-            data_schema=vol.Schema(schema_dict),
-            description_placeholders=placeholders,
-        )
 
     def _create_entry(self, options: dict[str, Any]) -> FlowResult:
         """Create the config entry."""
