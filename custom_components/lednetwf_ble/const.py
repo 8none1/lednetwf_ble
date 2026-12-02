@@ -889,7 +889,7 @@ SYMP_SCENE_EFFECT_COUNT: Final = 300
 # These devices use inverted speed where 0x01=fastest, 0x1F=slowest
 # Note: Symphony devices (0xA1-0xA9) do NOT use inverted speed - they use 1=slow, 31=fast
 INVERTED_SPEED_PRODUCT_IDS: Final = {
-    0x54, 0x55, 0x62,  # Strip controllers (0x5B left this set when it became SYMPHONY)
+    0x54, 0x55, 0x62, 0x5B,  # Strip controllers
     # Ctrl_Mini_RGB_Mic. ble_devices.json declares scene_data_v2 with
     # speed min=1 max=31 for both product IDs, and we send effects via the
     # 0x38 command (38{model}{speed}{bright}) with the inverted 1-31 encoding.
@@ -944,6 +944,21 @@ PRODUCT_CAPABILITIES: Final = {
     59:  {"name": "Bulb_RGBCW", "has_rgb": True, "has_ww": True, "has_cw": True, "effect_type": EffectType.SIMPLE},
     68:  {"name": "Bulb_RGBW", "has_rgb": True, "has_ww": True, "has_cw": False, "effect_type": EffectType.SIMPLE},
     84:  {"name": "Downlight_RGBW", "has_rgb": True, "has_ww": True, "has_cw": False, "effect_type": EffectType.SIMPLE, "has_candle_mode": True, "uses_0x38_effects": True},  # 0x54
+    # Product 0x5B (91): a SIMPLE strip with candle mode and `38` effects, as
+    # in every release up to 2.0.1-beta34. beta35 re-typed it as an addressable
+    # Symphony product (`3B A1` colour, `42` / `41` effects, `62` / `63` LED
+    # settings) because the app database (Dazzle Bright, DB v43) gives 91 the
+    # same row as 121 and 170: hc3, symphonyE1, wifibleSymphony, IC settings.
+    # That change is reverted. The database functions for 91 are
+    # custom_data_hc3 (E1 01), static_colorful_hc3 (E1 03) and set_wiring_v2
+    # (E0 14), so `42` / `41` / `62` / `63` are not app commands for it
+    # either, and what the app really sends cannot be read: no launcher
+    # matches product 91 and it has no panel in this app build. With no
+    # capture and no app page, the long-standing bytes stay. The typing itself
+    # came from the v1 integration's model_0x5b.py, which v1 chose by
+    # manufacturer data byte 0 and not by product ID, so it is not confirmed
+    # on a real product 91 either.
+    91:  {"name": "Strip_Controller", "has_rgb": True, "has_ww": False, "has_cw": False, "effect_type": EffectType.SIMPLE, "has_candle_mode": True, "uses_0x38_effects": True},  # 0x5B
 
     # Switches and Sockets - not supported as lights
     11:  {"name": "Switch_1c", "is_switch": True, "effect_type": EffectType.NONE},
@@ -993,17 +1008,6 @@ PRODUCT_CAPABILITIES: Final = {
 
     # LED Curtain Lights - matrix displays using Symphony protocol
     # Source: protocol_docs/13_led_curtain_lights.md
-    # Product 0x5B (91). The app database (Dazzle Bright, DB v43) has the same
-    # row for 91 as for 121 and 170: category hc3, protocols common /
-    # common1_0 / common2_0 / symphonyE1, state wifibleSymphony, IC settings.
-    # It was typed here as a SIMPLE strip with candle mode until 2.0.1-beta35.
-    # That entry was copied from the v1 integration's models/model_0x5b.py,
-    # and v1 chose its model from manufacturer data byte 0 (the low byte of
-    # the manufacturer code), not from the product ID: v1's "0x55" lamp is
-    # product 0x27 (issue #75) and v1's "0x54" strip is product 0x08 (issue
-    # #24, lver 62_0008_25_05). So nothing tied product 91 to that typing.
-    # No capture of a product 91 device exists.
-    91:  {"name": "Symphony_Strip", "has_rgb": True, "has_ww": False, "has_cw": False, "effect_type": EffectType.SYMPHONY, "has_segments": True, "has_ic_config": True, "has_bg_color": True},  # 0x5B
     172: {"name": "Symphony_Curtain", "has_rgb": True, "has_ww": False, "has_cw": False, "effect_type": EffectType.SYMPHONY, "has_segments": True, "has_ic_config": True, "has_bg_color": True},  # 0xAC
     173: {"name": "Symphony_Curtain", "has_rgb": True, "has_ww": False, "has_cw": False, "effect_type": EffectType.SYMPHONY, "has_segments": True, "has_ic_config": True, "has_bg_color": True},  # 0xAD
 }
