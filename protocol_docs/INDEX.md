@@ -31,7 +31,7 @@ These documents describe the Bluetooth protocol of Zengge-platform LED lights as
 | 16 | [16_query_formats_0x63_vs_0x44.md](16_query_formats_0x63_vs_0x44.md) | Symphony queries `63` and `44` |
 | 17 | [17_device_configuration.md](17_device_configuration.md) | LED settings: colour order, LED count, IC type (`62`, `63`, `66`) |
 | 18 | [18_sound_reactive_music_mode.md](18_sound_reactive_music_mode.md) | Sound reactive mode on lights with a microphone (`73`) |
-| 19 | [19_iotbt_families_and_routing.md](19_iotbt_families_and_routing.md) | **`IOTBT` devices**: product routing, the four command families, `E0 01`, LED count |
+| 19 | [19_iotbt_families_and_routing.md](19_iotbt_families_and_routing.md) | **`IOTBT` devices**: product routing, the four command families, `E0 01`, per-zone colours (`E1 23`, `EC 13`), LED count |
 | 20 | [20_scene_and_music_commands.md](20_scene_and_music_commands.md) | **Scenes and music**: `E1 21`, `E1 01`, `E1 05`, `EC 03`, `E1 24` |
 | - | [archive/](archive/) | Superseded notes, kept for history. Do not rely on them. |
 

@@ -171,13 +171,15 @@ Notes:
 
 ## Family 3: E0 01 string lights
 
-Christmas string lights and tree toppers with IR remotes. Confirmed on products 100, 197 and 253. Device notes are in [10_device_specific.md](10_device_specific.md).
+Christmas string lights and tree toppers with IR remotes. Confirmed on products 100, 134, 197 and 253 (134: issue #155, Ollny app captures on an IOTBT226). Device notes are in [10_device_specific.md](10_device_specific.md).
 
 | Action | Payload | Evidence |
 |---|---|---|
 | Power | `E0 01 00 23` (on) / `E0 01 00 24` (off) + 10 zero bytes | **[capture]** issue #126. **[asm]** the voice-control pages' `sendPowerCommand` handlers (not in the blutter dump; libapp `0x30bd1c4` and `0x2eb7228`) call `buildStaticHEXCommon` with preview false and mode `23` or `24`, so byte 2 is `00`. The scene module's `buildPowerV3HEXCommand` (`power/builder.dart:1642`) builds the same 14 bytes with byte 2 = `01`. |
 | Colour | `E0 01 00 C1 hs_hi hs_lo V <cct> <cctV> 00 00 14 00 00` | **[capture]** issue #126. **[asm]** the pages' `onSendMixColorCommand` (libapp `0x35af68c` for `voiceControlPage`, `0x306d850` for the other two pages) logs its arguments as `h`, `s`, `v`, `cct`, `cctV` and passes them by name to `buildStaticHEXCommon` (`command_protocol_lib/wifi&ble/common2.0_E0.dart:321`) with mode `C1` and preview false. |
-| White (products 88 and 134) | `E0 01 00 C1 00 00 00 00 <cctV> 00 00 14 00 00` | The colour command with V = 0 and the white level in `cctV`. Byte roles **[asm]**, the `cct` value of 0 **[inferred]**. See "White on the E0 01 family" below. Not confirmed on hardware. |
+| White (product 88) | `E0 01 00 C1 00 00 00 00 <cctV> 00 00 14 00 00` | The colour command with V = 0 and the white level in `cctV`. **[asm]**, and **[capture]** issue #155: the Ollny app sends exactly these bytes for warm white on product 134 (warm is `cct` 0, cool is `cct` 0x64). See "White on the E0 01 family" below. |
+| White (product 134) | `E1 23 01 1A 00 00 64 00 10` + 16 x `00 00 00 00 00 <level> 00` | The static paint command with every zone on the warm-white LED. **[device]** issue #155: pure warm white, where the `C1` command above (and the vendor app) mixes in blue. See "Per-zone colours" below. |
+| Per-zone colours | `E1 23 ...` (static), `EC 13 ...` (animated) | See "Per-zone colours" below |
 | Scene | `E1 21 ...` | See doc 20 |
 | Music (device microphone) | `EC 03 ...` on `voiceControlIIPage` products; `E1 24 ...` on `voiceControlPage` (87, 88, 100, 195) and `voiceControlSymphonyPage` (253, 514) products | **[asm]**, see doc 20 |
 | State query | `EA 81 8A 8B` | **[capture]** |
@@ -195,7 +197,38 @@ Christmas string lights and tree toppers with IR remotes. Confirmed on products 
 - On `voiceControlPage` both levels come from one mix ratio `r` (0 to 1): `V = v x r` and `cctV = cctV x (1 - r)` (`voice_control_home_biz_component/effect.dart`, `_onSendRGBColor`). White alone is therefore V = 0 with the level in `cctV`.
 - `voiceControlPage` passes a zero fade (bytes 9-11 `00 00 00`); the other two pages pass 200 ms (`00 00 14`).
 
-Integration note: products 88 and 134 get a white colour mode with brightness only. The command is `E0 01 00 C1 00 00 00 00 <level> 00 00 14 00 00`. Which `cct` value the app holds for a one-channel white was not traced, so 0 (the warm end) is sent **[inferred]**. Colour and white together ("Mixed light") are not offered. Product 2456 is in the set and is not routed to the family (database row, no launcher).
+Integration note: products 88 and 134 get a white colour mode with brightness only. On 88 the command is `E0 01 00 C1 00 00 00 00 <level> 00 00 14 00 00`, with `cct` 0, the warm end. **[capture]** issue #155 confirms these bytes are what the Ollny app sends on 134. On that string the result visibly mixes in blue, in the app too, and cool white (`cct` 0x64) comes out turquoise. The integration therefore whites product 134 with the static paint command, every zone on the warm-white LED, which the tester saw as pure warm white (`const.IOTBT_E0_PAINT_WHITE_PRODUCT_IDS`). This is a deliberate difference from the vendor app, kept on device evidence for 134 only. Colour and white together ("Mixed light") are not offered. Product 2456 is in the set and is not routed to the family (database row, no launcher).
+
+### Per-zone colours: `E1 23` and `EC 13`
+
+Exposed as the `lednetwf_ble.set_zones` action (README, "Zone colours"). E0 01 family only. Both commands go out with cmdId `0x0A`. A colour entry is 7 bytes: `<zone> hs_hi hs_lo V cct cctV 00`, the same colour fields as the `E1 21` palettes (doc 20). `cctV` 100 with the colour at 0 lights a zone pure warm white; `cct` 100 with `cctV` 0 leaves it dark **[device]** (134).
+
+**`E1 23`, static paint.** The zones hold their colours.
+
+```
+E1 23 01 1A 00 00 64 00 <n> n x (00 hs_hi hs_lo V cct cctV 00)
+```
+
+**[asm]** `buildSmearHEXV2Command` (`command_protocol_lib/wifi&ble/symphony2.0_E1.dart:6`) and `buildHEXSymphonySmearV2Cmd` (`symphony_scene/builder.dart:13720`); header field names were not recovered. **[capture]** issue #155: the Ollny app's multi-frame page sends this as a live preview on every edit, always with 16 entries and the zone byte 0. **[device]** (134): replayed from the capture, the zones held still for minutes and through `E0 01` power off and on. Byte 2 `00` also worked. Byte 3 `0x1A` is "fixed" in the app's `CmdSmearSingleEffectType` enum. The integration sends 16 entries and repeats a shorter colour list along the string.
+
+**`EC 13`, animated per-zone colours** (the app's smudge page).
+
+```
+EC 13 01 <effect> 00 00 00 00 00 00 00 00 <speed> <n> n x (zone hs_hi hs_lo V cct cctV 00)
+```
+
+| Byte | Field | Notes |
+|---|---|---|
+| 2 | | `01` in every capture |
+| 3 | effect | `CmdSmearSingleEffectType` **[asm]** (`app_common_command_lib/voice_control_ii/bean/cmd_smear_effect_type.dart`, values in blutter `objs.txt`): loopRight `0x13`, loopLeft `0x14`, marqueeLeft `0x15`, marqueeRight `0x16`, marqueeLeftRight `0x17`, blink `0x18`, breath `0x19`, fixed `0x1A`. **[capture]** issue #155: the Ollny page's seven animation buttons sent `0x13`-`0x19` in that order. `0x1A` is not offered by the integration (untested; `E1 23` already holds still). |
+| 4-11 | | zero |
+| 12 | speed | 1-100, app default `0x4B` (75). **[device]** 1 and 100 visibly slower and faster. |
+| 13 | n | Entry count. The app always sends 16 (unused zones all zero). Fewer were accepted; the controller spreads the listed colours along the string **[device]**. |
+| 14+ | entries | zone 1-based |
+
+The builder for this command is in `app_common_command_lib/voice_control_ii/builder.dart` (`buildSmearSingleFrameBgHexCommand` / `buildCustomModeHEXCommand` area); the 2 December 2026 decode audited that file for `EC 03` only and missed it. The `EC 13` layout above is from the capture.
+
+**Other writes seen on the Ollny multi-frame page** (issue #155, **[capture]**, not decoded, not implemented): "Finish" sends `E0 30 00 00 00 5E EC 12`, then `E0 31 5E 00 00 00 00 EC 12 ...`, then `E0 1E 00`, which seems to store the pattern as a custom effect and starts a lightning-type animation. `E4 12 00 64 64 00 00` set a red background colour. `E0 0E 01` is sent when leaving the edit page; the lights return to their previous state.
 
 ## Family 4: v3
 

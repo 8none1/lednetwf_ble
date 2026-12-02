@@ -4,6 +4,37 @@ This document tracks significant findings and corrections made during the revers
 
 ## Documentation Errors Found and Fixed
 
+### Product 134 confirmed on E0 01; per-zone colours (`E1 23`, `EC 13`); a decode gap
+
+**Date**: 2 December 2026 (branch `feat/issue-155-zones`, for 2.0.1-beta37)
+
+Source: issue #155, two Ollny app (`com.solunix.lite`, a Magic Hue white label) HCI captures
+and direct nRF Connect writes on an IOTBT226 (product 134, fw 0x31, 16 zones), checked
+against the Dazzle Bright decompile.
+
+- **Product 134 is E0 01 [capture].** Power `E0 01 00 23/24`, colour `E0 01 00 C1`, scenes
+  `E1 21`. Writes are accepted only after an MTU exchange (the app asks for 517). 50 of the
+  app's 59 scenes are byte-identical to `IOTBT_E0_SCENES`, so 43-60 move from "app data" to
+  "captured".
+- **White on 134 departs from the app on device evidence.** The Ollny app's warm white is
+  exactly `build_iotbt_e0_white_command`, and on this string it mixes in blue (in the app too).
+  The integration now whites 134 with `E1 23` and every zone on `cctV`, which the tester saw as
+  pure warm white. 88 keeps the app's command.
+- **`EC 13` effect bytes are the app's `CmdSmearSingleEffectType`.** The reporter named them
+  from the icons ("lightning", "star"); the enum says blink `0x18`, breath `0x19`, and has an
+  eighth value, fixed `0x1A`, which is byte 3 of the `E1 23` header too.
+- **Why the decode missed `EC 13`.** The builder lives in
+  `app_common_command_lib/voice_control_ii/builder.dart`, which was read for `EC 03` only. The
+  2 December audit compared commands the integration sends against the app; it did not list
+  app builders the integration lacks. `E1 23` was found (`B_commands.md` item 7) and parked as
+  niche because its header names were lost.
+- **Not a decode issue: first setup of an IOTBT light.** The light entity fixes its colour
+  modes and effect support when created, and the advert callback had not run yet, so a
+  re-added 134 came up with on/off and brightness only. `__init__.py` now applies HA's last
+  stored advert (service data only, identity not state) before the platforms.
+- **`EC 03` micOpen.** The capture's `00` came from the app's own audio source; the
+  integration's `01` (device microphone) is still untested.
+
 ### E0 01 string lights: what the vendor pages send (music, scene lists, white)
 
 **Date**: 2 December 2026 (branch `feat/e0-christmas`, for the release after 2.0.1-beta35)
