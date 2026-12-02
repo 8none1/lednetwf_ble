@@ -49,5 +49,29 @@
         }
       }
     }
+  },
+  "services": {
+    "set_zone_colors": {
+      "name": "Set zone colours",
+      "description": "Give each zone of an E0 01 family string light its own colour, held still or with one of the app's seven zone animations. The first colour goes to zone 1.",
+      "fields": {
+        "colors": {
+          "name": "Colours",
+          "description": "One [R, G, B] or [R, G, B, W] per zone, each 0-255. W is the warm-white LED. For static, up to 16 colours, repeated to fill the 16 zones; animations take up to 30."
+        },
+        "animation": {
+          "name": "Animation",
+          "description": "static holds the colours still (the default). The others are the app's seven smudge animations."
+        },
+        "speed": {
+          "name": "Speed",
+          "description": "Animation speed, 1-100 (the app's default is 75). Not used for static."
+        },
+        "brightness": {
+          "name": "Brightness",
+          "description": "Overall brightness 0-255, applied to colour and white."
+        }
+      }
+    }
   }
 }

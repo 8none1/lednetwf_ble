@@ -18,9 +18,12 @@ from homeassistant.components.light import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import entity_platform
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+import voluptuous as vol
 
-from .const import DOMAIN
+from .const import DOMAIN, IOTBT_E0_SMEAR_ANIMATIONS, IOTBT_E0_SMEAR_MAX_ZONES
 from .device import LEDNetWFDevice
 
 _LOGGER = logging.getLogger(__name__)
@@ -46,6 +49,37 @@ async def async_setup_entry(
         entities.append(LEDNetWFBackgroundLight(device, entry))
 
     async_add_entities(entities)
+
+    # Per-zone colours for the E0 01 string-light family (EC 13 "smudge").
+    platform = entity_platform.async_get_current_platform()
+    platform.async_register_entity_service(
+        SERVICE_SET_ZONE_COLORS,
+        {
+            vol.Required("colors"): vol.All(
+                cv.ensure_list,
+                vol.Length(min=1, max=IOTBT_E0_SMEAR_MAX_ZONES),
+                [vol.All(
+                    cv.ensure_list,
+                    vol.Length(min=3, max=4),
+                    [cv.byte],
+                    vol.Coerce(tuple),
+                )],
+            ),
+            vol.Optional("animation", default="static"): vol.In(
+                list(IOTBT_E0_SMEAR_ANIMATIONS)
+            ),
+            vol.Optional("speed", default=75): vol.All(
+                vol.Coerce(int), vol.Range(min=1, max=100)
+            ),
+            vol.Optional(ATTR_BRIGHTNESS, default=255): vol.All(
+                vol.Coerce(int), vol.Range(min=0, max=255)
+            ),
+        },
+        "async_set_zone_colors",
+    )
+
+
+SERVICE_SET_ZONE_COLORS = "set_zone_colors"
 
 
 class LEDNetWFLight(LightEntity):
@@ -95,6 +129,17 @@ class LEDNetWFLight(LightEntity):
 
         # Register callback for state updates
         device.register_callback(self._handle_state_update)
+
+    async def async_set_zone_colors(
+        self,
+        colors: list[tuple[int, ...]],
+        animation: str = "static",
+        speed: int = 75,
+        brightness: int = 255,
+    ) -> None:
+        """Action handler: give each zone its own colour."""
+        await self._device.set_zone_colors(list(colors), animation, speed, brightness)
+        self.async_write_ha_state()
 
     async def async_will_remove_from_hass(self) -> None:
         """Handle entity removal."""

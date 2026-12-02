@@ -189,6 +189,41 @@ IOTBT_E0_UNSUPPORTED_FX_BY_PRODUCT: Final = {
 # issue #137 tree.
 IOTBT_E0_WARM_WHITE_PRODUCT_IDS: Final = frozenset({88, 134, 2456})
 
+# Animations of the E0 01 family's per-zone "smudge" (Smear/Paint) page, the
+# EC 13 command (protocol.build_iotbt_e0_smear_command). Byte 3 of the command.
+# Values and their order are from an Ollny app capture on product 134, one tap
+# on each of the page's seven animation buttons; the names describe the icons
+# and what the lights did. There is no static choice on that page: with every
+# zone the same colour, no animation is visible.
+IOTBT_E0_SMEAR_ANIMATIONS: Final = {
+    # Not a smudge animation: "static" sends the app's multi-frame paint preview
+    # instead (E1 23, protocol.build_iotbt_e0_paint_command), which holds still.
+    "static": None,
+    "alternate": 0x13,           # the page's default
+    "alternate_reverse": 0x14,   # same, other direction
+    "run_backward": 0x15,        # backward arrow
+    "run_forward": 0x16,         # forward arrow
+    "back_and_forth": 0x17,      # arrows both ways
+    "lightning": 0x18,           # lightning bolt
+    "star": 0x19,                # star
+}
+# More zones than this would not fit one write at the 247-byte MTU these
+# controllers negotiate (8-byte header + 14 + 7 per zone).
+IOTBT_E0_SMEAR_MAX_ZONES: Final = 30
+# The static paint command (E1 23) carries one entry per zone; the app always
+# sends 16, the zone count these controllers report.
+IOTBT_E0_PAINT_ZONES: Final = 16
+# Products whose white mode uses the paint command with every zone on the
+# warm-white channel. On product 134 (Ollny IOTBT226) that lights pure warm
+# white, while the app's own white (E0 01 00 C1, build_iotbt_e0_white_command)
+# mixes in blue. Confirmed by direct writes on that device only.
+IOTBT_E0_PAINT_WHITE_PRODUCT_IDS: Final = frozenset({134})
+
+# Scenes of the default E1 21 table that drive the warm-white channel alone
+# (protocol.IOTBT_E0_SCENES 119-127, from an Ollny app capture on product 134).
+# Hidden on products without that channel, where they would show nothing.
+IOTBT_E0_WHITE_SCENE_IDS: Final = frozenset(range(119, 128))
+
 # Which music command a product of this family gets. In the vendor app:
 # - voiceControlIIPage sends EC 03 (voice_control_ii_music_biz_component/
 #   effect.dart). That is every product not listed below.
@@ -706,6 +741,11 @@ IOTBT_SEGMENT_MUSIC_EFFECTS: Final = {
 # "Warmth" twice and its "Halloween 2" / "Halloween 3" are not the scenes 5 and
 # 6 above, so three names carry a suffix to stay unique: the icon name for the
 # second Warmth, the animation engine for the two Halloween scenes.
+# 119-127 are the white-LED scenes of the Ollny app (IOTBT226, product 134),
+# captured from that app. Their palettes use the warm-white channel only (cctV),
+# so they are offered to IOTBT_E0_WARM_WHITE_PRODUCT_IDS products alone; see
+# IOTBT_E0_WHITE_SCENE_IDS. The Ollny list has "Velvet Dream Time" twice (fx 0B,
+# and fx 01 which fades every LED in and out); the second carries a suffix.
 IOTBT_E0_EFFECTS: Final = {
     1: 'Christmas 1',
     2: 'Christmas 2',
@@ -825,6 +865,15 @@ IOTBT_E0_EFFECTS: Final = {
     116: "Shine",
     117: "Flow",
     118: "Spark",
+    119: "Gentle Candlelight",
+    120: "Sunset Breeze",
+    121: "Moonlight Trail",
+    122: "Velvet Dream Time",
+    123: "Velvet Dream Time 2",
+    124: "Quiet Night Thoughts",
+    125: "Gentle Moonlight",
+    126: "Quiet Time",
+    127: "Warm Afterglow",
 }
 
 # Music modes for the E0 01 string-light family (0xEC 0x03 command, device

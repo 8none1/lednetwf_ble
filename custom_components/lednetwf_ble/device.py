@@ -44,6 +44,7 @@ from .const import (
     CANDLE_MODE_MARKER,
     IOTBT_E0_PRODUCT_IDS,
     IOTBT_E0_WARM_WHITE_PRODUCT_IDS,
+    IOTBT_E0_PAINT_WHITE_PRODUCT_IDS,
     IOTBT_V3_PRODUCT_IDS,
     IOTBT_PRODUCT_IDS_AMBIGUOUS_IN_0x81,
     IOTBT_SEGMENT_PRODUCT_IDS,
@@ -2116,6 +2117,46 @@ class LEDNetWFDevice:
             return True
         return False
 
+    async def set_zone_colors(
+        self,
+        colors: list[tuple[int, ...]],
+        animation: str = "static",
+        speed: int = 75,
+        brightness: int = 255,
+    ) -> bool:
+        """Give each zone its own colour (E0 01 family, EC 13 "smudge").
+
+        colors[0] goes to zone 1. Each colour is (r, g, b) or (r, g, b, w),
+        0-255. animation is a key of IOTBT_E0_SMEAR_ANIMATIONS, speed 1-100,
+        brightness 0-255.
+        """
+        from .const import IOTBT_E0_SMEAR_ANIMATIONS
+
+        if not self.is_iotbt_e0:
+            _LOGGER.warning(
+                "%s: zone colours are only supported on the E0 01 string-light family",
+                self._name,
+            )
+            return False
+        if animation not in IOTBT_E0_SMEAR_ANIMATIONS:
+            _LOGGER.warning("%s: unknown zone animation %r", self._name, animation)
+            return False
+        brightness_pct = round(max(0, min(255, brightness)) * 100 / 255)
+        mode = IOTBT_E0_SMEAR_ANIMATIONS[animation]
+        if mode is None:
+            # Static: the paint command, one entry per zone.
+            packet = protocol.build_iotbt_e0_paint_command(colors, brightness_pct)
+        else:
+            packet = protocol.build_iotbt_e0_smear_command(
+                colors, mode, speed, brightness_pct
+            )
+        if await self._send_command(packet):
+            self._is_on = True
+            self._effect = None
+            self._notify_callbacks()
+            return True
+        return False
+
     async def set_rgb_color(
         self, rgb: tuple[int, int, int], brightness: int = 255, transition: float | None = None
     ) -> bool:
@@ -2319,7 +2360,11 @@ class LEDNetWFDevice:
             _LOGGER.warning("Device %s has no fixed white channel", self._name)
             return False
         brightness_pct = max(1, round(brightness * 100 / 255)) if brightness > 0 else 0
-        if self.has_e0_white:
+        if self.has_e0_white and self._advertised_product_id in IOTBT_E0_PAINT_WHITE_PRODUCT_IDS:
+            # Every zone on the warm-white channel via the static paint command:
+            # pure warm white, where the colour command mixes in blue.
+            packet = protocol.build_iotbt_e0_paint_command([(0, 0, 0, 255)], brightness_pct)
+        elif self.has_e0_white:
             # E0 01 string lights with a warm-white channel: the colour command
             # with V 0 and the level in cctV.
             packet = protocol.build_iotbt_e0_white_command(brightness_pct)

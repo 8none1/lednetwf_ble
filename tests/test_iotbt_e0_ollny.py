@@ -1,0 +1,169 @@
+"""Ollny RGBW fairy lights (IOTBT226, product 134, firmware 0x31, 16 zones).
+
+Hex is from two Ollny app captures (Android HCI snoop logs) and from direct
+writes confirmed on the device.
+"""
+from __future__ import annotations
+
+from unittest.mock import MagicMock
+
+import pytest
+
+from lednetwf_ble import protocol
+from lednetwf_ble.const import (
+    IOTBT_E0_EFFECTS,
+    IOTBT_E0_SMEAR_ANIMATIONS,
+    IOTBT_E0_WHITE_SCENE_IDS,
+)
+from lednetwf_ble.device import LEDNetWFDevice
+from lednetwf_ble.protocol import EffectType
+
+SERVICE_UUID_5A00 = "00005a00-0000-1000-8000-00805f9b34fb"
+# IOTBT226 service data: sta 0x5B, product 0x0086, fw 0x31, flags2 0x00.
+ADV_IOTBT226 = bytes.fromhex("5B070865F0614226008631080100")
+
+
+def body(packet: bytearray) -> str:
+    return bytes(packet[8:]).hex()
+
+
+def make_device() -> LEDNetWFDevice:
+    d = LEDNetWFDevice(MagicMock(), "08:65:F0:61:42:26", "IOTBT226", product_id=0x00)
+    d.update_from_advertisement({}, {SERVICE_UUID_5A00: ADV_IOTBT226})
+    return d
+
+
+def test_routed_to_e0_with_white_scenes():
+    d = make_device()
+    assert d.advertised_product_id == 134
+    assert d.is_iotbt_e0
+    assert d.effect_type == EffectType.IOTBT_E0
+    names = d.effect_list
+    for eid in IOTBT_E0_WHITE_SCENE_IDS:
+        assert IOTBT_E0_EFFECTS[eid] in names
+
+
+# The app's own white page: warm is cct 0, cool is cct 100, the level in cctV.
+@pytest.mark.parametrize("level,payload", [
+    (100, "e00100c100000000640000140000"),   # warm white
+    (51, "e00100c100000000330000140000"),
+])
+def test_warm_white_matches_app(level, payload):
+    assert body(protocol.build_iotbt_e0_white_command(level)) == payload
+
+
+def test_white_scenes_are_the_captured_bytes():
+    captured = {
+        "Gentle Candlelight": "e12100640200015027000000000000010000000064",
+        "Moonlight Trail": "e121006412000150250000000000000200000000640000640000",
+        "Quiet Time": "e12100640d01010513000000000000010000000064",
+        "Warm Afterglow": "e12100640f000164140000000000000200000000640000640000",
+    }
+    by_name = {name: eid for eid, name in IOTBT_E0_EFFECTS.items()}
+    for name, payload in captured.items():
+        eid = by_name[name]
+        assert body(protocol.build_iotbt_e0_effect_command(eid, product_id=134)) == payload
+
+
+
+GREEN_RED_16 = "".join(
+    f"{i:02x}" + ("3c6464" if i % 2 else "006464") + "000000" for i in range(1, 17)
+)
+
+
+@pytest.mark.parametrize("animation,speed,header", [
+    ("alternate", 75, "ec1301130000000000000000" + "4b10"),
+    ("alternate", 100, "ec1301130000000000000000" + "6410"),
+    ("alternate", 11, "ec1301130000000000000000" + "0b10"),
+    ("alternate_reverse", 11, "ec1301140000000000000000" + "0b10"),
+    ("run_backward", 11, "ec1301150000000000000000" + "0b10"),
+    ("run_forward", 11, "ec1301160000000000000000" + "0b10"),
+    ("back_and_forth", 11, "ec1301170000000000000000" + "0b10"),
+    ("lightning", 11, "ec1301180000000000000000" + "0b10"),
+    ("star", 11, "ec1301190000000000000000" + "0b10"),
+])
+def test_smear_matches_capture(animation, speed, header):
+    colours = [(0, 255, 0), (255, 0, 0)] * 8
+    pkt = protocol.build_iotbt_e0_smear_command(
+        colours, IOTBT_E0_SMEAR_ANIMATIONS[animation], speed
+    )
+    assert body(pkt) == header + GREEN_RED_16
+    assert bytes(pkt[2:8]).hex() == "8000007e7f0a"
+
+
+def test_smear_white_zone_is_cctv():
+    # Lit every zone pure warm white on the device.
+    pkt = protocol.build_iotbt_e0_smear_command([(0, 0, 0, 255)] * 16)
+    entries = body(pkt)[28:]
+    assert entries == "".join(f"{i:02x}000000006400" for i in range(1, 17))
+
+
+def test_smear_off_zone_is_all_zero():
+    pkt = protocol.build_iotbt_e0_smear_command([(255, 0, 0), (0, 0, 0)])
+    assert body(pkt).endswith("01006464000000" + "02000000000000")
+
+
+def test_smear_brightness_scales_colour_and_white():
+    pkt = protocol.build_iotbt_e0_smear_command([(255, 0, 0, 255)], brightness=50)
+    assert body(pkt).endswith("01006432003200")
+
+
+def test_device_rejects_unknown_animation():
+    import asyncio
+
+    d = make_device()
+    d._send_command = MagicMock()
+    assert asyncio.run(d.set_zone_colors([(255, 0, 0)], animation="spin")) is False
+    d._send_command.assert_not_called()
+
+
+# Static paint (E1 23). M1 is byte-identical to the app's last preview write.
+PAINT_HEADER = "e123011a0000640010"
+OFF = "00" * 7
+
+
+def test_paint_matches_capture():
+    colours = [(255, 0, 0), (255, 128, 0), (255, 255, 0), (0, 255, 0),
+               (0, 255, 255), (0, 0, 255), (0, 0, 0)] + [(0, 0, 0)] * 9
+    pkt = protocol.build_iotbt_e0_paint_command(colours)
+    expected = (
+        PAINT_HEADER
+        + "00006464000000" + "000f6464000000" + "001e6464000000" + "003c6464000000"
+        + "005a6464000000" + "00786464000000" + OFF * 10
+    )
+    assert body(pkt) == expected
+    assert bytes(pkt[2:8]).hex() == "800000797a0a"
+
+
+def test_paint_short_list_repeats_and_white():
+    pkt = protocol.build_iotbt_e0_paint_command([(255, 0, 0), (0, 255, 0)])
+    assert body(pkt) == PAINT_HEADER + ("00006464000000" + "003c6464000000") * 8
+    pkt = protocol.build_iotbt_e0_paint_command([(0, 0, 0, 255)])
+    assert body(pkt) == PAINT_HEADER + "00000000006400" * 16   # pure warm white on the device
+
+
+def _sent(d) -> list[str]:
+    return [body(call.args[0]) for call in d._send_command.call_args_list]
+
+
+def test_static_zone_colours_use_paint():
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    d = make_device()
+    d._send_command = AsyncMock(return_value=True)
+    assert asyncio.run(d.set_zone_colors([(255, 0, 0), (0, 255, 0)]))
+    assert _sent(d)[0].startswith(PAINT_HEADER)
+    assert asyncio.run(d.set_zone_colors([(255, 0, 0)], animation="star", speed=11))
+    assert _sent(d)[1].startswith("ec1301190000000000000000" + "0b01")
+
+
+def test_white_mode_on_134_is_paint_white():
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    d = make_device()
+    assert d.has_e0_white
+    d._send_command = AsyncMock(return_value=True)
+    assert asyncio.run(d.set_white(255))
+    assert _sent(d)[0] == PAINT_HEADER + "00000000006400" * 16

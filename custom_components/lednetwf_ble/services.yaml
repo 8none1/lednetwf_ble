@@ -1,0 +1,36 @@
+set_zone_colors:
+  target:
+    entity:
+      integration: lednetwf_ble
+      domain: light
+  fields:
+    colors:
+      required: true
+      example: "[[255,0,0],[0,255,0],[0,0,0,255]]"
+      selector:
+        object:
+    animation:
+      default: static
+      selector:
+        select:
+          options:
+            - static
+            - alternate
+            - alternate_reverse
+            - run_backward
+            - run_forward
+            - back_and_forth
+            - lightning
+            - star
+    speed:
+      default: 75
+      selector:
+        number:
+          min: 1
+          max: 100
+    brightness:
+      default: 255
+      selector:
+        number:
+          min: 0
+          max: 255

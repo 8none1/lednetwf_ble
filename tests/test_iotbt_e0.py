@@ -16,6 +16,9 @@ SERVICE_UUID_5A00 = "00005a00-0000-1000-8000-00805f9b34fb"
 ADV_IOTBT6E0 = bytes.fromhex("5B070865F05256E000C54208012A")
 
 
+WHITE_SCENES = frozenset(range(119, 128))  # Ollny white-LED scenes
+
+
 def body(packet: bytearray) -> str:
     """Payload after the 8-byte transport header."""
     return bytes(packet[8:]).hex()
@@ -108,10 +111,11 @@ def test_header_matches_capture():
 
 def test_all_scenes_are_well_formed_and_named():
     # 1-82: the default table. 83-118: scenes only the voiceControlPage tables have.
-    assert len(IOTBT_E0_EFFECTS) == 118
-    assert len(set(IOTBT_E0_EFFECTS.values())) == 118  # names are unique
-    assert set(protocol.IOTBT_E0_SCENES) == set(range(1, 83))
-    assert set(IOTBT_E0_EFFECTS) == set(range(1, 119))
+    # 119-127: the Ollny white-LED scenes, also in the default table.
+    assert len(IOTBT_E0_EFFECTS) == 127
+    assert len(set(IOTBT_E0_EFFECTS.values())) == 127  # names are unique
+    assert set(protocol.IOTBT_E0_SCENES) == set(range(1, 83)) | WHITE_SCENES
+    assert set(IOTBT_E0_EFFECTS) == set(range(1, 128))
     for eid in protocol.IOTBT_E0_SCENES:
         pkt = protocol.build_iotbt_e0_effect_command(eid)
         p = bytes(pkt[8:])
@@ -199,9 +203,9 @@ def test_star_hidden_scenes_are_the_high_fx_engines():
     # 83 and up belong to the voiceControlPage products only.
     assert {eid for eid in hidden if eid <= 82} == {
         eid for eid, hexstr in protocol.IOTBT_E0_SCENES.items()
-        if bytes.fromhex(hexstr)[4] >= 0x19
+        if bytes.fromhex(hexstr)[4] >= 0x19 and eid <= 82
     }
-    assert {eid for eid in hidden if eid > 82} == set(range(83, 119))
+    assert {eid for eid in hidden if eid > 82} == set(range(83, 119)) | WHITE_SCENES
     assert {48, 53, 55, 56, 58, 59} <= hidden      # fx 0x1d, 0x20, 0x20, 0x22, 0x21, 0x1b
     assert not {43, 44, 49, 82} & hidden           # fx 0x0f, 0x0e, 0x0d, 0x11
 
@@ -316,7 +320,7 @@ def test_new_scenes_listed_after_the_captured_ones():
 # --- Per-product scene lists ------------------------------------------------------
 
 def test_product_224_hides_the_four_fx_the_app_drops():
-    hidden = hidden_scene_ids(224) - set(range(83, 119))
+    hidden = hidden_scene_ids(224) - set(range(83, 119)) - WHITE_SCENES
     assert {bytes.fromhex(protocol.IOTBT_E0_SCENES[eid])[4] for eid in hidden} <= {1, 3, 7, 16}
     # Birthday, Thunder and lightning and Cloakroom are the three the app removes.
     assert {IOTBT_E0_EFFECTS[eid] for eid in hidden} == {
@@ -328,11 +332,15 @@ def test_products_without_a_rule_hide_nothing():
     from lednetwf_ble.const import IOTBT_E0_MUSIC_V2_EFFECTS
 
     for pid in (132, 134, 197, None):
-        # All 82 scenes of the default table; 83 and up are voiceControlPage only.
-        assert hidden_scene_ids(pid) == frozenset(range(83, 119))
+        # All 82 scenes of the default table; 83-118 are voiceControlPage only.
+        # The white-LED scenes 119-127 only on a product with a warm-white channel.
+        expected = frozenset(range(83, 119))
+        if pid != 134:
+            expected |= WHITE_SCENES
+        assert hidden_scene_ids(pid) == expected
         # Their music is EC 03, so the E1 24 modes are what is left out.
         assert protocol.iotbt_e0_hidden_scenes(pid) == (
-            frozenset(range(83, 119)) | frozenset(IOTBT_E0_MUSIC_V2_EFFECTS)
+            expected | frozenset(IOTBT_E0_MUSIC_V2_EFFECTS)
         )
 
 
@@ -366,10 +374,12 @@ def test_voice_control_page_products_get_no_ec03_music():
 def test_junxin_products_use_their_own_table():
     table = protocol.IOTBT_E0_SCENES_JUNXIN
     assert len(table) == 73
-    assert set(table) == set(protocol.IOTBT_E0_SCENES) - set(range(16, 25))
+    assert set(table) == set(protocol.IOTBT_E0_SCENES) - set(range(16, 25)) - WHITE_SCENES
     for pid in (231, 232):
         assert protocol.iotbt_e0_scene_table(pid) is table
-        assert hidden_scene_ids(pid) == frozenset(range(16, 25)) | frozenset(range(83, 119))
+        assert hidden_scene_ids(pid) == (
+            frozenset(range(16, 25)) | frozenset(range(83, 119)) | WHITE_SCENES
+        )
         assert protocol.build_iotbt_e0_effect_command(16, product_id=pid) is None
     # Birthday (15): seven colours and speed 75 here, six colours and speed 80 by default.
     junxin = body(protocol.build_effect_command(
@@ -896,7 +906,10 @@ def test_product_2456_is_listed_but_not_routed():
 def test_set_white_on_product_134():
     d = capture_sends(make_product(134))
     assert asyncio.run(d.set_white(128))
-    assert d.sent[-1] == "e00100c100000000320000140000"
+    # 134 (Ollny IOTBT226) whites through the static paint command: every zone on
+    # the warm-white channel, which lit pure warm white where E0 01 00 C1 mixed
+    # in blue (IOTBT_E0_PAINT_WHITE_PRODUCT_IDS).
+    assert d.sent[-1] == "e123011a0000640010" + "00000000003200" * 16
     assert d.white_mode and d.brightness == 128 and d.rgb_color is None
     # A colour leaves white mode and sends cct / cctV as zero again.
     asyncio.run(d.set_rgb_color((255, 0, 0), 255))
