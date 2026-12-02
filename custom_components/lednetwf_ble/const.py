@@ -571,7 +571,10 @@ def get_iotbt_effects(effect_count: int = IOTBT_DEFAULT_EFFECT_COUNT) -> dict[in
 
 # IOTBT music reactive effects (0xE1 0x05 command)
 # Source: model_iotbt_0x80.py - Music mode uses effect IDs shifted by << 8
-# Only effects 1, 2, 3, 4, 7, 8, 12, 13 exist on the device (5, 6, 9, 10, 11 don't exist)
+# These eight (1, 2, 3, 4, 7, 8, 12, 13) are the ones the old integration listed.
+# The vendor app defines wire modes 1-26 (see IOTBT_SEGMENT_MUSIC_MODE_NAMES below),
+# so the earlier note here that 5, 6, 9, 10 and 11 "don't exist" was wrong: they
+# were just not in that list. The Telink family keeps this list unchanged.
 # Effect IDs are encoded as (effect_num << 8) to distinguish from regular effects
 IOTBT_MUSIC_EFFECTS: Final = {
     0x100: "Music 1",   # 1 << 8
@@ -582,6 +585,53 @@ IOTBT_MUSIC_EFFECTS: Final = {
     0x800: "Music 8",   # 8 << 8
     0xC00: "Music 12",  # 12 << 8
     0xD00: "Music 13",  # 13 << 8
+}
+
+# E1 05 music modes as the vendor app defines them: wire value (byte 4) -> name.
+# Source: MusicTypeExt.value, magichome2_control_page/src/pages/view/music_preview/
+# music_bean_dao.dart (Dazzle Bright app, blutter asm). The names are the app's
+# MusicType enum identifiers split into words, not its translated UI strings.
+# Several enum members share a wire value (5 is also "energy", 6 "billiant",
+# 8 "jump", 9 "colorfulAmplification", 11 "joy", 12 "firefly", 13 "scroll");
+# the first member is used. In the app 1-4 are the lamp modes, 5-14 the strip
+# modes, 15-18 the fireworks-lamp modes and 19-26 the newer strip modes.
+IOTBT_SEGMENT_MUSIC_MODE_NAMES: Final = {
+    1: "Spectrum",
+    2: "Lamp Star Burst",
+    3: "Spectrum Rebound",
+    4: "Spectrum Launch",
+    5: "Star Burst",
+    6: "Stroboscopic",
+    7: "Start Flash",
+    8: "Specific Flash",
+    9: "Brightness Change",
+    10: "Drums",
+    11: "Flicker",
+    12: "Music Water",
+    13: "Segmented Flash",
+    14: "Change Color",
+    15: "Meteor Fireworks",
+    16: "Gradient Meteor Fireworks",
+    17: "Bridge Fireworks",
+    18: "Monkey Fireworks",
+    19: "Colorful Flashes",
+    20: "Static Colorful Strobe",
+    21: "Colorful Twinkling Stars",
+    22: "Flowing Color Strobe",
+    23: "Flowing Between",
+    24: "Single Color Flashes",
+    25: "Flowing Color Strobe Fixed",
+    26: "Colorful Twinkling Stars Fixed",
+}
+
+# Music effects offered to the IOTBT segment family: all 26 app modes, keyed
+# (mode << 8) like IOTBT_MUSIC_EFFECTS. The eight modes that were already listed
+# keep their "Music N" names and ids so existing automations still resolve; the
+# other eighteen carry the app's name as well. None of the eighteen has been
+# seen on a real device, and which of them a given firmware accepts is unknown.
+IOTBT_SEGMENT_MUSIC_EFFECTS: Final = {
+    (mode << 8): IOTBT_MUSIC_EFFECTS.get(mode << 8, f"Music {mode} ({name})")
+    for mode, name in IOTBT_SEGMENT_MUSIC_MODE_NAMES.items()
 }
 
 # Scene names for the E0 01 string-light family (0xE1 0x21 command, issue #126).
@@ -637,12 +687,17 @@ IOTBT_E0_EFFECTS: Final = {
 # These devices use 0xE1 0x03 for color, 0xE1 0x01 for effects, 0x3B for power
 # Effects are numbered 1-99 (similar to addressable strip effects)
 # IOTBT segment-based scene effects (0xE1 0x01 command).
-# Names and ordering come from the Surplife/MagicHome app's built-in scene list,
-# captured from an IOTBT6BA via GitHub issue #83. The integer key is the position
-# in that list (1-46), NOT the device's internal scene byte: the scene byte is not
-# unique (e.g. several scenes share 0x03), so the full per-scene template lives in
-# protocol.IOTBT_SEGMENT_EFFECT_SCENES, keyed by the same position id. Keep the two
-# dicts aligned (same keys, same order).
+# Names and ordering of 1-46 come from the Surplife/MagicHome app's built-in scene
+# list, captured from an IOTBT6BA via GitHub issue #83. The integer key is the
+# position in that list, NOT the device's internal scene byte (the app's
+# performMode): that byte is not unique (e.g. several scenes share 0x03), so the
+# full per-scene template lives in protocol.IOTBT_SEGMENT_EFFECT_SCENES, keyed by
+# the same id. Keep the two dicts aligned (same keys, same order).
+# 47 onwards are further presets from the vendor app's own table, not captured
+# from a device (see the note in protocol.py). Names are the app's, written in
+# the same style as 1-46 (title case, no apostrophes or full stops); the app's
+# exact string is in the trailing comment where it differs. Do not renumber or
+# rename 1-46: automations refer to them by name.
 IOTBT_SEGMENT_EFFECTS: Final = {
     1: "Game",
     2: "Party",
@@ -690,6 +745,41 @@ IOTBT_SEGMENT_EFFECTS: Final = {
     44: "Planet Journey",
     45: "Warning",
     46: "Color Collision",
+    # Atmosphere tab
+    47: "Coffee Around",  # app: "Coffee around"
+    48: "Alice In Wonderland",  # app: "Alice in Wonderland"
+    49: "Disneyland",
+    50: "Star Of Ocean",
+    51: "Lighting Ceremony",  # app: "Lighting ceremony"
+    52: "Angel",
+    # Weather tab
+    53: "Sunshine",
+    54: "Starlit Sky",  # app: "Starlit sky"
+    # Festival tab
+    55: "Turkey Party",  # app: "Turkey party"
+    56: "Pitchfork Music 1",
+    57: "Pitchfork Music 2",
+    58: "St Patricks Day",  # app: "St. Patrick's Day"
+    59: "Pancake Day",  # app: "Pancake day"
+    60: "Carnival",
+    61: "Pumpkin Festival",
+    62: "Puppet Festival",
+    63: "Easter Eggs",  # app: "Easter eggs"
+    64: "Candy Cane",
+    65: "Carnival Day",
+    66: "The Spring Festival",
+    # Life tab
+    67: "Go Home",
+    68: "Inverted Image",
+    69: "City Noise",  # app: "City noise"
+    70: "Coffee Time",  # app: "Coffee time"
+    71: "Tipsy",
+    72: "Secret Corner",  # app: "Secret corner"
+    73: "Fireworks On Earth",  # app: "Fireworks on Earth"
+    74: "Visual Feast",  # app: "Visual feast"
+    75: "Wall Lamp",  # app: "Wall lamp"
+    76: "Market",
+    77: "Graffiti Wall",
 }
 
 # Product IDs with special speed encoding (inverted 0x01-0x1F scale)
@@ -963,9 +1053,9 @@ def get_effect_list(
             if eid not in iotbt_e0_hidden_scenes
         ]
     elif effect_type == EffectType.IOTBT_SEGMENT:
-        # IOTBT Segment-based devices have 99 effects via 0xE1 0x01 command
+        # IOTBT segment devices: scenes via 0xE1 0x01, music modes via 0xE1 0x05
         effects = list(IOTBT_SEGMENT_EFFECTS.values())
-        effects.extend(list(IOTBT_MUSIC_EFFECTS.values()))
+        effects.extend(list(IOTBT_SEGMENT_MUSIC_EFFECTS.values()))
 
     # Add sound reactive option for devices with built-in microphone (non-IOTBT)
     # IOTBT devices have specific music effects listed above instead
@@ -1084,11 +1174,11 @@ def get_effect_id(
             if name == effect_name and eid not in iotbt_e0_hidden_scenes:
                 return eid
     elif effect_type == EffectType.IOTBT_SEGMENT:
-        # Segment-based effects (1-99) via 0xE1 0x01 command
+        # Segment scenes via 0xE1 0x01 command
         for eid, name in IOTBT_SEGMENT_EFFECTS.items():
             if name == effect_name:
                 return eid
-        for eid, name in IOTBT_MUSIC_EFFECTS.items():
+        for eid, name in IOTBT_SEGMENT_MUSIC_EFFECTS.items():
             if name == effect_name:
                 return eid  # Already encoded (e.g., 0x100 for Music 1)
     return None
