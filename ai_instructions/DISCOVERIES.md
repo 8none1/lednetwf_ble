@@ -983,3 +983,25 @@ percentage; what such firmware reports is unknown (the app's state mixins were n
 Not fixed: the advert path (`parse_manufacturer_data`, SIMPLE effect branch) takes speed
 from `data[16]` (0x81 byte 4, which echoes 0x23) and brightness from `data[17]` (0x81 byte
 5, the speed byte). Needs an advert capture from a SIMPLE device running an effect.
+
+### Ring / FillLight: any options save wrote default LED settings
+
+**Date**: 2 December 2026
+
+**Products**: 0x53 (83), 0x1D (29), the `ADDRESSABLE_0x53` branch of
+`__init__.async_options_updated`.
+
+The branch compared the options with `device._led_count / _led_type / _color_order`.
+Nothing fills those in at runtime for a ring (the 0x63 query is only sent by the config
+flow, on a throwaway device object), so they were always `None` and every options save,
+including one that only changed the disconnect delay, sent `62 00 3C 01 02 A1` (60 LEDs,
+WS2812B, GRB, or whatever the form defaults were).
+
+Fix: the branch now returns early when `CONF_LED_COUNT` is not in the options or the device
+values are unknown (the rule the IOTBT segment branch already had), and
+`_seed_ring_led_settings` takes the saved options as the baseline at setup. A write happens
+only when the user changes an LED field in the form. The `62` command bytes are unchanged.
+
+The app has no `62` builder at all (it sends `E1 08` / `E0 14` / `E1 0A` to product 83, and
+product 29 is not in its database), so the ring command itself is still only backed by the
+v1 integration.
