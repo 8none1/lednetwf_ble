@@ -34,6 +34,8 @@ from .const import (
     get_effect_id,
     convert_brightness_from_adv,
     convert_speed_from_adv,
+    convert_speed_from_inverted_31,
+    INVERTED_SPEED_PRODUCT_IDS,
     SOUND_REACTIVE_MARKER,
     CANDLE_MODE_MARKER,
     IOTBT_E0_PRODUCT_IDS,
@@ -112,6 +114,9 @@ class LEDNetWFDevice:
         self._white_mode: bool = False  # fixed warm-white output (segment 170)
         self._effect: str | None = None
         self._effect_speed: int = DEFAULT_EFFECT_SPEED  # 0-100
+        # Sound Reactive mic sensitivity, 0-100 raw on the wire. Kept apart
+        # from _effect_speed so the two do not overwrite each other.
+        self._mic_sensitivity: int | None = None
 
         # Background color state (for devices that support it - 0x56, 0x80)
         self._bg_rgb: tuple[int, int, int] | None = None
@@ -289,8 +294,19 @@ class LEDNetWFDevice:
 
     @property
     def effect_speed(self) -> int:
-        """Return effect speed (0-100)."""
+        """Return effect speed (0-100).
+
+        While Sound Reactive is running the speed slider stands in for the
+        mic sensitivity, so that is what is returned.
+        """
+        if self._effect == "Sound Reactive" and self._mic_sensitivity is not None:
+            return self._mic_sensitivity
         return self._effect_speed
+
+    @property
+    def mic_sensitivity(self) -> int | None:
+        """Return Sound Reactive mic sensitivity (0-100), None if not known."""
+        return self._mic_sensitivity
 
     @property
     def effect_type(self) -> EffectType:
@@ -346,7 +362,11 @@ class LEDNetWFDevice:
 
     @property
     def advertised_product_id(self) -> int | None:
-        """Return the product ID from the advertisement (bytes 8-9), if seen."""
+        """Return the product ID from the advertisement (bytes 8-9), if seen.
+
+        Before the first advert it is filled from a state reply instead
+        (EA 81 bytes 3-4, or byte 1 of a 0x81 reply).
+        """
         return self._advertised_product_id
 
     @property
@@ -601,6 +621,30 @@ class LEDNetWFDevice:
         if transition is None or not self.supports_transition:
             return fallback
         return protocol.transition_to_v2_delay(transition)
+
+    @property
+    def simple_effect_speed_inverted(self) -> bool:
+        """Return True if SIMPLE effects carry speed as the inverted 1-31 byte.
+
+        Mirrors the send path in set_effect(): scene_data_v3 (E0 02) carries
+        speed 0-100, everything else (0x61, 0x38, scene_data, scene_data_v2)
+        carries the inverted 1-31 byte. ble_devices.json declares speed
+        min=1 max=31 for scene_data and scene_data_v2 on every product.
+        The 0x81 state reply echoes the byte that was sent (issue #99).
+        """
+        if self.effect_type != EffectType.SIMPLE:
+            return False
+        if self._product_id in INVERTED_SPEED_PRODUCT_IDS:
+            # Products already decoded as inverted keep that behaviour
+            return True
+        if self._product_id is None:
+            return True  # set_effect() falls back to 0x61 / 0x38
+        best = get_best_function(
+            self._product_id,
+            self.device_version,
+            ["scene_data_v3", "scene_data_v2", "scene_data"],
+        )
+        return best != "scene_data_v3"
 
     @property
     def uses_0x38_effects(self) -> bool:
@@ -1129,6 +1173,36 @@ class LEDNetWFDevice:
             _LOGGER.debug("Quoted hex extraction failed: %s", ex)
             return None
 
+    def _adopt_product_id_from_state(self, product_id: int, source: str) -> None:
+        """Take the product ID from a state reply when no advert has given one.
+
+        The app reads the product ID from EA 81 bytes 3-4
+        (parserWifiBleV2DeviceInfoStateData) and from byte 1 of a real 0x81
+        reply (parserWifiBleV1LightStandardState). The IOTBT family tables are
+        keyed on the advertised product ID, so without this a device whose
+        advert has not been seen yet (connected devices stop advertising)
+        stays on the default Telink command set.
+
+        Only fills an unset value. An advert-derived value is never replaced
+        here, and a later advert replaces this one.
+        """
+        if self._advertised_product_id is not None or product_id == 0:
+            return
+        self._advertised_product_id = product_id
+        _LOGGER.info(
+            "[%s] Product ID 0x%02X (%d) taken from %s state reply (no advert seen yet)",
+            self._name, product_id, product_id, source,
+        )
+        # Same rule as the advert path: a listed segment product is segment.
+        # _is_iotbt_segment also drives effect_type.
+        if (
+            self.is_iotbt
+            and product_id in IOTBT_SEGMENT_PRODUCT_IDS
+            and not self._is_iotbt_segment
+        ):
+            self._is_iotbt_segment = True
+            _LOGGER.info("[%s] IOTBT detected as segment from product ID", self._name)
+
     def _parse_device_state2_response(self, data: bytes) -> None:
         """Parse DeviceState2 format (0xEA 0x81 magic header).
 
@@ -1137,27 +1211,38 @@ class LEDNetWFDevice:
 
         Source: protocol_docs/17_device_configuration.md
         Source: com/zengge/wifi/Device/DeviceState2.java
+        Source: Dazzle Bright app, parserWifiBleV2DeviceInfoStateData and
+            parserWifiBleV2ModeState (blutter asm)
 
         Format:
         - Bytes 0-1: 0xEA 0x81 (magic header)
-        - Byte 2: Reserved/unknown
-        - Bytes 3-4: Device mesh address (big-endian, & 0x7FFF)
-        - Byte 5: Mode
+        - Byte 2: Not read by the app (00 and 01 seen in captures)
+        - Bytes 3-4: Product ID (big-endian). Not a mesh address: the mask in
+          DeviceState2.java is 0xFFFF (jadx printed it as a MeshAddress
+          constant), and product IDs above 0x7FFF exist.
+        - Byte 5: Version (the app's ledVersion, service data byte 11)
         - Byte 6: Power (0x23 = ON, others = OFF)
-        - Bytes 7+: Additional state data (RGB, brightness, etc.)
+        - Byte 7: Mode, byte 8: mode value, byte 9: speed (family-specific)
+        - Bytes 10+: Colour type, hue/sat, value, CCT, then a per-family tail
         """
         if len(data) < 7:
             _LOGGER.debug("DeviceState2 response too short: %d bytes", len(data))
             return
 
         # Parse DeviceState2 format
-        address = ((data[3] << 8) | data[4]) & 0x7FFF
-        mode = data[5] & 0xFF
+        # Bytes 3-4 are the product ID. Fill it in if no advert has been seen,
+        # before the family checks below, so this frame is read with the right
+        # layout. No 0x7FFF mask: product IDs above 0x7FFF exist.
+        product_id = (data[3] << 8) | data[4]
+        self._adopt_product_id_from_state(product_id, "EA 81")
+
+        version = data[5] & 0xFF
         is_on = data[6] == 0x23
+        mode = data[7] & 0xFF if len(data) > 7 else 0
 
         _LOGGER.debug(
-            "DeviceState2: address=0x%04X, mode=0x%02X, power=%s",
-            address, mode, "ON" if is_on else "OFF"
+            "DeviceState2: product_id=0x%04X, version=0x%02X, mode=0x%02X, power=%s",
+            product_id, version, mode, "ON" if is_on else "OFF"
         )
 
         self._is_on = is_on
@@ -1224,10 +1309,16 @@ class LEDNetWFDevice:
 
         # Store result for probing - DeviceState2 format provides limited info
         # but we need to populate _last_state_response for probe_capabilities() to work
+        # Nothing reads the mode fields of this dict for EA 81 frames
+        # (probe_capabilities only uses r/g/b/ww/cw); they are kept for
+        # compatibility with the 0x81 result shape.
         self._last_state_response = {
             "is_on": is_on,
+            "product_id": product_id,
+            "version": version,
             "mode": mode,
-            "mesh_address": address,
+            # Old name for bytes 3-4, kept in case anything still reads it
+            "mesh_address": product_id,
             # IOTBT doesn't provide RGB values in a usable format
             # Set to 0 so probing doesn't think colors changed
             "r": 0,
@@ -1238,7 +1329,10 @@ class LEDNetWFDevice:
             # Mode flags for compatibility with standard state response parsing
             "is_rgb_mode": False,
             "is_white_mode": False,
-            "is_effect_mode": mode not in (0x23, 0x24),  # Anything besides power states
+            # Byte 7 means different things per family (0x24 / 0x25 on segment
+            # and E0 01, 0xA3 / 0x71 on product 100), so no effect flag is
+            # derived here. This used to be computed from byte 5, the version.
+            "is_effect_mode": False,
             "mode_type": mode,
             "sub_mode": 0,
         }
@@ -1302,6 +1396,10 @@ class LEDNetWFDevice:
         - White mode: from value1 (byte 5), scaled 0-100 → 0-255
         - Effect mode: from byte 6 (R position), scaled 0-100 → 0-255
         """
+        if len(data) >= 14 and data[0] == 0x81:
+            # Byte 1 of a real 0x81 reply is the product ID (8-bit)
+            self._adopt_product_id_from_state(data[1], "0x81")
+
         result = protocol.parse_state_response(
             data,
             simple_effects=self.effect_type == EffectType.SIMPLE,
@@ -1354,9 +1452,16 @@ class LEDNetWFDevice:
                 #       now, which changes constantly. NOT brightness or speed.
                 # Brightness is not reported while an effect is running, so it
                 # is deliberately left at whatever we last set.
-                self._effect_speed = convert_speed_from_adv(
-                    result["value1"], self._product_id
-                )
+                # Decode with the scale the effect command uses for this
+                # product and firmware, so a read-back never moves the speed.
+                if self.simple_effect_speed_inverted:
+                    self._effect_speed = convert_speed_from_inverted_31(
+                        result["value1"]
+                    )
+                else:
+                    self._effect_speed = convert_speed_from_adv(
+                        result["value1"], self._product_id
+                    )
                 _LOGGER.debug(
                     "SIMPLE effect mode: effect_id=%d (0x%02X) -> %s, "
                     "sub_mode=0x%02X, raw_speed=%d -> %d%%, live_rgb=(%d,%d,%d) "
@@ -2184,9 +2289,9 @@ class LEDNetWFDevice:
 
         # Handle sound reactive mode specially (uses different command)
         if effect_id == SOUND_REACTIVE_MARKER:
-            # Speed parameter is used as sensitivity for sound reactive mode
-            sensitivity = speed if speed is not None else self._effect_speed
-            return await self.set_sound_reactive(enable=True, sensitivity=sensitivity)
+            # Speed parameter is used as sensitivity for sound reactive mode.
+            # None lets set_sound_reactive() use the last known sensitivity.
+            return await self.set_sound_reactive(enable=True, sensitivity=speed)
 
         # Handle candle mode specially (uses 0x39 command)
         if effect_id == CANDLE_MODE_MARKER:
@@ -2284,7 +2389,14 @@ class LEDNetWFDevice:
 
         If an effect is active, re-sends the effect with new speed.
         """
-        self._effect_speed = max(0, min(100, speed))
+        speed = max(0, min(100, speed))
+
+        if self._effect == "Sound Reactive" and self.has_builtin_mic:
+            # The slider is the mic sensitivity in this mode; the stored
+            # effect speed is kept for the next real effect.
+            return await self.set_effect(self._effect, speed)
+
+        self._effect_speed = speed
 
         # If an effect is currently active, update it with new speed
         if self._effect:
@@ -2661,7 +2773,7 @@ class LEDNetWFDevice:
 
         Args:
             enable: True to enable sound reactive mode, False to disable
-            sensitivity: Microphone sensitivity 1-100 (None = use current speed or default 50)
+            sensitivity: Microphone sensitivity 1-100 (None = last known sensitivity, or 50)
 
         Returns:
             True if command was sent successfully
@@ -2670,9 +2782,9 @@ class LEDNetWFDevice:
             _LOGGER.warning("Device %s does not have built-in microphone", self._name)
             return False
 
-        # Use provided sensitivity, or current effect_speed, or default to 50
+        # Use provided sensitivity, or the last known one, or default to 50
         if sensitivity is None:
-            sensitivity = self._effect_speed if self._effect_speed and self._effect_speed > 0 else 50
+            sensitivity = self._mic_sensitivity if self._mic_sensitivity else 50
         sensitivity = max(1, min(100, sensitivity))
 
         # Build the appropriate command based on device type
@@ -2709,7 +2821,7 @@ class LEDNetWFDevice:
         if await self._send_command(packet):
             if enable:
                 self._effect = "Sound Reactive"
-                self._effect_speed = sensitivity  # Track sensitivity as speed
+                self._mic_sensitivity = sensitivity
             else:
                 self._effect = None
             self._notify_callbacks()
@@ -3014,7 +3126,7 @@ class LEDNetWFDevice:
 
         elif color_mode == "sound_reactive":
             # Sound reactive mode (built-in microphone)
-            # Byte 17 is SENSITIVITY - mapped to effect_speed for the speed slider
+            # Byte 17 is SENSITIVITY - shown on the speed slider while this mode runs
             # RGB from bytes 18-20 is real-time color (changes with sound)
             effect_speed = result.get("effect_speed")  # Sensitivity as 0-100%
             rgb = result.get("rgb")
@@ -3024,17 +3136,19 @@ class LEDNetWFDevice:
                 self._effect = "Sound Reactive"
                 changed = True
 
-            # Update speed slider with sensitivity value
+            # Sensitivity is a raw 0-100 value (the app sends and reads it with
+            # no rescale). It must not go through convert_speed_from_adv(): on
+            # 0x08 / 0x3C that applies the inverted 1-31 effect-speed decode and
+            # turns anything above 30 into 1%.
             if effect_speed is not None:
-                # Use product_id-based conversion for proper value scaling
-                new_speed = convert_speed_from_adv(effect_speed, self._product_id)
-                if self._effect_speed != new_speed:
-                    self._effect_speed = new_speed
+                new_sensitivity = max(0, min(100, effect_speed))
+                if self._mic_sensitivity != new_sensitivity:
+                    self._mic_sensitivity = new_sensitivity
                     changed = True
 
             if changed:
-                _LOGGER.debug("Advertisement updated sound reactive: sensitivity/speed=%d%%",
-                              self._effect_speed)
+                _LOGGER.debug("Advertisement updated sound reactive: sensitivity=%s%%",
+                              self._mic_sensitivity)
 
         if changed:
             self._notify_callbacks()

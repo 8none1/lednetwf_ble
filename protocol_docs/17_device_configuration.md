@@ -329,7 +329,8 @@ def detect_iotbt_response_type(data: bytes) -> str:
 | 6 | Power | 0x23 = ON, others = OFF |
 
 **Correction, 31 August 2026**: bytes 3-4 are the **product ID**, not a mesh address.
-`DeviceState2.java`'s `& 0x7FFF` mask suggests its author was unsure too. Confirmed from a
+The mask in `DeviceState2.java` is `MeshAddress.ALL_NODES_ADDRESS`, which is 0xFFFF (a jadx
+constant substitution, not a mesh address and not 0x7FFF). Confirmed from a
 device (PR #101) whose service data and state frame both carry `0x003E` = 62 in the field we
 had labelled "mesh address" in both places, where product 62 in `ble_devices.json` declares
 exactly the capabilities the device demonstrably has. Byte 5 matches service-data byte 11 on
@@ -465,12 +466,17 @@ E0 <sub> <preview> <v2 payload>
 | `E0 0A` | `e00a` - `fall_asleep_inquire` | `wifi_dp_cmd.json` |
 | `E0 0D` | `e00d` - `countdown` | `wifi_dp_cmd.json` |
 | `E0 0E` | `e0 0e 01` (effect speed) | IOTBT812 capture |
-| `E0 14` | `e0 14 00 <lvl> 01 90 00 01`, lvl 1-4 (effect brightness) | IOTBT812 capture |
-| `E0 14` | `e0 14 01 00 00 <leds> <segs> 00` (LED count commit) | IOTBT6BA capture |
+| `E0 14` | `e0 14 00 <lvl> 01 90 00 01`, lvl 1-4 (captured as "effect brightness"; see below) | IOTBT812 capture |
+| `E0 14` | `e0 14 01 00 <leds_hi> <leds_lo> <segs> 00` (LED count save: mode 01) | IOTBT6BA capture |
 
-Note the two conflicting `E0 14` entries. Both payloads come from real captures,
-so at most one of the *labels* is generally right. See
-`ai_instructions/iotbt_variant_findings.md`.
+The two `E0 14` captures are one command. App layout (`buildLEDSettingsCommand`,
+`common2.0_E0.dart`, and the settings pages, blutter asm of the Dazzle Bright app):
+`E0 14 <mode> <icType> <points_hi> <points_lo> <segments> <wiringType>`. The LED-count
+page sends mode 01 with icType and wiringType 00. The IC-type page sends mode 00 with
+the IC index and wiring type. The IOTBT812 capture, labelled "effect brightness
+1-4" from the visible result, fits the IC-type page layout (IC index 1-4, 0x0190 =
+400 LEDs, wiring 01). That reading is inferred from the layout, not re-captured. The LED count is 16-bit
+big-endian. See `ai_instructions/iotbt_variant_findings.md` for the capture history.
 
 `colour_data_v3` **is** a declared function in `ble_devices.json` (`type: Hex`,
 `deviceMinVer: 10`, alongside `colour_data_v2`), but no product defines a

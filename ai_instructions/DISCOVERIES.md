@@ -954,3 +954,184 @@ capture.
 
 Lesson: "does not exist" in an inherited comment usually means "was not in the list I
 copied". Check the app before repeating the claim.
+
+## Dazzle Bright decompile audit fixes
+
+Source: blutter decompile of the Dazzle Bright app (white-label Surplife), reports in
+`/home/will/source/jadx/projects/dazzlebright/analysis/` (`B_commands.md`,
+`C_state_parsing.md`).
+
+### SIMPLE effect speed drifted to about 24% on every state read
+
+**Date**: 2 December 2026
+
+Every SIMPLE effect not sent as `scene_data_v3` carries the speed as the inverted 1-31
+byte (0x61, 0x38, `scene_data`, `scene_data_v2`; `ble_devices.json` declares speed min 1
+max 31 for those two functions on every product). The 0x81 reply echoes that byte in byte 5
+(issue #99 capture). The read-back decoded the byte as a percentage unless the product was
+in `INVERTED_SPEED_PRODUCT_IDS`, so 80% was sent as 7, read as 7%, re-sent as 28, and so on
+down to a fixed point near 24%.
+
+Affected: 0x04, 0x06, 0x07, 0x0E, 0x10, 0x1A, 0x1B, 0x1E, 0x20, 0x25, 0x26, 0x27, 0x29,
+0x33, 0x35, 0x3B, 0x44, 0x48 (those with `scene_data_v3` only below that firmware).
+
+Fix: `LEDNetWFDevice.simple_effect_speed_inverted` mirrors the send path (inverted unless
+the data-driven builder picks `scene_data_v3`) and the 0x81 SIMPLE-effect decode uses the
+answer. The sent bytes are unchanged. `scene_data_v3` firmware is still read as a
+percentage; what such firmware reports is unknown (the app's state mixins were not dumped).
+
+Not fixed: the advert path (`parse_manufacturer_data`, SIMPLE effect branch) takes speed
+from `data[16]` (0x81 byte 4, which echoes 0x23) and brightness from `data[17]` (0x81 byte
+5, the speed byte). Needs an advert capture from a SIMPLE device running an effect.
+
+### Ring / FillLight: any options save wrote default LED settings
+
+**Date**: 2 December 2026
+
+**Products**: 0x53 (83), 0x1D (29), the `ADDRESSABLE_0x53` branch of
+`__init__.async_options_updated`.
+
+The branch compared the options with `device._led_count / _led_type / _color_order`.
+Nothing fills those in at runtime for a ring (the 0x63 query is only sent by the config
+flow, on a throwaway device object), so they were always `None` and every options save,
+including one that only changed the disconnect delay, sent `62 00 3C 01 02 A1` (60 LEDs,
+WS2812B, GRB, or whatever the form defaults were).
+
+Fix: the branch now returns early when `CONF_LED_COUNT` is not in the options or the device
+values are unknown (the rule the IOTBT segment branch already had), and
+`_seed_ring_led_settings` takes the saved options as the baseline at setup. A write happens
+only when the user changes an LED field in the form. The `62` command bytes are unchanged.
+
+The app has no `62` builder at all (it sends `E1 08` / `E0 14` / `E1 0A` to product 83, and
+product 29 is not in its database), so the ring command itself is still only backed by the
+v1 integration.
+
+### Sound Reactive sensitivity read through the effect-speed decoder
+
+**Date**: 2 December 2026
+
+**Products**: 0x08, 0x3C for the decode; every `has_builtin_mic` product for the shared
+state.
+
+The wire value is not inverted. The app sends sensitivity raw in `E0 10 <on> <style>
+<sens>` and reads it raw from the `E0 12` reply, and `set_mic_info.sensitivity` is 0-100 in
+the JSON. `build_sound_reactive_simple` (`73 <on> <sens> 0F cks`) was already right.
+
+The fault was on the read side: `update_from_advertisement` passed the 0-100 sensitivity to
+`convert_speed_from_adv`, which applies the inverted 1-31 effect-speed decode on 0x08 and
+0x3C. Any sensitivity above 30 read back as 1%, and the next enable sent `73 01 01 0F`.
+
+Sensitivity and effect speed also shared `_effect_speed`: enabling Sound Reactive after an
+effect at 80% sent 80 as the sensitivity, and the next effect inherited the sensitivity as
+its speed.
+
+Fix: `_mic_sensitivity` holds the sensitivity. `effect_speed` returns it while Sound
+Reactive is running, so the one slider still drives both. With no known sensitivity the
+default is 50. Sent bytes are unchanged.
+
+Not changed: `parse_manufacturer_data` still rescales advert sensitivities of 1-31 by
+100/31 ("IR remote scale"). Nothing in the app supports that, but the app's state mixins
+were not dumped, so which advert byte holds sensitivity is unconfirmed. Needs a capture.
+
+### `E1 08` / `E0 14` LED count is 16-bit, not one byte
+
+**Date**: 2 December 2026
+
+**Products**: IOTBT segment family (`is_iotbt_segment`).
+
+**Wrong**: the builders, written from the issue #83 capture, treated the byte before the
+LED count as a constant `00` and clamped the count to 255.
+
+**Right** (blutter asm, read directly):
+
+- `buildEffectLengthHEXCommand` (`command_protocol_lib/wifi&ble/symphony2.0_E1.dart`):
+  `E1 08 <FF> <len_hi> <len_lo> <4 x packed colour> <last>`. The "constant block"
+  `00 64 3C 64 78 64 00 00` is four preview colours in `(hue << 7) | sat` form (red, green,
+  blue, none).
+- `buildLEDSettingsCommand` (`command_protocol_lib/wifi&ble/common2.0_E0.dart`):
+  `E0 14 01 00 <points_hi> <points_lo> <segments> 00`.
+
+The `EA 81` parser already read the count as 16-bit (bytes 17-18), so a device reporting
+more than 255 LEDs could not be saved back: the options form limit was 255 and the write
+would have dropped the high byte.
+
+Fix: both builders send the count big-endian over two bytes (bytes are identical for
+counts up to 255) and the options form accepts up to 1000. The app's own upper limit was
+not found.
+
+This also explains the two "conflicting" `E0 14` captures in
+`protocol_docs/17_device_configuration.md`: the full layout is
+`E0 14 <mode> <icType> <points_hi> <points_lo> <segments> <wiringType>`, and the IOTBT812
+"effect brightness" capture `E0 14 00 <1-4> 01 90 00 01` fits the IC-type page (mode 00,
+IC index, 400 LEDs, wiring 01). That reading is inferred from the layout.
+
+### State replies carry the product ID; use it before the first advert
+
+**Date**: 2 December 2026
+
+**Products**: every IOTBT family keyed on the advertised product ID
+(`IOTBT_SEGMENT_PRODUCT_IDS`, `IOTBT_V3_PRODUCT_IDS`, `IOTBT_E0_PRODUCT_IDS`).
+
+The integration only learned the real product ID from service data. A connected device
+stops advertising, and a device added by name may not have been seen at all, so until the
+first advert an IOTBT device stayed on product 0x00 and the default Telink command set.
+
+The product ID is in every state reply:
+
+- `EA 81` bytes 3-4, big-endian. `parserWifiBleV2DeviceInfoStateData` reads it there, and
+  `_onBLEChannelDeviceUpdate` writes the advertised product ID there when it rebuilds a
+  frame from an advert (blutter asm). The IOTBTC68 and product 62 captures agree.
+- `0x81` byte 1 (8-bit). `parserWifiBleV1LightStandardState` takes it from a real reply.
+  The 0xA3, 0x27 and 0x33 captures in this repo agree. `parse_state_response` still calls
+  the byte "Mode"; that label is wrong.
+
+The old Java says the same thing once the decompiler noise is removed:
+`DeviceState2` reads `(b[3] << 8 | b[4]) & MeshAddress.ALL_NODES_ADDRESS`. That constant is
+0xFFFF, substituted by jadx for a plain literal. It is not a mesh address and the mask is
+not 0x7FFF. The constructor stops when the value is 0.
+
+Fix: `_adopt_product_id_from_state` fills `_advertised_product_id` from either reply when
+it is unset and the value is not 0. An advert value is never replaced, a later advert
+replaces the state value, and the manual protocol override still wins.
+
+### v7 advert in warm white was classed as IOTBT product 0x00
+
+**Date**: 2 December 2026
+
+**Products**: non-IOTBT-named BLE v7 devices that advertise service data plus state-only
+manufacturer data (the issue #119 format).
+
+`parse_manufacturer_data` tested `data[8:10] == 0 and data[1] in (0x23, 0x24)` for the old
+"IOTBT with a 0x5Axx company ID" format before it tested for the v7 state-only format. In
+a v7 frame `data[1 + c]` is state content `c`, and the app's
+`parserWifiBleV2ColorCCTStateData` puts the colour value in content 7 and the colour
+temperature % in content 8. So `data[8]` and `data[9]` are both 0 for a light in white
+mode at its warm end, and that advert came back as `product_id 0x00`, format
+`iotbt_5axx`. `config_flow._parse_discovery` then used product 0 instead of the
+service-data product ID.
+
+Frame used in the test: the real IOTWF1BB advert from issue #119
+(`52 24 61 01 50 0F 00 00 00 64 64 ...`) with the colour temperature byte changed from
+0x64 to 0x00. It is derived, not captured. No capture of a v7 CCT light at 0% is in the
+repo.
+
+Fix: the `iotbt_5axx` branch no longer runs when service data is present. Frames without
+service data are unchanged.
+
+Also settled by the app layout: in the v7 frame `data[9]` is colour temperature % and
+`data[10]` is white brightness %, so the dimmer brightness read from `data[10]` is right.
+
+### `EA 81` header: byte 5 is the version, not the mode
+
+**Date**: 2 December 2026
+
+`_parse_device_state2_response` stored bytes 3-4 as a mesh address masked with 0x7FFF and
+byte 5 as the mode, and derived `is_effect_mode` from byte 5. Per the app
+(`parserWifiBleV2DeviceInfoStateData`, `parserWifiBleV2ModeState`): bytes 3-4 are the
+product ID, byte 5 is the version (`ledVersion`), byte 7 is the mode, byte 8 the mode
+value and byte 9 the speed.
+
+No behaviour depended on the wrong labels: nothing reads the mode fields of
+`_last_state_response` for `EA 81` frames. Names, comments and the stored values were
+corrected, and the mask was dropped. `is_effect_mode` is now always False for these
+frames, because byte 7 means different things per family.

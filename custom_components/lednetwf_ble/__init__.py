@@ -87,6 +87,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             "Initialized LED settings: count=%d, segments=%d, type=%d, order=%d",
             device._led_count, device._segments, device._led_type, device._color_order
         )
+    elif device.effect_type == EffectType.ADDRESSABLE_0x53:
+        # Ring / FillLight: saved options are the baseline for change detection
+        _seed_ring_led_settings(device, entry.options)
+
 
     # Apply any IOTBT protocol override (Telink vs segment) from options.
     device.set_iotbt_protocol_override(
@@ -165,6 +169,19 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     return unload_ok
 
 
+def _seed_ring_led_settings(device: LEDNetWFDevice, options) -> None:
+    """Take the saved ring / FillLight LED options as the known device state.
+
+    The ring is not asked for its LED settings at runtime, so without this the
+    device values stay None and every options save looks like a change. With
+    the saved options (or the form defaults) as the baseline, only a value the
+    user actually changed in the options form is written to the device.
+    """
+    device._led_count = options.get(CONF_LED_COUNT, DEFAULT_LED_COUNT)
+    device._led_type = options.get(CONF_LED_TYPE, RingLedType.WS2812B.value)
+    device._color_order = options.get(CONF_COLOR_ORDER, ColorOrder.GRB.value)
+
+
 async def async_options_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Handle options update."""
     _LOGGER.debug("Options update triggered for entry %s", entry.entry_id)
@@ -229,6 +246,13 @@ async def async_options_updated(hass: HomeAssistant, entry: ConfigEntry) -> None
     elif device.effect_type == EffectType.ADDRESSABLE_0x53:
         # Ring / FillLight: count + chip type + colour order (single segment),
         # written via the short 0x62 ring command.
+        # Same rule as the IOTBT segment branch: only write when the form
+        # carried LED fields and the current values are known. Otherwise the
+        # defaults (60 LEDs, WS2812B, GRB) would be written over the device's
+        # own configuration on an unrelated options save.
+        if CONF_LED_COUNT not in entry.options or device._led_count is None:
+            _LOGGER.debug("Ring LED settings not known yet, not applying")
+            return
         new_led_count = entry.options.get(CONF_LED_COUNT, DEFAULT_LED_COUNT)
         new_led_type = entry.options.get(CONF_LED_TYPE, RingLedType.WS2812B.value)
         new_color_order = entry.options.get(CONF_COLOR_ORDER, ColorOrder.GRB.value)

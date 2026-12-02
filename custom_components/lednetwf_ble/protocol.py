@@ -1173,18 +1173,25 @@ def build_iotbt_segment_led_settings_command(
     per segment" setting. Payload layout (14 bytes):
         E1 08 FF 00 [leds_per_segment] 00 64 3C 64 78 64 00 00 [segment_count]
 
-    Only the LEDs-per-segment byte and the trailing segment-count byte vary; the
+    Only the LEDs-per-segment bytes and the trailing segment-count byte vary; the
     middle block (00 64 3C 64 78 64 00 00) was constant across every captured
-    value and is sent verbatim. Both counts are single bytes on the wire.
+    value and is sent verbatim.
 
-    leds_per_segment: number of physical LEDs in one segment (1-255).
+    App layout (buildEffectLengthHEXCommand, symphony2.0_E1.dart, blutter asm):
+        E1 08 <FF> <len_hi> <len_lo> <4 x packed (hue << 7 | sat) colour> <last>
+    The length is 16-bit big-endian: the byte before the count is its high
+    byte, not a constant 00. The middle block is the four preview colours
+    (red, green, blue, none).
+
+    leds_per_segment: number of physical LEDs in one segment (1-65535).
     segment_count: number of segments (1-255). Total LEDs = the two multiplied.
     """
-    leds_per_segment = max(1, min(255, leds_per_segment))
+    leds_per_segment = max(1, min(0xFFFF, leds_per_segment))
     segment_count = max(1, min(255, segment_count))
 
     raw_cmd = bytearray([
-        0xE1, 0x08, 0xFF, 0x00,
+        0xE1, 0x08, 0xFF,
+        (leds_per_segment >> 8) & 0xFF,
         leds_per_segment & 0xFF,
         0x00, 0x64, 0x3C, 0x64, 0x78, 0x64, 0x00, 0x00,
         segment_count & 0xFF,
@@ -1207,12 +1214,18 @@ def build_iotbt_segment_led_commit_command(
     change and the device froze); this commit is the missing half. Confirmed
     byte-for-byte against the capture (E0 14 01 00 00 3C 01 00 for 60 LEDs / 1
     segment) and confirmed working on the device by the reporter.
+
+    App layout (buildLEDSettingsCommand, common2.0_E0.dart, blutter asm):
+        E0 14 01 00 <points_hi> <points_lo> <segments> 00
+    The LED count is 16-bit big-endian; the byte before it in the capture is
+    the high byte.
     """
-    leds_per_segment = max(1, min(255, leds_per_segment))
+    leds_per_segment = max(1, min(0xFFFF, leds_per_segment))
     segment_count = max(1, min(255, segment_count))
 
     raw_cmd = bytearray([
-        0xE0, 0x14, 0x01, 0x00, 0x00,
+        0xE0, 0x14, 0x01, 0x00,
+        (leds_per_segment >> 8) & 0xFF,
         leds_per_segment & 0xFF,
         segment_count & 0xFF,
         0x00,
@@ -2143,7 +2156,7 @@ def parse_state_response(
 
     Response format (14 bytes):
         Byte 0: Header (0x81)
-        Byte 1: Mode (f23859c)
+        Byte 1: Product ID, 8-bit (the old Java field f23859c was labelled "Mode")
         Byte 2: Power State (0x23 = ON) (f23858b)
         Byte 3: Mode Type (0x61=static, 0x25=effect) (f23862f)
         Byte 4: Sub-mode (0xF0/0x0B=RGB, 0x0F=white, or effect ID) (f23863g)
@@ -2670,7 +2683,10 @@ def parse_manufacturer_data(
         byte1 = data[1] & 0xFF
         bytes8_9_product = (data[8] << 8) | data[9]
 
-        if bytes8_9_product == 0x00 and byte1 in (0x23, 0x24):
+        # Not when service data is present: that is a BLE v7 state-only frame
+        # (handled next), where bytes 8-9 are the colour value and the colour
+        # temperature %, and both are 0 for a light in warm white.
+        if bytes8_9_product == 0x00 and byte1 in (0x23, 0x24) and not has_service_data:
             # IOTBT device using 0x5Axx company ID with IOTBT data format
             # Byte 1 = power state (0x23=ON, 0x24=OFF)
             # Byte 2 = mode (0x66=solid, 0x67=effect, 0x69=music)
