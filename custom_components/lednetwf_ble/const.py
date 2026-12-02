@@ -855,6 +855,35 @@ IOTBT_SEGMENT_EFFECTS: Final = {
     77: "Graffiti Wall",
 }
 
+# ---------------------------------------------------------------------------
+# Where the app's command choice is NOT followed, and the field evidence why.
+#
+# The integration follows the vendor app's per-product, per-version choice of
+# command (ble_devices.json function lists and templates). A product is listed
+# here only when a user or a capture confirmed the command the integration
+# already sent, on a firmware for which the app's form has not been seen on
+# the wire. Remove an entry when a capture of the app's form turns up.
+# ---------------------------------------------------------------------------
+
+# Power stays `3B 23/24` (switch_led_v2) at every version, instead of
+# `71 23/24 0F` (switch_led) below the version the database gives.
+#   0x33 (51): issue #86, two strips "working as expected" on 2.0.1-beta8.
+#   0x35 (53): issue #71, bulbs turn on and take colours and effects on v2.
+#   0x41 (65): issue #119, IOTWF1BB at LED version 4 (the database gives
+#              switch_led_v2 from 8): power and brightness confirmed on beta24.
+POWER_3B_FIELD_CONFIRMED_PRODUCT_IDS: Final = frozenset({0x33, 0x35, 0x41})
+
+# Colour stays the 9-byte `31 R G B 00 00 F0 0F cks`, instead of the product's
+# own 8-byte `colour_data` template.
+#   0x33 (51): issue #86, as above. The app's form for 0x33 is
+#              `31 R G B 00 00 0F cks` ([json] and [asm]); no capture of it.
+COLOUR_0x31_9BYTE_FIELD_CONFIRMED_PRODUCT_IDS: Final = frozenset({0x33})
+
+# Product 0xA1 (old Symphony): the `symp_scene` effect numbers, 100-399, shown
+# as "Effect 1" to "Effect 300" (the old app's "Build" effects 1-300).
+SYMP_SCENE_FIRST_MODEL: Final = 100
+SYMP_SCENE_EFFECT_COUNT: Final = 300
+
 # Product IDs with special speed encoding (inverted 0x01-0x1F scale)
 # Source: model_0x54.py, protocol_docs/07a_effect_commands_by_device.md
 # These devices use inverted speed where 0x01=fastest, 0x1F=slowest

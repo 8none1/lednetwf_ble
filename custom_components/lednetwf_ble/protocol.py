@@ -197,10 +197,17 @@ def build_brightness_command_0x3B(brightness_pct: int, delay: int = 0) -> bytear
 
 def build_power_command_0x71(turn_on: bool) -> bytearray:
     """
-    Build power command using 0x71 format (legacy BLE v1-4).
+    Build power command using 0x71 format (the app's `switch_led`).
 
     Format: [0x71, state, 0x0F, checksum]
     State: 0x23 = ON, 0x24 = OFF
+
+    Source: app template `switch_led` = 71{open}0f with checksum
+    (wifi_dp_cmd.json). Every product in ble_devices.json lists switch_led
+    from version 0. The app sends it to a product that has no switch_led_v2
+    (0x3B power) at the device's version: 0x44, 0x54, 0xA1, 0xA2, 0xE1, 0xE2 at
+    every version, the others below the version given for switch_led_v2.
+    See LEDNetWFDevice.uses_switch_led_power for the choice.
     """
     state = 0x23 if turn_on else 0x24
     raw_cmd = bytearray([0x71, state, 0x0F])
@@ -1444,34 +1451,35 @@ def build_cct_command_0x3B(temp_percent: int, brightness_percent: int,
     return wrap_command(raw_cmd, cmd_family=0x0b)
 
 
-def build_cct_command_0x35(temp_percent: int, brightness_percent: int, duration_ms: int = 300) -> bytearray:
+def build_cct_command_0x35(temp_percent: int, brightness_percent: int) -> bytearray:
     """
     Build CCT temperature command using 0x35 format.
 
     Source: protocol_docs/07_control_commands.md - "CCT Temperature Command (0x35)"
 
-    Format (9 bytes): [0x35, 0xB1, temp%, brightness%, 0x00, 0x00, duration_hi, duration_lo, checksum]
+    Format (9 bytes): [0x35, 0xB1, temp%, brightness%, 0x00, 0x00, 0x00, 0x01, checksum]
+
+    Source: the app's product-specific `temp_value_v2` template for products
+    9 (Ctrl_Ceiling_CCT), 28 (TableLamp_CCT) and 55:
+    35b1{cct}{bright}00000001 with checksum (ble_devices.json hexCmdForms).
+    The last four bytes are constants in the template. LEDNetWFDevice builds
+    the command from that template (set_color_temp); this function gives the
+    same bytes and documents the layout.
 
     Args:
         temp_percent: 0-100 (0 = warm / 2700 K, 100 = cool / 6500 K, the same
             direction as build_cct_command_0x3B)
         brightness_percent: 0-100
-        duration_ms: Transition duration in milliseconds (default 300ms)
-
-    Note: Used by CCT-only devices (ceiling lights, etc.)
     """
     temp_percent = max(0, min(100, temp_percent))
     brightness_percent = max(0, min(100, brightness_percent))
-    duration = duration_ms // 100  # Convert to tenths of seconds
 
     raw_cmd = bytearray([
         0x35,                          # Command opcode
         0xB1,                          # Sub-command
         temp_percent & 0xFF,           # Temperature percentage
         brightness_percent & 0xFF,     # Brightness percentage
-        0x00, 0x00,                    # Reserved
-        (duration >> 8) & 0xFF,        # Duration high byte
-        duration & 0xFF,               # Duration low byte
+        0x00, 0x00, 0x00, 0x01,        # Constants in the app's template
     ])
     raw_cmd.append(calculate_checksum(raw_cmd))
     return wrap_command(raw_cmd, cmd_family=0x0b)
@@ -1612,6 +1620,29 @@ def build_effect_command_0x61(effect_id: int, speed: int = 16, persist: bool = F
         speed & 0xFF,
         0xF0 if persist else 0x0F,
     ])
+    raw_cmd.append(calculate_checksum(raw_cmd))
+    return wrap_command(raw_cmd, cmd_family=0x0b)
+
+
+def build_effect_command_0x61_symphony(model: int, speed: int = 50) -> bytearray:
+    """
+    Build the old Symphony (product 0xA1) built-in effect command.
+
+    Format (6 bytes): [0x61, model_hi, model_lo, speed, 0x0F, checksum]
+
+    Source: product 161's `symp_scene` template in ble_devices.json,
+    61{model}{model}{speed}0f with checksum; fields model 100-400 (16-bit,
+    big-endian) and speed 1-100. Product 161 has no symp_scene_v2 (the 0x42
+    command of 0xA2 and later). The old Zengge app shows the same effects as
+    numbers 100-399 ("Build" effects 1-300, protocol_docs/07_effect_names.md).
+
+    Args:
+        model: Effect number 100-400
+        speed: 1-100, not inverted
+    """
+    model = max(100, min(400, model))
+    speed = max(1, min(100, speed))
+    raw_cmd = bytearray([0x61, (model >> 8) & 0xFF, model & 0xFF, speed & 0xFF, 0x0F])
     raw_cmd.append(calculate_checksum(raw_cmd))
     return wrap_command(raw_cmd, cmd_family=0x0b)
 
@@ -1906,6 +1937,17 @@ def build_led_settings_query() -> bytearray:
     raw_cmd = bytearray([0x63, 0x12, 0x21, 0xF0])
     raw_cmd.append(calculate_checksum(raw_cmd))
     return wrap_command(raw_cmd, cmd_family=0x0a)
+
+
+def build_led_settings_query_a1() -> bytearray:
+    """
+    Build the LED settings query of the old Symphony controller (product 0xA1).
+
+    Source: product 161's `get_symp_config` template in ble_devices.json:
+    63122336, no added checksum (0x36 is not a sum of the first three bytes;
+    the template says needChecksum false).
+    """
+    return wrap_command(bytearray([0x63, 0x12, 0x23, 0x36]), cmd_family=0x0a)
 
 
 # =============================================================================
