@@ -832,7 +832,7 @@ builder writes bytes 2-6. When the notes say "no call site", grep the asm for th
 Still unknown for `EC 03`: the contents of `defaultVoiceControlBeanMusicColorfulList`
 (late static, initialiser not dumped) and what a device does with micOpen 0 versus 1.
 
-### State replies lag commands; some adverts carry old states for minutes
+### State replies lag commands; proxies replay old advert data
 
 **Date**: 30 November 2026 (found while testing the issue #137 branch on Will's 0xA3 lights)
 
@@ -855,13 +855,26 @@ Two separate sources of stale state, both fixed in 2.0.1-beta29 (`device.py`):
    on/off round trip. The cure was worse than the disease (one product, temporary,
    self-correcting). Adverts apply as in v2.0.0 again.
 
-   Open question: the stale states may be relayed copies from Bluetooth proxies or HA's
-   advert cache rather than the light itself (two different old colours in a row looks
-   like delayed copies). The advert callback logs `Advert via <source> (rssi ...)` at
-   debug level since beta32, so a log of a repeat of the test shows which scanner
-   delivered each stale advert. Any advert data alone cannot tell a stale state from a
-   remote setting the same state again, so a future fix must use something other than the
-   state itself (source, timing, or a confirming query).
+   **Cause found, 2 Dec 2026 (fixed in beta34):** the light alternates two advert packets,
+   a full one (flags, name, manufacturer data with the state) and a short one (flags and
+   name only). habluetooth's `base_scanner` keeps a scanner's previous manufacturer and
+   service data when a packet has none, and dispatches that stored copy with a fresh time
+   and RSSI. Each proxy's stored copy is whatever full packet it last caught, which can be
+   hours old and survives an HA restart through `.storage/bluetooth.remote_scanners`. HA's
+   own Bluetooth diagnostics showed it: nine ESPHome proxies (all passive) had heard the
+   light within one second; eight had a name-only last packet and held two different stale
+   states (last night's "on, blue" and an older "off, red"), one had a full packet with the
+   current state. Switching between proxies dispatched each stale copy in turn.
+
+   Fix: `protocol.raw_advert_has_state(service_info.raw)` in the advert callback skips any
+   advert whose raw packet has no manufacturer or service data AD field. `raw` is None
+   for local BlueZ adapters, so those are unaffected. On perceptron, a 3-minute test right
+   after a restart skipped 10 stale copies from 7 proxies and HA held the right state
+   throughout. The debug line now includes the raw packet.
+
+   Still unexplained: once (beta33, 09:55) heatotron2000 relayed a full packet with an old
+   state ("off, red" while the light was off in sound reactive). Look for it in the raw
+   packet logs before assuming the light never sends stale data itself.
 
 ### IOTBT segment Festival scenes were paired with the wrong names
 
