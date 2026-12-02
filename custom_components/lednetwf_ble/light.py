@@ -16,11 +16,15 @@ from homeassistant.components.light import (
     LightEntityFeature,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import HomeAssistant, ServiceCall, callback
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import entity_platform
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+import voluptuous as vol
 
-from .const import DOMAIN
+from .const import DOMAIN, IOTBT_E0_SMEAR_MAX_ZONES, IOTBT_E0_ZONE_EFFECTS
 from .device import LEDNetWFDevice
 
 _LOGGER = logging.getLogger(__name__)
@@ -46,6 +50,57 @@ async def async_setup_entry(
         entities.append(LEDNetWFBackgroundLight(device, entry))
 
     async_add_entities(entities)
+
+    # lednetwf_ble.set_zones: a colour per zone on E0 01 string lights
+    # (E1 23 static paint, EC 13 animations). Documented in README.md.
+    platform = entity_platform.async_get_current_platform()
+    platform.async_register_entity_service(
+        SERVICE_SET_ZONES,
+        {
+            vol.Required("colors"): vol.All(
+                cv.ensure_list,
+                vol.Length(min=1, max=IOTBT_E0_SMEAR_MAX_ZONES),
+                [vol.All(
+                    cv.ensure_list,
+                    vol.Length(min=3, max=4),
+                    [cv.byte],
+                    vol.Coerce(tuple),
+                )],
+            ),
+            vol.Optional("effect", default="static"): vol.In(
+                list(IOTBT_E0_ZONE_EFFECTS)
+            ),
+            vol.Optional("speed", default=75): vol.All(
+                vol.Coerce(int), vol.Range(min=1, max=100)
+            ),
+            vol.Optional(ATTR_BRIGHTNESS, default=255): vol.All(
+                vol.Coerce(int), vol.Range(min=0, max=255)
+            ),
+        },
+        _async_set_zones,
+    )
+
+
+SERVICE_SET_ZONES = "set_zones"
+
+
+async def _async_set_zones(entity: LightEntity, call: ServiceCall) -> None:
+    """Handle lednetwf_ble.set_zones for one targeted light."""
+    device = getattr(entity, "_device", None)
+    if not isinstance(entity, LEDNetWFLight) or device is None or not device.is_iotbt_e0:
+        raise ServiceValidationError(
+            f"{entity.entity_id} does not support zone colours: set_zones only "
+            "works on E0 01 family string lights"
+        )
+    ok = await device.set_zones(
+        list(call.data["colors"]),
+        call.data["effect"],
+        call.data["speed"],
+        call.data[ATTR_BRIGHTNESS],
+    )
+    if not ok:
+        raise HomeAssistantError(f"Sending zone colours to {entity.entity_id} failed")
+    entity.async_write_ha_state()
 
 
 class LEDNetWFLight(LightEntity):

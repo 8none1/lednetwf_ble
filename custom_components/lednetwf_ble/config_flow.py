@@ -597,6 +597,10 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
         # cannot be auto-detected reliably across firmware, so let the user force it.
         if device is not None and device.is_iotbt:
             current_protocol = options.get(CONF_IOTBT_PROTOCOL, IOTBT_PROTOCOL_AUTO)
+            if current_protocol not in IOTBT_PROTOCOL_CHOICES:
+                # A value no longer offered (e.g. from a patched build) falls back
+                # to auto, as set_iotbt_protocol_override already treats it.
+                current_protocol = IOTBT_PROTOCOL_AUTO
             schema_dict[
                 vol.Optional(CONF_IOTBT_PROTOCOL, default=current_protocol)
             ] = SelectSelector(

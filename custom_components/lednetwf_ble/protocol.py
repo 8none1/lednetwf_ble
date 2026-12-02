@@ -26,6 +26,8 @@ from .const import (
     IOTBT_E0_MUSIC_V2_VOICE_CONTROL_EFFECTS,
     IOTBT_E0_MUSIC_V2_VOICE_CONTROL_PRODUCT_IDS,
     IOTBT_E0_UNSUPPORTED_FX_BY_PRODUCT,
+    IOTBT_E0_WARM_WHITE_PRODUCT_IDS,
+    IOTBT_E0_WHITE_SCENE_IDS,
     MIN_KELVIN,
     MAX_KELVIN,
     SYMPHONY_BG_COLOR_EFFECTS,
@@ -385,6 +387,84 @@ def build_iotbt_e0_white_command(brightness: int = 100) -> bytearray:
     return wrap_command(raw_cmd, cmd_family=0x0A)
 
 
+def build_iotbt_e0_smear_command(
+    colors: list[tuple[int, ...]],
+    animation: int = 0x13,
+    speed: int = 75,
+    brightness: int = 100,
+) -> bytearray:
+    """Per-zone colours (EC 13, the app's "smudge" / Smear page), E0 01 family.
+
+        EC 13 01 <animation> 00 x8 <speed> <n>
+              n * [zone hs_hi hs_lo V cct cctV 00]
+
+    From an Ollny app capture against an IOTBT226 (product 134, firmware 0x31,
+    16 repeating zones), and confirmed by direct writes:
+    - animation (byte 3): 0x13-0x19, see const.IOTBT_E0_ZONE_EFFECTS (the
+      vendor app's CmdSmearSingleEffectType enum, which also has fixed 0x1A).
+    - speed (byte 12): 1-100, the page's slider (default 75 = 0x4B). Writes at
+      1 and 100 were visibly slower and faster.
+    - zone is 1-based. hs_hi/hs_lo/V are the colour as in the E1 21 palettes,
+      cct/cctV the white channel. cctV 100 with cct 0 and V 0 lit the zones pure
+      warm white; cct 100 with cctV 0 left them off. Byte 6 of each entry is 0
+      in every capture.
+    - n: the app always sends 16 entries (unused zones all zero). Fewer entries
+      were accepted; the controller spreads the listed colours along the string.
+    - byte 2 is 01 in every capture.
+
+    colors: (r, g, b) or (r, g, b, w), each 0-255. brightness 0-100 scales both
+    the colour value and the white level. cmd_family 0x0A, as every write in
+    the capture.
+    """
+    raw_cmd = bytearray([0xEC, 0x13, 0x01, animation & 0xFF]) + bytearray(8)
+    raw_cmd += bytearray([max(1, min(100, speed)), len(colors) & 0xFF])
+    bright = max(0, min(100, brightness))
+    for zone, colour in enumerate(colors, start=1):
+        r, g, b = colour[:3]
+        w = colour[3] if len(colour) > 3 else 0
+        h, s, v = rgb_to_hsv(r, g, b)
+        hs_hi, hs_lo = pack_hue_saturation(h, s)
+        val = round(bright * v / 100)
+        white = round(bright * max(0, min(255, w)) / 255)
+        raw_cmd += bytearray([zone & 0xFF, hs_hi, hs_lo, val, 0x00, white, 0x00])
+    return wrap_command(raw_cmd, cmd_family=0x0A)
+
+
+def build_iotbt_e0_paint_command(
+    colors: list[tuple[int, ...]], brightness: int = 100, zones: int = 16
+) -> bytearray:
+    """Static per-zone colours (E1 23, the app's multi-frame paint preview).
+
+        E1 23 01 1A 00 00 64 00 <n> n * [00 hs_hi hs_lo V cct cctV 00]
+
+    The Ollny app sends this while its multi-frame "smear" page is being edited:
+    every colour tap resends all 16 entries, and the zones hold still. Captured
+    against an IOTBT226 (product 134, fw 0x31) and replayed byte-identically;
+    the zones stayed as set for minutes and through E0 01 power off/on. Byte 2
+    00 also worked (the app sends 01). Entries with cctV 100 and the colour at 0
+    lit pure warm white, so the entry layout is the EC 13 one with the zone
+    byte left at 0. Bytes 3-7 are sent as captured; byte 3 0x1A is "fixed" in
+    the vendor app's CmdSmearSingleEffectType enum. The vendor app builds this
+    command too (buildSmearHEXV2Command, symphony2.0_E1.dart:6).
+
+    colors: (r, g, b) or (r, g, b, w), 0-255; a shorter list is repeated to fill
+    the zones, like the pattern repeating along the string. brightness 0-100
+    scales the colour value and the white level.
+    """
+    raw_cmd = bytearray([0xE1, 0x23, 0x01, 0x1A, 0x00, 0x00, 0x64, 0x00, zones & 0xFF])
+    bright = max(0, min(100, brightness))
+    for idx in range(zones):
+        colour = colors[idx % len(colors)]
+        r, g, b = colour[:3]
+        w = colour[3] if len(colour) > 3 else 0
+        h, s, v = rgb_to_hsv(r, g, b)
+        hs_hi, hs_lo = pack_hue_saturation(h, s)
+        val = round(bright * v / 100)
+        white = round(bright * max(0, min(255, w)) / 255)
+        raw_cmd += bytearray([0x00, hs_hi, hs_lo, val, 0x00, white, 0x00])
+    return wrap_command(raw_cmd, cmd_family=0x0A)
+
+
 # Scene payloads (E1 21 ...) for the same family. Keyed like const.IOTBT_E0_EFFECTS.
 #
 #   E1 21 <preview> <bright> <fx> <otherMode> <dir> <density> <speed> <rotate>
@@ -489,6 +569,19 @@ IOTBT_E0_SCENES: Final = {
     80: "e12100641d000164500000000000000208e46400000000640000",  # Childlike (app #71, segmentationAsyncJump)
     81: "e121006416000164500000000000000278646400000000640000",  # Camping (app #72, colorfulBreathe)
     82: "e121006411000150500000000000000208e46400000000640000",  # Meditation (app #73, fillingGradient)
+    # 119-127: the Ollny app's white-LED scenes, captured from that app against
+    # an IOTBT226 (product 134, firmware 0x31). Every palette colour is
+    # 00 00 00 00 64 (warm-white channel at 100, cctV) or 00 00 64 00 00 (RGB
+    # white). Confirmed on that device.
+    119: "e12100640200015027000000000000010000000064",  # Gentle Candlelight
+    120: "e12100640a00016450000000000000010000000064",  # Sunset Breeze
+    121: "e121006412000150250000000000000200000000640000640000",  # Moonlight Trail
+    122: "e12100640b00056450000000000000010000000064",  # Velvet Dream Time
+    123: "e12100640100016450000000000000010000000064",  # Velvet Dream Time 2
+    124: "e12100641a00016450000000000000010000000064",  # Quiet Night Thoughts
+    125: "e121006421000164500000000000000200000000640000640000",  # Gentle Moonlight
+    126: "e12100640d01010513000000000000010000000064",  # Quiet Time
+    127: "e12100640f000164140000000000000200000000640000640000",  # Warm Afterglow
 }
 
 # What the Dazzle Bright app's scene data produces for the 33 scenes it shares
@@ -811,6 +904,9 @@ def iotbt_e0_hidden_scenes(
         or led_version < IOTBT_E0_VOICE_CONTROL_VERSIONED_SCENES_MIN_VERSION
     ):
         versioned = IOTBT_E0_VOICE_CONTROL_VERSIONED_SCENES
+    if product_id not in IOTBT_E0_WARM_WHITE_PRODUCT_IDS:
+        # White-LED scenes show nothing without a warm-white channel.
+        hidden.update(IOTBT_E0_WHITE_SCENE_IDS)
     for eid in IOTBT_E0_EFFECTS:
         template = table.get(eid)
         if template is None or eid in versioned:

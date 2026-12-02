@@ -1,0 +1,37 @@
+set_zones:
+  target:
+    entity:
+      integration: lednetwf_ble
+      domain: light
+  fields:
+    colors:
+      required: true
+      example: "[[255, 0, 0], [0, 255, 0]]"
+      selector:
+        object:
+    effect:
+      default: static
+      selector:
+        select:
+          translation_key: zone_effect
+          options:
+            - static
+            - loop_right
+            - loop_left
+            - marquee_left
+            - marquee_right
+            - back_and_forth
+            - blink
+            - breath
+    speed:
+      default: 75
+      selector:
+        number:
+          min: 1
+          max: 100
+    brightness:
+      default: 255
+      selector:
+        number:
+          min: 0
+          max: 255

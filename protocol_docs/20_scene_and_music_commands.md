@@ -53,8 +53,9 @@ The colour list is a palette, not a bulb map **[device]**: the controller spread
 |---|---|---|
 | 1-42 | Captured from the Aurelux app on product 197 | **[capture]**. Products 100, 197 and 253 confirmed on these bytes **[device]**. |
 | 16-24 | Aurelux-only festival scenes | **[capture]**. Not in the Dazzle Bright list. |
-| 43-82 | The other 40 scenes of Dazzle Bright's 73-scene `tabList`, built from the app's scene data | **[asm]**, not captured |
+| 43-82 | The other 40 scenes of Dazzle Bright's 73-scene `tabList`, built from the app's scene data | **[asm]**. 43-60 also **[capture]**: byte-identical in an Ollny app capture on product 134 (issue #155). 61-82 not captured. |
 | 83-118 | The scenes of `SymphonyControl.defaultList` (the `voiceControlPage` list) that are not byte-identical to one of 1-82 | **[asm]**, not captured. Offered to 87, 88, 100 and 195 only. |
+| 119-127 | The Ollny app's nine white-LED scenes: Gentle Candlelight, Sunset Breeze, Moonlight Trail, Velvet Dream Time, Velvet Dream Time 2, Quiet Night Thoughts, Gentle Moonlight, Quiet Time, Warm Afterglow | **[capture]** issue #155 (product 134). The palettes use `cctV` only, so they are offered only to products with a warm-white LED, `const.IOTBT_E0_WARM_WHITE_PRODUCT_IDS` (88, 134, 2456). The Ollny list has "Velvet Dream Time" twice; the second (fx `01`) carries a suffix. |
 
 Of the 33 scenes both apps have, 31 regenerate byte for byte from the asm. Astral Summit (33) and Meteoric Crest (35) differ in `otherMode` only: the capture has `00`, the app data has `02`. The captured value is kept (`protocol.IOTBT_E0_APP_SCENE_DIFFS`).
 
@@ -232,7 +233,7 @@ EC 03 <micOpen> <allBrightness> <cmdMusicModeType> <remnantLightOpen> <sensitivi
 
 Modes **[asm]**: 1 syncBreath, 2 asyncBreath, 3 gradient, 4 jump, 5 strobe, 6 bgColorFlicker, 7 columnarRhythm, 8 water, 9 spectrum.
 
-**Status: not captured and not tested on a device.** The layout is from the app. The micOpen value and the colour list are assumptions. The contents of the app's own default colour list could not be read (the initialiser is not in the disassembly).
+**Status:** **[capture]** issue #155: the Ollny app on product 134 sent modes 1-4 with this layout and six default colours, each preceded by `EC 04`. That capture used the app's own audio source, so micOpen was `00` and the lights did nothing; the integration's micOpen `01` (device microphone) is still untested. The colour list is an assumption. The contents of the app's own default colour list could not be read (the initialiser is not in the disassembly).
 
 **[asm]** `EC 03` is sent by the `voiceControlIIPage` music component only (`voice_control_ii_music_biz_component/effect.dart`). The `voiceControlPage` products (87, 88, 100, 195) and the `voiceControlSymphonyPage` products (253, 514) send `E1 24` instead and are not offered these modes (`const.IOTBT_E0_NO_EC03_MUSIC_PRODUCT_IDS`). An older version of this document said `EC 03` belonged to `voiceControlSymphonyPage` too; that was wrong. The E0 01 family is never sent `E1 05`.
 
@@ -304,6 +305,7 @@ The two pages have different mode lists **[asm]**.
 | `E1 09`, `E1 2F`, `E1 2D` | Scene carousel selection and query | **[asm]** |
 | `E1 0A` | `E1 0A 01 <icType> <wiringType>`: IC type preview | **[asm]** `symphony_scene/builder.dart:9697` |
 | `EF 8B` | Batch of `E1 21` scenes | **[asm]** `create_command_util.dart:10` |
+| `E0 30` / `E0 31` / `E0 1E` | Store a per-zone pattern as a custom effect and run it (Ollny multi-frame page, "Finish") | **[capture]** issue #155, not decoded. See doc 19, "Per-zone colours". |
 
 ## Open items
 

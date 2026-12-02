@@ -49,5 +49,43 @@
         }
       }
     }
+  },
+  "services": {
+    "set_zones": {
+      "name": "Set zones",
+      "description": "Give each zone of an E0 01 family string light its own colour, held still or animated. The first colour goes to zone 1. See the README for examples.",
+      "fields": {
+        "colors": {
+          "name": "Colours",
+          "description": "One [R, G, B] or [R, G, B, W] per zone, each 0-255. W is the warm-white LED. Static uses up to 16 colours and repeats a shorter list along the string; the animations take up to 30."
+        },
+        "effect": {
+          "name": "Effect",
+          "description": "static holds each zone on its colour (the default). The others move the colours along the string."
+        },
+        "speed": {
+          "name": "Speed",
+          "description": "Animation speed, 1-100 (the app's default is 75). Not used by static."
+        },
+        "brightness": {
+          "name": "Brightness",
+          "description": "Overall brightness 0-255, applied to colour and white."
+        }
+      }
+    }
+  },
+  "selector": {
+    "zone_effect": {
+      "options": {
+        "static": "Static",
+        "loop_right": "Loop right",
+        "loop_left": "Loop left",
+        "marquee_left": "Marquee left",
+        "marquee_right": "Marquee right",
+        "back_and_forth": "Back and forth",
+        "blink": "Blink",
+        "breath": "Breath"
+      }
+    }
   }
 }

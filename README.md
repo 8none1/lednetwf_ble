@@ -27,7 +27,8 @@ New devices on this platform are released all the time. If your light is not sup
   - numbered effects plus static two-colour effects on Symphony strip controllers, with a second light entity for the background colour
   - 113 named effects on ring lights
   - 77 named scenes and 26 music modes on IOTBT segment lamps and strips
-  - 82 named scenes and 9 music modes on IOTBT string lights (some products are shown a shorter list, matching what the vendor app offers)
+  - 82 named scenes and 9 music modes on IOTBT string lights, plus 9 warm-white scenes on strings with a warm-white LED (some products are shown a shorter list, matching what the vendor app offers)
+- A different colour on each zone of a string light, held still or moving, with the `lednetwf_ble.set_zones` action. See [Zone colours](#zone-colours-string-lights).
 - Sound reactive mode on lights with a built-in microphone. While sound reactive mode is running, the Effect Speed slider sets the microphone sensitivity.
 - Candle mode on the lights that have one
 - Fade times (`transition`) on lights whose firmware fades natively
@@ -104,6 +105,65 @@ If an IOTBT light turns on and off but colour or effects do nothing, try `segmen
 ### Default transition
 
 Shown only for lights whose firmware fades natively. The value is the fade time in seconds (0 to 60) used when a service call gives no `transition`. Leave the field blank to keep the light's own default.
+
+## Zone colours (string lights)
+
+IOTBT Christmas string lights (the E0 01 family: products such as 87, 88, 100, 134, 195, 197 and 253) split the string into zones, usually 16. The `lednetwf_ble.set_zones` action gives each zone its own colour, for patterns such as red and green alternating. It does the same as the vendor app's paint and smudge pages. Other lights reject the action with an error.
+
+The action has no control on the light card. Call it from **Developer Tools > Actions**, or add it to an automation or script (**Add action**, then search for "Set zones").
+
+| Field | Required | Values |
+|---|---|---|
+| `colors` | yes | A list of colours, one per zone, starting at zone 1. Each colour is `[R, G, B]`, or `[R, G, B, W]` where W drives the warm-white LED on lights that have one. Each value is 0-255. |
+| `effect` | no | `static` (the default) holds every zone on its colour. `loop_right`, `loop_left`, `marquee_left`, `marquee_right`, `back_and_forth`, `blink` and `breath` move the colours along the string. |
+| `speed` | no | 1-100, default 75. Animations only. |
+| `brightness` | no | 0-255, default 255. Scales the colours and the white. |
+
+`static` paints 16 zones and repeats a shorter list along the string, so two colours give an alternating pattern. The animations take up to 30 colours. The light spreads them along the string.
+
+Red and green alternating, held still:
+
+```yaml
+action: lednetwf_ble.set_zones
+target:
+  entity_id: light.christmas_lights
+data:
+  colors:
+    - [255, 0, 0]
+    - [0, 255, 0]
+```
+
+Red, green and warm white moving along the string, slowly:
+
+```yaml
+action: lednetwf_ble.set_zones
+target:
+  entity_id: light.christmas_lights
+data:
+  colors:
+    - [255, 0, 0]
+    - [0, 255, 0]
+    - [0, 0, 0, 255]
+  effect: loop_right
+  speed: 30
+```
+
+In an automation, for example to start the pattern at sunset:
+
+```yaml
+triggers:
+  - trigger: sun
+    event: sunset
+actions:
+  - action: lednetwf_ble.set_zones
+    target:
+      entity_id: light.christmas_lights
+    data:
+      colors: [[255, 0, 0], [0, 255, 0], [255, 255, 255]]
+      effect: breath
+```
+
+After the action, Home Assistant shows the light as on with no effect selected. Picking a colour, white or an effect replaces the zone pattern. A `static` pattern survives turning the light off and on. A `[0, 0, 0, 255]` entry only lights on strings with a warm-white LED (products 88 and 134); on the others the zone stays dark.
 
 ## Bluetooth scanning, connections and proxies
 
