@@ -3295,7 +3295,18 @@ class LEDNetWFDevice:
             bright_pct = result.get("brightness_percent")
 
             if effect_id is not None:
-                effect_name = self._effect_id_to_name(effect_id)
+                if self.effect_type == EffectType.SYMPHONY and self.has_ic_config:
+                    # Mode 0x25 is Function Mode (the 0x42 effects). Settled
+                    # (static) effects come as mode 0x61 and are handled by the
+                    # "settled" branch below. _effect_id_to_name tries the
+                    # settled names first for ids 1-10, so an advert for
+                    # "Effect 5" read as "Static Effect 5", and the next colour
+                    # change went out as a 0x41 static-effect recolour (seen on
+                    # 0xA3, 2 Dec 2026). Same lookup as the 0x81 reply path.
+                    from .const import SYMPHONY_EFFECTS
+                    effect_name = SYMPHONY_EFFECTS.get(effect_id)
+                else:
+                    effect_name = self._effect_id_to_name(effect_id)
                 if effect_name and self._effect != effect_name:
                     self._effect = effect_name
                     changed = True
