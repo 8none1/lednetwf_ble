@@ -1,8 +1,21 @@
 # DEVICE IDENTIFICATION AND CAPABILITIES
 
+**Updated**: 2 December 2026
+
+> **Read this first.** Most of this document describes the old Zengge Java app (class hierarchy, product table) and dates from December 2025. Corrections:
+>
+> - The product ID is in manufacturer data bytes 8-9 **only when the advert has no service data**. Newer firmware puts identity in the service data (bytes 8-9 of the 14-byte value) and uses the manufacturer data for state. See [02_manufacturer_data.md](02_manufacturer_data.md).
+> - The first advert byte ("sta") is the low byte of the manufacturer code. That byte is not a device status and must not be used to identify a device. The "fallback" code samples below that use the byte are kept for history only.
+> - A device named `IOTBT...` resolves its capabilities as product `0x00`, and the advertised product ID selects one of four command families. See [19_iotbt_families_and_routing.md](19_iotbt_families_and_routing.md).
+> - The current Flutter apps route a product to a control page through a launcher table and a device database, not through the Java class hierarchy below. The database and the launchers know many products that are missing from the table below (for example 60, 62, 100, 121, 134, 194, 197, 253, and IDs above 255).
+> - The "Colour Cmd" column says `0x46` for 0xA2-0xAD. That is the app's template for 0xA2 only (`46 R G B 00 00 cks`). The integration sends `3B A1` to all of 0xA2-0xAD. See the open items in [05_basic_commands.md](05_basic_commands.md).
+> - The BLE version comes from the advert (Format B byte 1, or service data byte 1), not from the device name.
+> - The capability table the integration really uses is `PRODUCT_CAPABILITIES` in `const.py`.
+
+
 ## Critical Rule: Use Product ID, Not sta_byte!
 
-**⚠️ IMPORTANT**: The Android app uses **product_id** (bytes 8-9 in manufacturer data) to determine device capabilities, NOT the sta_byte (byte 0).
+**IMPORTANT**: The Android app uses **product_id** (bytes 8-9 in manufacturer data) to determine device capabilities, NOT the sta_byte (byte 0).
 
 - **Product ID** = Device type identifier → Maps to device class with capabilities
 - **sta_byte** = Current device status → Changes based on power/mode state
@@ -165,7 +178,7 @@ If values are non-zero when device is in color mode, that channel is supported.
 
 ### Method 2: Active Channel Probing
 
-1. Send state query `[0x81, 0x8A, 0x8B, 0x40]`
+1. Send state query `[0x81, 0x8A, 0x8B, 0x96]`
 2. Parse response bytes 6-11 for current channel values
 3. Set RGB test value (R=50): `[0x31, 0x32, 0x00, 0x00, 0x00, 0x00, 0x5A, 0x0F, CS]`
 4. Query state - if response[6] ≈ 0x32 → has_rgb = true

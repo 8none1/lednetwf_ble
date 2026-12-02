@@ -11,7 +11,7 @@
 Some devices support "static effects" that allow users to set both a **foreground color** and a **background color**. These are different from regular effects which use preset colors.
 
 **Devices that support FG+BG static effects:**
-- **0x56/0x80** (Strip Lights) - 10 effects via 0x41 command
+- **0x56/0x80** (strip lights; product 0x80 is not an IOTBT device) - 10 effects via 0x41 command
 - **0xA1-0xAD** (Symphony devices) - 10 "Settled Mode" effects via 0x41 command
 
 **Devices that do NOT support FG+BG static effects:**

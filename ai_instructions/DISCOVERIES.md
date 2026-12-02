@@ -4,6 +4,33 @@ This document tracks significant findings and corrections made during the revers
 
 ## Documentation Errors Found and Fixed
 
+### Symphony `3B A1` colour no longer carries RGB in bytes 7-9
+
+**Date**: 2 December 2026
+
+**Products**: everything sent `build_color_command_0x3B`: Symphony 0xA2-0xAD, 0x53, 0x1D, 0x56, 0x80, 0xD1.
+
+**Wrong**: the builder put a copy of R, G, B in bytes 7-9. The app has no such form: those bytes are
+the 24-bit fade time in 10 ms units (`buildColorV2HEXCommand`, blutter asm), as already found on
+product 0x27.
+
+**Fix** (branch `fix/3b-colour-fade-bytes`): the builder sends
+`3B A1 <hs_hi> <hs_lo> <V> 00 00 00 00 00 00 00 <cks>`, the app's command with no fade. Checked on a
+product 0xA3: red, green, blue and orange each reached the light within 200-300 ms per the light's
+own `0x81` replies, the same as before. Native fades for Symphony products are not exposed yet
+(`supports_transition` is still true only for `uses_color_v2` products).
+
+### "IOTBT = 0x80" and "IOTBT is Telink mesh" removed from the docs
+
+**Date**: 2 December 2026
+
+Older docs called the family "IOTBT (0x80)" and described the protocol as Telink BLE mesh. `0x80` was
+the first byte of two devices' service data, which is the low byte of the manufacturer code. Product
+`0x80` (128) is an unrelated strip controller. The commands are ordinary Zengge commands. The protocol
+docs were rewritten around the four command families (`protocol_docs/19_iotbt_families_and_routing.md`).
+The state query checksum was also wrong in several docs (`81 8A 8B 40`; the right bytes are
+`81 8A 8B 96`, which is what the code has always sent).
+
 ### BLE v7 manufacturer data is state only: power is the first state byte
 
 **Date**: 10 November 2026 (issue #119)
@@ -608,27 +635,27 @@ There is NO "query device for mic capability" command.
 
 ---
 
-## IOTBT / Telink Mesh Notes
+## IOTBT notes
 
-**Key Finding**: IOTBT devices use completely different protocol.
+`IOTBT` devices are not one protocol and are not Telink mesh. See
+`protocol_docs/19_iotbt_families_and_routing.md`.
 
-- Company ID: 0x1102 (Telink)
-- Product ID in advertisements: Usually 0x00
-- Music command: 0xE1 0x05 format (46 bytes)
-- State in advertisement: Offset 10 (not 14)
-
-Do NOT apply ZengGe parsing to Telink devices.
+- Capabilities resolve as product `0x00`. The advertised product ID picks the command family.
+- Some older devices advertise under Telink's company ID `0x1102`, with state at a different
+  offset (`protocol_docs/02_manufacturer_data.md`). The company ID does not tell you the command set.
+- Music command: `E1 05`, 54-byte payload, modes 1-26.
 
 ---
 
 ## Service Data vs Manufacturer Data
 
-**Key Finding**: BLE v7+ devices split data between service data and manufacturer data.
+Newer firmware (BLE v7 in the Java scanner, v6 in the Dart layer) splits the advert:
 
-- **Service data** (UUID 0xFFFF): Device ID, version info (16 bytes)
-- **Manufacturer data**: State info at offset 3 (not 14)
+- **Service data** (14 bytes under a `0x5Axx` UUID): identity. Product ID in bytes 8-9.
+- **Manufacturer data**: state only. Bleak `data[1:26]` is the 25-byte V2 state array, power first.
 
-For v7+, parse device ID from service data, state from manufacturer data.
+Parse identity from service data and state from manufacturer data. The 16-byte and 29-byte layouts
+in older notes are raw AD structures including the 2-byte UUID.
 
 ---
 

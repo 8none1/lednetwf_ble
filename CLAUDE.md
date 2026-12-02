@@ -12,11 +12,13 @@ The project involves:
 ## Essential Reading
 
 Before starting work, read the detailed context files in `ai_instructions/`:
-- `CONTEXT.md` — Full project context, directory structure, decompiled app locations, common tasks
-- `QUICK_REFERENCE.md` — Product ID lookup tables, command formats, state response parsing
-- `DISCOVERIES.md` — Corrections log and known pitfalls (documentation errors found and fixed)
-- `REQUEST_DATA_DRIVEN_ARCHITECTURE.md` — Architecture direction for data-driven device support
-- `instructions_doc_review.md` — Guidelines for maintaining protocol documentation
+- `CONTEXT.md`: full project context, directory structure, decompiled app locations, common tasks, known pitfalls
+- `QUICK_REFERENCE.md`: product ID lookup tables, command formats, state response parsing
+- `DISCOVERIES.md`: corrections log (documentation errors found and fixed). The most current source for recent findings
+- `instructions_doc_review.md`: guidelines for maintaining protocol documentation
+- `iotbt_variant_findings.md`: historical investigation log for the IOTBT families
+
+Finished task briefs and old plans are in `ai_instructions/archive/`. Do not treat them as current.
 
 ## Key Directories
 
@@ -30,9 +32,9 @@ Before starting work, read the detailed context files in `ai_instructions/`:
 
 | File | Purpose |
 |------|---------|
-| `const.py` | `PRODUCT_CAPABILITIES` dict — maps product_id to device capabilities |
+| `const.py` | `PRODUCT_CAPABILITIES` dict: maps product_id to device capabilities |
 | `protocol.py` | Command building and response parsing |
-| `device.py` | `LEDNetWFDevice` class — BLE connection, state management, command methods |
+| `device.py` | `LEDNetWFDevice` class: BLE connection, state management, command methods |
 | `light.py` | Home Assistant `LightEntity` integration |
 | `config_flow.py` | Device discovery and setup flow |
 | `capabilities.py` | Data-driven capability loading from JSON |
@@ -50,9 +52,14 @@ Before starting work, read the detailed context files in `ai_instructions/`:
 
 ## Decompiled App Location
 
-The Surplife app source is at `/home/will/source/jadx/projects/surplife/`. Key paths:
+The Dazzle Bright app (Flutter, a white label of Surplife) is at `/home/will/source/jadx/projects/dazzlebright/`. This is the best source for current commands:
+- `blutter-out/asm/`: Dart disassembly with function names (command builders, launchers, state parsers)
+- `analysis/`: written reports with asm file:line evidence (`A_products_routing.md`, `B_commands.md`, `C_state_parsing.md`, `D_effects_catalogue.md`)
+- `tools/`: `fb.py` (device database decoder), `mixin_dis.py` (disassembler for method bodies blutter did not dump)
+
+The Surplife app source (jadx) is at `/home/will/source/jadx/projects/surplife/`. Key paths:
 - Java sources: `sources/sources/com/zengge/`
 - JSON configs: `assets/flutter_assets/packages/magichome2_home_data_provide/assets/`
-  - `ble_devices.json` — device capabilities per product ID
-  - `wifi_dp_cmd.json` — command byte templates (e.g. `bright_value_v2`, `colour_data_v2`)
-  - `wifi_device_panel.json` — UI tab configs (used for mic detection)
+  - `ble_devices.json`: device capabilities per product ID
+  - `wifi_dp_cmd.json`: command byte templates (e.g. `bright_value_v2`, `colour_data_v2`)
+  - `wifi_device_panel.json`: UI tab configs (used for mic detection)

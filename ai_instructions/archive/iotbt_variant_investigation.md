@@ -1,3 +1,5 @@
+> **Archived.** A finished task brief from June 2026. The answer is in `../iotbt_variant_findings.md`, and the current reference is `protocol_docs/19_iotbt_families_and_routing.md`. Statements below about Telink, status byte `0x80` and `led_version` are out of date.
+
 # Investigation: distinguishing IOTBT command-set variants (IOTBT812 vs #83 segment lamp)
 
 ## Your task
@@ -46,7 +48,7 @@ Relevant code:
 
 ## The two devices (captured live from Home Assistant)
 
-### IOTBT812 — BROKEN (only power works)
+### IOTBT812 - BROKEN (only power works)
 - Name `IOTBT812`, BLE address `08:65:F0:17:58:12`.
 - `ble_version = 7`, `led_version (led_ver) = 14`, `mesh_addr = 0x00C2`, status byte `0x80`.
 - Advertises **service data** under UUID `0x5A00` (no manufacturer data under passive scan):
@@ -63,11 +65,11 @@ Relevant code:
   - **Segment colour `0xE1 0x03` does NOTHING.**
   - **Segment effects `0xE1 0x01` do NOTHING.**
 
-### IOTBT6BA — WORKS (issue #83, owner: samoswall)
+### IOTBT6BA - WORKS (issue #83, owner: samoswall)
 - Name `IOTBT6BA`, company/service `0x5A00`, status byte `0x80`.
 - Fully controllable with the **segment** command set (`0x3B` power, `0xE1 0x03` colour,
   `0xE1 0x01` effects). Confirmed working in beta2/beta3.
-- (TODO: confirm this device's `ble_version` / `led_version` from issue #83 logs — see
+- (TODO: confirm this device's `ble_version` / `led_version` from issue #83 logs - see
   the GitHub issue. If IOTBT6BA is `ble_version 5` while IOTBT812 is `ble_version 7`, that
   is a prime discriminator candidate.)
 
@@ -77,13 +79,13 @@ IOTBT812 ignores segment colour/effects while responding to `0x3B` power. Since 
 is the *standard LEDnetWF* power command, IOTBT812 may actually be a **standard LEDnetWF
 addressable device** (wants `0x41`/`0x3B` colour) rather than a segment device. The most
 promising machine-readable discriminator we have so far is **`ble_version` (7 vs likely 5)**
-and/or **`led_version`** — confirm whether the app branches command selection on these.
+and/or **`led_version`** - confirm whether the app branches command selection on these.
 
 ## Where to look in the decompiled app
 
 App is at `/home/will/source/jadx/projects/`:
-- `surplife/` (and `surplife.jadx`) — Surplife build.
-- `zengee/` (and `zengee.jadx`) — Zengge build (cross-check; may be clearer).
+- `surplife/` (and `surplife.jadx`) - Surplife build.
+- `zengee/` (and `zengee.jadx`) - Zengge build (cross-check; may be clearer).
 
 Note: the Java is **heavily obfuscated** and class layout has shifted between versions
 (e.g. `tc/b.java` referenced in older notes is gone; only `tc/a.java` remains). Search by
@@ -92,19 +94,19 @@ behaviour and byte patterns, not by remembered paths.
 Promising places:
 1. **Flutter / data-driven command templates** (most likely to hold the answer cleanly):
    `*/assets/flutter_assets/packages/magichome2_home_data_provide/assets/`
-   - `ble_devices.json` — device/model → capability mapping. Look for how an IOTBT /
+   - `ble_devices.json` - device/model → capability mapping. Look for how an IOTBT /
      `0x5A00` device, or a device of `ble_version`/`led_version` like IOTBT812's, maps to a
      colour/effect command set.
-   - `wifi_dp_cmd.json` (and any `ble_*` / `dp_cmd` variants) — command byte templates
+   - `wifi_dp_cmd.json` (and any `ble_*` / `dp_cmd` variants) - command byte templates
      (e.g. `colour_data_v2`, `bright_value_v2`). Find which colour/effect template applies.
-   - `wifi_device_panel.json` — UI/capability tabs per device type.
+   - `wifi_device_panel.json` - UI/capability tabs per device type.
 2. **BLE write path / protocol selection** in code:
    - Search for the ZengGe BLE class samoswall referenced: `com.zunge.hagallbjarkan...`
      (`HBConnectionImpl`, `writer.bytes`).
    - Grep for the opcodes as ints: `0xE1`=225, `0x3B`=59, `0x41`=65, `0xE2`=226, `0x42`=66,
      and the marker `0x5A`=90 / `0x5A00`=23040.
    - Grep for `bleVersion` / `ble_version` / `ledVersion` / `chipType` / model-type switches
-     that gate which builder is used.
+     that key which builder is used.
 
 ## Questions to answer (be specific, cite file:line)
 
@@ -116,7 +118,7 @@ Promising places:
 4. What single field/value reliably separates the IOTBT812 class from the IOTBT6BA segment
    class? (We need this for safe detection.)
 
-If the app cannot be read clearly enough to answer, say so explicitly — the fallback is to
+If the app cannot be read clearly enough to answer, say so explicitly - the fallback is to
 capture the app's own BLE writes (`HBConnectionImpl: writer.bytes`, or an HCI snoop) while
 changing colour and running an effect on IOTBT812, exactly as was done for issue #83.
 

@@ -1,0 +1,261 @@
+# IOTBT Command Families and Product Routing
+
+**Updated**: 2 December 2026
+
+This document is the reference for devices whose Bluetooth name starts with `IOTBT`. It covers how the vendor app picks a command family for a product, the four families the integration implements, the product ID sets in `const.py`, and the command layouts shared by those families.
+
+Scene and music payloads (`E1 21`, `E1 01`, `E1 05`, `EC 03`) are in [20_scene_and_music_commands.md](20_scene_and_music_commands.md). State frames are in [08_state_query_response_parsing.md](08_state_query_response_parsing.md).
+
+## Evidence labels
+
+| Label | Meaning |
+|---|---|
+| **[asm]** | Read from the blutter disassembly of the Dazzle Bright app (a white label of Surplife). Paths are relative to `blutter-out/asm/`. |
+| **[db]** | Read from the app's device database (`zg_device_db/data.mdb`, v43). |
+| **[json]** | Read from the app's JSON assets (`ble_devices.json`, `wifi_dp_cmd.json`). |
+| **[capture]** | Seen in a capture of the vendor app, or in a state reply from a real device. The issue number is given. |
+| **[device]** | Confirmed by a user or the maintainer on hardware. |
+| **[inferred]** | Reasoned from the above. Not seen directly. |
+
+How to reproduce the decompile is described in [SNIFFING_BLE_TRAFFIC.md](../SNIFFING_BLE_TRAFFIC.md#alternative-reading-the-vendor-app).
+
+## Two corrections to older notes
+
+1. **`IOTBT` is not product `0x80` and `0x80` is not a status byte.** Older notes called the family "IOTBT (0x80)". `0x80` was the first byte of the 14-byte service data of two devices. That byte is the low byte of the manufacturer code, not a status and not a product ID ([02_manufacturer_data.md](02_manufacturer_data.md)). Product `0x80` (128) is an unrelated strip controller in `PRODUCT_CAPABILITIES`. An `IOTBT` device resolves its capabilities as product `0x00`, and the product ID the device advertises (service data bytes 8-9) picks the command family.
+2. **IOTBT is not Telink mesh.** The family this integration calls "telink" is the vendor's curtain-light command set (see below). The `E0`, `E1` and `EA` leading bytes are ordinary Zengge commands, present in `wifi_dp_cmd.json`, and have nothing to do with the Telink mesh opcodes of the same value. Devices with Telink company ID `0x1102` in manufacturer data do exist, and the advert parser still handles that format.
+
+## How the vendor app routes a product
+
+**[asm]** `findLauncher` walks `_allLauncherList` (52 launchers) and opens the page of the first launcher whose match list holds the device's (transport, product ID) pair. With no match, `DefaultLauncher` opens `tabBarsPage`, which is driven by the database panel.
+
+- `magichome2_control_page/framework/launcher/launcher_all.dart:104-162` (`findLauncher`), `:174-882` (list order), `:884-896` (default)
+- Each match is a `LaunchDeviceMatch(entityType, productId)`. The transport string is `"BLE"` or `"TCP_WF"`.
+
+The page decides the command family. The database alone under-counts: the launchers name 130 product IDs that have no database row.
+
+| Integration family | Vendor page | Launcher file | Database protocol | State protocol |
+|---|---|---|---|---|
+| E0 01 string lights | `voiceControlPage`, `voiceControlIIPage`, `voiceControlSymphonyPage` | `launcher_voice_control.dart`, `launcher_voice_control_ii.dart`, `launcher_voice_control_symphony.dart` | `symphonyE4` + function `custom_68code` | `wifibleCarrierWaveSymphony` |
+| segment | `symphonyTabBarsPage` | `launcher_light_strip.dart` | `symphonyE1`, panel `symphony_line` | `wifibleSymphony` |
+| "telink" (curtain-light set) | curtain page | `launcher_curtain_light.dart` | `curtainLightE2` + `common2_0` | `wifibleSymphonyCurtainLight` |
+| v3 | `tabBarsPage` (default) | none | `common2_0` from a minimum firmware | `wifibleLightStandardV2` |
+
+Page membership is **[asm]**. The link from page to command builder is **[asm]** for `E1 21` (the voice-control components call `buildCustomModeHEXCommand`) and **[inferred]** for the segment page (calls go through fish_redux adapters with no static call edge).
+
+Routing pitfalls **[asm]**:
+
+- First match wins. `CurtainLightLauncher` comes before `LightStripLauncher`, so product 605, which both match, is a curtain product.
+- The curtain launcher is not one family on the wire. Product 173 (segment, issue #83) and product 194 (curtain-light set, `pcap/surplife.pcapng`) are both in it. Curtain-launcher products are not added to a product ID set without a capture.
+- Product 174 is matched by `LightStripLauncher` but declares `curtainLightE2`, so 174 is in neither set.
+- Product IDs above 255 exist (514 to 609 in the launchers). Service data bytes 8-9 are read as a 16-bit value, so nothing special is needed.
+
+## How the integration picks a family
+
+Code: `device.py` (`is_iotbt_e0`, `is_iotbt_v3`, `is_iotbt_segment`), sets in `const.py`.
+
+1. A manual **IOTBT protocol** option (`telink`, `segment`, `v3`) wins.
+2. Advertised product ID in `IOTBT_E0_PRODUCT_IDS`: E0 01 family.
+3. Advertised product ID in `IOTBT_V3_PRODUCT_IDS`: v3 family.
+4. Advertised product ID in `IOTBT_SEGMENT_PRODUCT_IDS`: segment family.
+5. Otherwise service data `flags2` (byte 13) bit `0x08` set: segment family. This is a heuristic from two devices and is known to be wrong for some products.
+6. Otherwise the curtain-light set ("telink").
+
+The advertised product ID comes from service data bytes 8-9. When no advert has been seen, the product ID is taken from the first state reply (`EA 81` bytes 3-4, or `0x81` byte 1) and replaced by the advert value later (`_adopt_product_id_from_state`).
+
+The sets only affect devices named `IOTBT*`. A device with another name and the same product number (for example a `LEDnetWF` Symphony_Line 170) is not affected.
+
+### Product ID sets (`const.py`, 2.0.1-beta33 onwards)
+
+| Set | Members | Status |
+|---|---|---|
+| `IOTBT_E0_PRODUCT_IDS` | 100, 197, 253 | **[device]** issues #126, #130, PR #129 |
+| | 134 | On test, issue #137. Same launcher as 197 **[asm]** |
+| | 87, 88, 195 (`voiceControlPage`); 132, 203, 224, 231, 232 (`voiceControlIIPage`, in the database) | **[asm]** + **[db]**, not confirmed on hardware |
+| | 245, 252, 257, 519, 527, 528, 541, 552, 553, 554, 557, 576, 577, 579, 580, 586 (`voiceControlIIPage`); 514 (`voiceControlSymphonyPage`) | **[asm]** launcher only, not confirmed on hardware |
+| `IOTBT_SEGMENT_PRODUCT_IDS` | 121, 170, 173 | **[device]** issues #141, #114, #83 |
+| | 83, 86, 101, 103, 104, 105, 106, 107, 110, 119, 133, 171, 175, 181, 183, 184, 188, 193 | **[asm]** + **[db]**, not confirmed on hardware |
+| | 182, 242, 243, 520, 530, 533, 539, 556, 558, 559, 560, 563, 578, 602, 604, 609 | **[asm]** launcher only, not confirmed on hardware |
+| `IOTBT_V3_PRODUCT_IDS` | 62 | **[device]** PR #101 |
+| `IOTBT_SEGMENT_WHITE_PRODUCT_IDS` | 170 | **[capture]** issue #114 |
+| `IOTBT_EFFECT_COUNT_BY_PRODUCT` | 194: 17 effects | **[capture]** `pcap/surplife.pcapng` |
+
+Held back as **[inferred]** only: 223 and 2456 (database only, no launcher), 594 and 595 (`symphonyCarrierPage`), 624 and 636 (`voiceControlSymphonyIIPage`).
+
+## Transport
+
+All families use the standard 8-byte wrapper ([04_connection_transport.md](04_connection_transport.md)). Commands that start `E0`, `E1`, `E2`, `EA` or `EC` carry no checksum (`needChecksum: false` on every `e0` template **[json]**).
+
+The `cmdId` byte (byte 7 of the wrapper, `cmd_family` in the code) differs by family. Take the value from a capture of the device in question.
+
+| Family | cmdId for writes | Source |
+|---|---|---|
+| Curtain-light set | `0x0A` | **[capture]** IOTBT812, all 125 writes |
+| Segment | `0x0B` (`0x0A` only for the `EA 81` query). The `E1 05` music command is still sent with `0x0A`. | **[capture]** issues #83, #97. On IOTBT4B0 an `E1 01` sent with `0x0A` did nothing. |
+| E0 01 | `0x0A` | **[capture]** issue #126 |
+| v3 | `0x0A` | **[capture]** PR #101 |
+
+**[asm]** The app code path that was traced yields `0x0A` by default and `0x0B` only for `bright_value_v2`. The `0x0B` in the segment captures must come from a send path that was not found. Where a capture and the disassembly disagree, the capture wins.
+
+## Family 1: curtain-light set ("telink")
+
+Default for an `IOTBT` device with no other match. Product 194 (IOTBT812, IOTBT925: LED curtain light) is the confirmed member.
+
+| Action | Payload | Evidence |
+|---|---|---|
+| Power | `71 23` (on) / `71 24` (off). Two bytes, no terminator, no checksum. | **[asm]** `buildPowerHEXCommand`, `magichome2_send_command/src/power/builder.dart:1173`. **[capture]** |
+| Colour | `E2 0B <hue> <E0 OR level>`. Hue is 1-240 (0 = white), snapped to 24 steps. Level is 0-31 with gamma 2.2. | **[capture]** IOTBT812: `e2 0b 51 ff`, `e2 0b a1 ff`, `e2 0b 01 e0`. **[asm]** `buildHEXColorFulSingleColorCmd`, `magichome2_send_command/src/curtain_light/builder.dart:6952-6979` |
+| Effect | `E0 02 <preview> <id> <speed> <bright>`. id 1-12 (1-17 on product 194), speed 1-100, brightness 1-100. | **[json]** `scene_data_v3`. **[asm]** `buildPresetHEXCommand`, `command_protocol_lib/wifi&ble/common2.0_E0.dart:219-319`. **[capture]** |
+| Music | `E1 05`, modes 1, 2, 3, 4, 7, 8, 12, 13 offered | See doc 20 |
+| State query | `EA 81 8A 8B` | **[json]** `state_upload_v2` |
+
+Notes:
+
+- The speed in `E0 02` is not inverted. The app passes the slider value straight through **[asm]**.
+- When a classic preset is tapped the app sends `E0 02 00 <id> FF FF` **[asm]**. That `FF` means "keep the stored speed and brightness" is **[inferred]**. The curtain page sends real slider values, which matches the product 194 capture.
+- The app has 36 named RGB modes (ids 1-36) and 8 CCT modes (37-44) for `E0 02` on ordinary bulbs **[asm]** (`magichome2_control_page/src/common/save_local_data.dart:7367`, `:5788`). The integration offers 12 unnamed effects. Whether a curtain-light device accepts ids above 17 is not known.
+- **[asm]** The app also has a full-RGB private-mesh colour command, `E2 <preview> 01 R G B <LE16> <LE16> 00`. Whether a curtain-light device accepts that form is untested.
+- The state reply has byte 7 = `0x67` while an effect runs and `0x66` for a static colour, with the effect id in byte 8 and the speed in byte 9 **[capture]**.
+
+## Family 2: segment
+
+Lamps and addressable strips. Confirmed on products 121, 170 and 173.
+
+| Action | Payload | Evidence |
+|---|---|---|
+| Power | `3B 23/24 00 00 00 00 00 <fade 24-bit> 00 00 <cks>` (the standard `3B` power command) | **[capture]** issue #83. **[json]** `switch_led_v2` from firmware 0 |
+| Colour | `E1 03 00 <n> 00 00 <n> n x (A1 hs_hi hs_lo V)` | **[capture]** issue #83. **[asm]** `buildColorfulHEXCommand`, `command_protocol_lib/wifi&ble/symphony2.0_E1.dart:918-963` |
+| White (product 170 only) | `E0 01 00 B1 00 00 00 00 <bright> 00 00 14 00 00` | **[capture]** issue #114. Same layout as the `E0 01` command below with mode `B1` |
+| Scene | `E1 01 ...` | See doc 20 |
+| Music | `E1 05 ...`, modes 1-26 | See doc 20 |
+| LED count, preview | `E1 08 FF <len_hi> <len_lo> 00 64 3C 64 78 64 00 00 <segments>` | See "LED count" below |
+| LED count, save | `E0 14 01 00 <points_hi> <points_lo> <segments> 00` | See "LED count" below |
+| State query | `EA 81 8A 8B` | **[json]** |
+
+Notes:
+
+- The integration sends `n` = 20 identical entries. The app allows up to 20 distinct entries **[asm]**, which would give per-section colour. Not implemented.
+- Each entry is `A1` + packed hue and saturation + value. The app packs `(hue << 7) | sat` **[asm]**. The integration's `build_iotbt_segment_color_command` writes `hue // 2` and `sat` as separate bytes, which loses bit 0 of an odd hue (one degree). See "Code and docs disagree" in [INDEX.md](INDEX.md).
+- A palette entry can also be white: `B1 <cct> 64 <bright>` **[asm]** (`toColorTypeProtocol`, `symphony2.0_E1.dart:1087-1210`). Not used by the integration.
+- The white channel on product 170 is one fixed warm white. The database gives a `white` tab to 83, 86, 101, 103-107, 110, 118, 122, 133, 170, 171, 174, 175, 179, 181, 183, 184, 188, 220, 227 **[db]**. Only 170 is enabled, from its capture.
+
+## Family 3: E0 01 string lights
+
+Christmas string lights and tree toppers with IR remotes. Confirmed on products 100, 197 and 253. Device notes are in [10_device_specific.md](10_device_specific.md).
+
+| Action | Payload | Evidence |
+|---|---|---|
+| Power | `E0 01 00 23` (on) / `E0 01 00 24` (off) + 10 zero bytes | **[capture]** issue #126. **[asm]** `buildPowerV3HEXCommand` (`power/builder.dart:1642`) builds the same 14 bytes with byte 2 = `01`. The app's device page sends `71 23/24`. |
+| Colour | `E0 01 00 C1 hs_hi hs_lo V <cct> <cctV> 00 00 14 00 00` | **[capture]** issue #126. Layout **[asm]**, see below. Where the `C1` byte comes from in the voice-control page was not located in the asm. |
+| Scene | `E1 21 ...` | See doc 20 |
+| Music (device microphone) | `EC 03 ...`, modes 1-9. Not offered to 87, 88, 100, 195. | See doc 20 |
+| State query | `EA 81 8A 8B` | **[capture]** |
+
+`E0 02` effects are ignored by this family **[device]** (197, 253, 134). The pattern "power and `E0 01 00 A1` colour work under the `v3` override, `E0 02` effects do nothing, and the state reply has byte 7 = `0x24`/`0x25`" marks an E0 01 device.
+
+## Family 4: v3
+
+Ordinary bulbs and mood lights whose firmware reaches the `common2_0` minimum version. Confirmed on product 62 (JM Zengge ZJ-BBLA-RGBWW, Briturn app).
+
+| Action | Payload | Evidence |
+|---|---|---|
+| Power | `71 23/24` | **[device]** PR #101 |
+| Colour | `E0 01 00 A1 hs_hi hs_lo V 00 00 00 00 14 00 00` | **[capture]** PR #101. **[asm]** `buildV3HEXCommand`, `magichome2_send_command/src/color/builder.dart:2124` |
+| Effect | `E0 02 00 <id> <speed> <bright>` | **[json]** `scene_data_v3`. Not confirmed on product 62. |
+| State query | `EA 81 8A 8B` | **[capture]** PR #101 |
+
+This device ignores `E2 0B`, plain `3B A1` and `31` colour commands, although each write completes without error **[device]**.
+
+Product 62 declares `temp_value_v2` and has warm and cool white LEDs. The integration gives product 62 no colour temperature, because an `IOTBT` device takes its capabilities from product `0x00`. Open item.
+
+## The `E0 01` command (shared by families 2, 3 and 4)
+
+`E0` is the app's third-generation command prefix. `E0 01` is the static colour and power command.
+
+```
+E0 01 <preview> <mode> <hs_hi> <hs_lo> <V> <cct> <cctV> <gradient x3> <delay x2>
+```
+
+14 bytes, no checksum. **[asm]** `buildStaticHEXCommon` (`command_protocol_lib/wifi&ble/common2.0_E0.dart:550-556`), `buildV3HEXCommand` and `buildNewColorHEXCommand` (`magichome2_send_command/src/color/builder.dart:2124`, `:1624-1712`).
+
+| Byte | Field | Notes |
+|---|---|---|
+| 0-1 | `E0 01` | |
+| 2 | preview | `00` in every capture. `01` previews without saving **[inferred]** from the name. |
+| 3 | mode | See the mode table |
+| 4-5 | hue and saturation | `(hue << 7) OR sat`, big-endian. Hue 0-360, saturation 0-100. |
+| 6 | V | Colour value 0-100. This byte is the brightness. |
+| 7 | cct | Colour temperature 0-100 |
+| 8 | cctV | White brightness 0-100 |
+| 9-11 | gradient | 24-bit fade time. `00 00 14` in every capture. On the `3B` form of the same field the unit is 10 ms **[device]** (product 0x27), which would make `0x14` 200 ms. The unit is **[inferred]** for `E0 01`. |
+| 12-13 | delay | 16-bit. `00 00` in every capture. The countdown command puts a time in seconds here **[asm]**. |
+
+Mode bytes:
+
+| Mode | Meaning | Evidence |
+|---|---|---|
+| `23` / `24` | Power on / off (all other bytes zero) | **[capture]** #126, **[asm]** |
+| `A1` | RGB colour (hue, saturation, V) | **[capture]** PR #101, **[asm]** |
+| `B1` | White: `cct` and `cctV` (bytes 4-6 zero) | **[capture]** #114 (cct 0), **[asm]** `buildHEXDimCctBrightnessCmd`, `symphony_scene/builder.dart:9059` |
+| `B9` | Warm white, level in the V byte | **[asm]** `buildHEXSetWarmWhiteCmd`, `:8490` |
+| `C1` | RGB and white together | **[capture]** #126, **[asm]** `buildC1RGBCCTHEXCommand`, `color/builder.dart:323` |
+| `C3` | RGB only | **[asm]** `buildC3RGBHEXCommand`, `:164` |
+| `C4` | White only (`cct`, `cctV`) | **[asm]** `buildC4CCTHEXCommand`, `:6` |
+| `29` / `2A` / `2C` | Set speed / speed up / speed down. Byte 4 is the value, the rest zero. Changes the speed of a running effect without restarting the effect. | **[asm]** `buildStaticSpeedHEXCommon`, `common2.0_E0.dart:109-217`. Meaning of `2A`/`2C` **[inferred]**. Not implemented. |
+
+The integration sends `A1` (v3), `C1` (E0 01 family) and `B1` (segment white on product 170), always with `cct` = 0. On a product 197 the `A1` form also sets a solid colour **[device]**.
+
+Two other forms exist in the app and are not used by the integration **[asm]** / **[json]**:
+
+- `switch_led_v3` = `E0 01 <preview> 3B <open> 00 x5 <gradient x3> <delay x2>` (15 bytes, keeps the `3B`)
+- `buildColorV3HEXCommand` = `E0 01 <preview> 3B A1 hs_hi hs_lo V 00 00 <t x3> <g x2>` (15 bytes)
+
+## Other `E0` commands
+
+| Command | Layout | Evidence |
+|---|---|---|
+| `E0 02` | `E0 02 <preview> <id> <speed> <bright>`: effect | **[json]**, **[asm]**, **[capture]** |
+| `E0 03` | `E0 03 <preview> <D1 colour or B1 white> <v1> <v2> <v3> <speed> <bright> <extent 1-3>`: candle | **[asm]** `magichome2_send_command/src/candle/builder.dart:6-200`. Not implemented. |
+| `E0 0B` / `E0 0C` | Power-on behaviour: set / query | **[asm]** `electrify_mode/builder.dart`. Not implemented. |
+| `E0 0E 01` | Exit preview | **[asm]** `buildExitPreviewCommand`, `common2.0_E0.dart:805`. An older note called this capture "effect speed". |
+| `E0 10` / `E0 11` / `E0 12` | Device microphone: style and sensitivity / colour list / query | **[asm]**, see [18_sound_reactive_music_mode.md](18_sound_reactive_music_mode.md). Not implemented. |
+| `E0 14` | LED settings save, see below | **[asm]**, **[capture]** |
+| `E0 16` | `E0 16 00 <wiringType>`: channel wiring on non-addressable controllers | **[asm]** `magichome2_send_command/src/common/builder.dart:6`. Not implemented. |
+| `E0 43` | `E0 43 <mac x6>`: factory reset (`reset_v2`) | **[json]**. Recorded so that nobody sends the command by accident. |
+
+## LED count: `E1 08` and `E0 14`
+
+Used by the segment family. The LED count is **16-bit big-endian** in both commands **[asm]**. Older notes treated the high byte as a constant `00` and limited the count to 255. Fixed in 2.0.1-beta33; the bytes are identical for counts up to 255.
+
+**`E1 08`, live preview** (sent by the app on every keystroke):
+
+```
+E1 08 FF <len_hi> <len_lo> <c1_hi c1_lo> <c2_hi c2_lo> <c3_hi c3_lo> <c4_hi c4_lo> <last>
+```
+
+- **[asm]** `buildEffectLengthHEXCommand`, `command_protocol_lib/wifi&ble/symphony2.0_E1.dart:7344`.
+- The four colours are preview colours in packed `(hue << 7) OR sat` form. The integration sends `00 64 3C 64 78 64 00 00` (red, green, blue, none), as in the capture.
+- The last byte carries the segment count in the issue #83 capture **[capture]**.
+
+**`E0 14`, save:**
+
+```
+E0 14 <mode> <icType> <points_hi> <points_lo> <segments> <wiringType>
+```
+
+- **[asm]** `buildLEDSettingsCommand`, `command_protocol_lib/wifi&ble/common2.0_E0.dart:2241`.
+- The LED-count page sends mode `01`, icType `00`, wiringType `00`. This is what the integration sends. **[capture]** issue #83: `E0 14 01 00 00 3C 01 00` for 60 LEDs and 1 segment.
+- The IC-type page sends mode `00` with the IC index and a wiring type (1, or 2 or 3 with the "W both" toggle). The IOTBT812 capture `E0 14 00 <1-4> 01 90 00 01`, once labelled "effect brightness", fits that layout (IC index 1-4, 400 LEDs, wiring 1). That reading is **[inferred]** from the layout.
+- A preview without a save does not persist **[device]** (issue #83).
+- The app's own upper limit for the count was not found. The options form accepts up to 1000.
+- This family has no colour-order byte. The IC index selects the order.
+
+The device reports the values in its `EA 81` state: byte 16 is the segment count **[capture]** (the app does not read that byte), bytes 17-18 are the LED count **[asm]** + **[capture]**.
+
+## Open items
+
+- Products 87, 88, 100 and 195 use `E1 24` for music in the app. Not implemented, so those products are offered no music modes.
+- Product 100 opens `voiceControlPage` in the app, which shows `SymphonyControl.defaultList` (43 scenes), not the 73-scene list the integration's templates come from. The payloads of that list were not extracted. Product 100 is confirmed working on the captured templates.
+- Which command the curtain page sends for an IC-selectable curtain (97, 173, 174, 179). One capture from 97 or 179 would settle the split inside the curtain launcher.
+- Whether `symphonyCarrierPage` (594, 595) and `voiceControlSymphonyIIPage` (624, 636) belong with the E0 01 family.
+- Colour temperature for v3 products (product 62) and for E0 01 products (`cct` and `cctV` bytes are sent as zero).
+- State from adverts: for BLE version 6 and above the advert carries the whole V2 state. The integration reads power only for `IOTBT` devices.

@@ -4,7 +4,7 @@ This guide will help you capture Bluetooth Low Energy (BLE) traffic from the off
 
 ## Why Sniff BLE Traffic?
 
-When we encounter a new device model that isn't supported by this integration, we need to understand how the official app communicates with the device. By capturing and analyzing the BLE packets, we can:
+When a device isn't supported by this integration, we need to understand how the official app communicates with the device. The vendor app can also be decompiled (see [Reading the Vendor App](#alternative-reading-the-vendor-app)), but a capture from a real light is still the best evidence. By capturing and analyzing the BLE packets, we can:
 
 - Identify command structures (power on/off, colors, brightness, effects)
 - Understand packet formats and checksums
@@ -374,31 +374,32 @@ To help us analyze the protocol, please perform these actions **in order** and n
 
 ## Analyzing the Protocol
 
-Once you have the capture, here's what to look for:
+Once you have the capture, here's what to look for. The full protocol is documented in [protocol_docs/INDEX.md](protocol_docs/INDEX.md).
 
 ### Packet Structure
 
-Most LEDnetWF devices follow this general structure:
+Every write to characteristic `ff01` is one command wrapped in an 8-byte transport header:
 
 ```
-[Byte 0-1] [Byte 2] [Byte 3-4] [Byte 5-6] [Byte 7] [Byte 8+] [Last Byte]
-Counter    0x80     0x0000     Length     Command  Payload   Checksum
+[0]   [1]   [2-3]        [4-5]          [6]             [7]     [8+]
+00    seq   80 00        payload length  payload length  cmdId   payload
+            (not split)  (16-bit)        + 1
 ```
 
-**Examples**:
+**Examples** (payload after the 8-byte header in brackets):
 
 ```
-Power ON:   00 01 80 00 00 02 03 07 23 23
-Power OFF:  00 02 80 00 00 02 03 07 24 24
+State query:  00 01 80 00 00 04 05 0a [81 8a 8b 96]
+Power on:     00 02 80 00 00 0d 0e 0b [3b 23 00 00 00 00 00 00 00 32 00 00 90]
 ```
 
 ### Key Observations
 
-1. **Counter** (bytes 0-1): Increments with each packet
-2. **Length** (bytes 5-6): Length of command + payload
-3. **Command byte**: Indicates what type of command (power, color, effect, etc.)
-4. **Payload**: Contains the actual data (RGB values, effect ID, speed, etc.)
-5. **Checksum**: Often sum of certain bytes AND'd with 0xFF
+1. **Sequence** (byte 1): goes up by one with each packet
+2. **Length** (bytes 4-5): length of the payload
+3. **cmdId** (byte 7): `0a` or `0b`. Please note which one the app uses, because some lights ignore a command sent with the other value.
+4. **Payload** (byte 8 onwards): the first byte or two are the command (`3b`, `31`, `e0 01`, `e1 21`, ...)
+5. **Checksum**: on many commands the last payload byte is the sum of the other payload bytes AND 0xFF. Commands that start `e0`, `e1`, `e2` or `ec` have no checksum.
 
 ### Common Patterns
 
@@ -406,25 +407,24 @@ Power OFF:  00 02 80 00 00 02 03 07 24 24
 - `0x23` = ON
 - `0x24` = OFF
 
-**Color Mode**:
-- Usually 3 bytes: `[R] [G] [B]`
-- Sometimes 4 bytes: `[R] [G] [B] [W]` for RGBW devices
+**Colour**:
+- Three bytes `[R] [G] [B]` in the older `31` command
+- Hue and saturation packed into two bytes, then a brightness byte, in the newer commands (`3b a1`, `e0 01 00 a1`, `e1 03`). See [protocol_docs/05_basic_commands.md](protocol_docs/05_basic_commands.md).
 
 **Effects**:
-- Effect ID (1 byte): Usually sequential (0x01, 0x02, 0x03...)
-- Speed (1 byte): Range varies (0x01-0x64, 0x01-0x1F, etc.)
-- Sometimes speed is inverted (higher value = slower)
+- Effect ID (1 byte)
+- Speed (1 byte): the range varies (0x01-0x64, 0x01-0x1F). On some commands the speed is inverted (a higher value is slower).
 
 **Brightness**:
-- Usually 0-100 (0x00-0x64) or 0-255 (0x00-0xFF)
-- Sometimes separate from color, sometimes calculated from RGB
+- Usually 0-100 (0x00-0x64)
+- Sometimes separate from colour, sometimes scaled into the RGB values
 
 ### Look for Notifications
 
-Some devices send status updates back:
+Lights send status updates back:
 - Check packets on characteristic `0000ff02-0000-1000-8000-00805f9b34fb`
-- These echo back the current state
-- Helpful for understanding the complete protocol
+- Replies start `81` (older lights) or `ea 81` (newer lights), sometimes wrapped in a JSON string
+- A reply sent right after each command shows what the command changed
 
 ---
 
@@ -437,7 +437,7 @@ Once you have captured the traffic, please share:
 1. **The capture file** (`.pcap`, `.pcapng`, or `btsnoop_hci.log`)
 2. **Device information**:
    - Firmware version (from manufacturer data or app)
-   - Model number (0x??)
+   - Product ID, if you know it (the `Device identity for` line of a debug log has it)
    - Device name as advertised
    - Where you bought it / brand name
    - Link to product page if available
@@ -453,7 +453,7 @@ Once you have captured the traffic, please share:
 
 **Option 1: GitHub Issue**
 1. Create a new issue at [github.com/8none1/lednetwf_ble/issues](https://github.com/8none1/lednetwf_ble/issues)
-2. Title: "New device support: 0x?? - [Device Name]"
+2. Title: "New device support: [Device Name]"
 3. Attach the capture file (GitHub allows up to 25MB)
 4. Include all the information listed above
 
@@ -463,11 +463,11 @@ Once you have captured the traffic, please share:
 3. Include your notes and device info in the issue
 
 **Option 3: Pull Request**
-If you've already analyzed the protocol and created a working model file:
-1. Fork the repository
-2. Create a new model file (e.g., `model_0x63.py`)
-3. Submit a pull request with your changes
-4. Include the capture file and notes in the PR description
+If you've already worked out the protocol:
+1. Fork the repository and work in a branch
+2. Add the product to `custom_components/lednetwf_ble/const.py` (`PRODUCT_CAPABILITIES`, or one of the IOTBT product ID sets) and any new command builder to `protocol.py`. There are no per-model files in version 2.
+3. Run `python3 -m pytest tests -q`
+4. Submit a pull request, with the capture file and notes in the description
 
 ---
 
@@ -492,6 +492,32 @@ BLE captures may contain:
 3. **Anonymize if needed**:
    - You can change MAC addresses in the description
    - Remove any personal device names from your notes
+
+---
+
+## Alternative: Reading the Vendor App
+
+A capture shows what one light was sent. The vendor app shows what every light is sent, with field names. Both are useful: bytes read from the app still need a test on a real light.
+
+The current apps (Surplife, Dazzle Bright and other white labels of the same code) are written in Flutter, so the command builders are compiled Dart inside `libapp.so`. jadx only shows the thin Java shell. The route that works:
+
+1. **Unpack the APK** (an APK is a zip file). The interesting parts are `lib/arm64-v8a/libapp.so` and `assets/flutter_assets/`.
+2. **Run jadx** on the APK for the Java side. The advertisement scanner is `com/zengge/hagallbjarkan/device/ZGHBDevice.java`.
+3. **Run [blutter](https://github.com/worawit/blutter)** on the `lib/arm64-v8a` folder: `python3 blutter.py <apk>/lib/arm64-v8a <out>`. The output has:
+   - `asm/`: one file per Dart library, with function names and annotated arm64. The command builders are under `magichome2_send_command/src/`, `command_protocol_lib/wifi&ble/` and `app_common_command_lib/`. The product to page routing is under `magichome2_control_page/framework/launcher/`.
+   - `pp.txt`: the object pool (string constants)
+   - `objs.txt`: constant objects, including enum values
+4. **Read the JSON templates** in `assets/flutter_assets/packages/magichome2_home_data_provide/assets/`: `ble_devices.json`, `wifi_dp_cmd.json`, `ble_dp_cmd.json`, `wifi_device_panel.json`. The integration ships copies of the first three in `custom_components/lednetwf_ble/data/`.
+5. **Decode the device database** at `assets/flutter_assets/packages/briturn_core/assets/zg_device_db/data.mdb`. The file is an LMDB store of ObjectBox (FlatBuffers) rows: products, command protocols with minimum firmware, state protocols and control panels. The database lists more products than `ble_devices.json`.
+
+Reading tips for the blutter asm:
+
+- Small integers are stored doubled (Dart Smi), so `0xE1` shows as 450 and `0x21` as 66.
+- Some methods are named but have no body under `asm/` (mixin methods that the compiler de-duplicated). Those can be disassembled straight from `libapp.so` at the address blutter prints.
+- "No call site found" often means the caller is one of those missing bodies. Search the asm for the `bl` target address before giving up.
+- Parameter names are mostly lost. Field names in the protocol docs come from JSON templates, from `toJson` methods and from log strings.
+
+The maintainer's working copy of this analysis is kept outside this repository, at `/home/will/source/jadx/projects/dazzlebright/` (`blutter-out/` for the asm, `analysis/` for the written reports with file and line references, `tools/` for the helper scripts). Helper scripts in `tools/`: `fb.py` (decoder for `data.mdb`), `mixin_dis.py` (capstone disassembler for the missing method bodies) and `scenes.py` (scene table extractor). The results are written up in [protocol_docs/19_iotbt_families_and_routing.md](protocol_docs/19_iotbt_families_and_routing.md) and [protocol_docs/20_scene_and_music_commands.md](protocol_docs/20_scene_and_music_commands.md).
 
 ---
 
@@ -526,45 +552,43 @@ BLE captures may contain:
 
 ## Example Analysis
 
-Here's a quick example of analyzing a simple capture:
+Here's a quick example of analyzing a simple capture.
 
 ### Packet: Turn On
 
 ```
-00 01 80 00 00 02 03 07 23 23
+00 02 80 00 00 0d 0e 0b 3b 23 00 00 00 00 00 00 00 32 00 00 90
 ```
 
 **Breakdown**:
-- `00 01` - Packet counter (packet #1)
-- `80 00 00` - Fixed header
-- `02 03` - Length (2 bytes command + 3 bytes payload = 5... wait this doesn't match!)
-- `07` - Command ID (0x07 = power command)
-- `23` - Power ON
-- `23` - Checksum (0x07 + 0x23 = 0x2A... no wait)
+- `00` - header flags
+- `02` - sequence number
+- `80 00` - not split into fragments
+- `00 0d` - payload length (13 bytes)
+- `0e` - payload length + 1
+- `0b` - cmdId
+- `3b 23` - command `3b`, mode `23` = power on
+- `00 00 00 00 00` - unused in a power command
+- `00 00 32` - fade time
+- `00 00` - unused
+- `90` - checksum: the sum of the 12 payload bytes before, AND 0xFF
 
-**Actually** (corrected):
-- Byte 7 might be part of the length field
-- Need more examples to understand the structure
-- This is why multiple captures are helpful!
-
-### Packet: Set Red Color
+### Packet: Set Red (older RGB controller)
 
 ```
-00 05 80 00 00 0d 0e 0b 41 02 ff 00 00 00 00 00 32 00 00 f0 64
+00 05 80 00 00 09 0a 0b 31 ff 00 00 00 00 f0 0f 2f
 ```
 
 **Breakdown**:
-- `00 05` - Counter (packet #5)
-- `80 00 00` - Header
-- `0d 0e` - Length
-- `0b 41 02` - Command + mode?
-- `ff 00 00` - RGB: Red=255, Green=0, Blue=0
-- `00 00 00` - Unknown (maybe background color?)
-- `32` - Speed? (0x32 = 50)
-- `00 00 f0` - More unknown data
-- `64` - Checksum
+- `00 05 80 00 00 09 0a 0b` - transport header, 9-byte payload
+- `31` - RGB colour command
+- `ff 00 00` - red 255, green 0, blue 0
+- `00 00` - warm white, cool white
+- `f0` - mode: RGB
+- `0f` - terminator
+- `2f` - checksum
 
-This is the iterative process - you make guesses, test them, and refine your understanding!
+The first capture of a new light rarely decodes this cleanly. Make a guess, compare several packets where only one thing changed, and refine.
 
 ---
 
@@ -589,18 +613,16 @@ A: Try moving the sniffer dongle further away, or try the Android HCI method ins
 A: Look for writes to UUID `ff01`, extract just those packets, focus on the value field of ATT Write Request/Command packets.
 
 **Q: Can I help even if I can't capture traffic?**  
-A: Yes! If someone else provides a capture, you can help analyze it and create the model file. Programming knowledge of Python is helpful.
+A: Yes! If someone else provides a capture, you can help analyze it. Programming knowledge of Python is helpful.
 
 ---
 
 ## Next Steps
 
-Once traffic is captured and analyzed:
+Once traffic is captured:
 
-1. **Create a model file** based on an existing similar device
-2. **Add the protocol commands** from your analysis
-3. **Test thoroughly** with your physical device
-4. **Submit a pull request** with your changes
-5. **Help others** who have the same device model
+1. **Open an issue** with the capture and your notes
+2. **Test a beta release** when support is added, and report what works
+3. **Help others** who have the same device
 
-Thank you for helping expand device support! 🎉
+Thank you for helping expand device support!

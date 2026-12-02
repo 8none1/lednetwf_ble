@@ -1,6 +1,6 @@
 # Sound Reactive Mode Protocol (Built-in Microphone Devices)
 
-**Updated**: 7 December 2025
+**Updated**: 2 December 2026
 
 This document describes how to enable sound-reactive modes on LEDnetWF/Zengge BLE LED devices **with built-in microphones**.
 
@@ -14,7 +14,43 @@ Phone-processed audio modes (where the app analyzes audio and sends rapid color 
 
 ---
 
-## Supported Devices
+## Current facts (December 2026)
+
+This section is the authority where the older sections below disagree. Evidence labels: **[asm]** blutter disassembly of the Dazzle Bright app, **[json]** the app's JSON assets, **[device]** confirmed on hardware, **[inferred]** reasoned.
+
+### Which products get "Sound Reactive" in the integration
+
+| Products | Command | `mic_cmd_format` |
+|---|---|---|
+| 0x08, 0x3C, 0x48 | `73 <on> <sensitivity> 0F cks` (5 bytes) | `simple` |
+| 0xA2, 0xA3, 0xA6, 0xA7, 0xA9 | 13-byte `73` | `symphony` |
+| `IOTBT` families | No "Sound Reactive" entry. Music modes are separate effects: `E1 05` or `EC 03`, see [20_scene_and_music_commands.md](20_scene_and_music_commands.md). | |
+
+Not flagged as having a microphone: 0xA1, **0xA4** and, when not named `IOTBT`, 0xAA-0xAD. The device tables below list 0xA4 and 0xAA-0xAD as 13-byte `73` devices; the integration does not treat those products that way.
+
+### Sensitivity
+
+- The wire value is **0-100, not inverted**, and higher is more sensitive. **[asm]** The app sends the slider value unchanged in `E0 10 <on> <style> <sensitivity>` and reads the value unchanged from the `E0 12` reply. **[json]** `set_mic_info.sensitivity` is 0-100.
+- The integration keeps the sensitivity in its own field (`_mic_sensitivity`, default 50). While Sound Reactive runs, the Effect Speed slider shows and sets the sensitivity.
+- Before 2.0.1-beta33 the sensitivity read from an advert was passed through the inverted 1-31 effect-speed decoder on products 0x08 and 0x3C, so any value above 30 read back as 1%. Sensitivity and effect speed also shared one field. Both are fixed. The bytes sent did not change.
+- The "1-31 is the IR remote scale" rule in the advert table below (values of 1-31 multiplied by 100/31) has no support in the app. The rule is still in `parse_manufacturer_data`. Which advert byte carries the sensitivity is not confirmed from the app. Needs a capture.
+
+### What the app can and cannot confirm
+
+- The Flutter apps have **no builder for the `73` commands**, 5-byte or 13-byte, and no template for them **[asm]** / **[json]**. Both forms rest on captures and the old Java app. They cannot be checked against the newer app.
+- For firmware with the `microphone_V2` function (version 3 and above on 0x08, 0x3C, 0x48) the app sends **`E0 10 <on 0/1> <style 0-4> <sensitivity>`** (5 bytes, no checksum) **[asm]** `magichome2_send_command/src/mic/builder.dart:121-206`. Query: `E0 12`. Reply: `E0 12 <playing 0/1> <style> <sensitivity>`, where a sensitivity of 0 means the default of 75. Colour list: `E0 11`. Not implemented.
+- The app decides microphone support from the database, not by asking the device: the `microphone_V2` function, or a `musicMic` panel tab. There is no "do you have a microphone" query.
+
+### Open items
+
+- **0xA4 (164)**: the JSON gives 164 the same microphone functions as 163 and 166 (`symp_mic_info`, `symp_get_mic_info`, `symp_app_volume`). The old Java app used the screen without a device microphone for 164. The JSON cannot tell a device microphone from the phone microphone. Sending `72 00 72` (`symp_get_mic_info`, no checksum) to a 0xA4 and watching for a reply would settle the question.
+- **0xAA / 0xAB (170 / 171), also 0x53 and 0x56**: device-microphone products in the app (`microphone_V2` from version 0, `musicMic` tab). Their protocol is `symphonyE1`, so the command is `E1 05` (or `E1 24`), not the 13-byte `73`. A `LEDnetWF`-named 170 or 171 has no sound reactive entry in the integration. An `IOTBT`-named one gets the `E1 05` music modes through the segment family.
+- The 13-byte `73` always sends effect 1. The effect choice is not exposed.
+- `E0 10` styles for mini controllers on newer firmware.
+
+---
+
+## Supported Devices (older notes)
 
 ### Devices WITH Built-in Microphone
 
