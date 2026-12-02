@@ -64,7 +64,8 @@ def test_products_with_no_switch_led_v2_get_0x71(product_id, led_version):
         (0x09, 1, 0x71), (0x09, 2, 0x3B),                    # from 2
         (0x1C, 0, 0x71), (0x1C, 1, 0x3B),                    # from 1
         (0x52, 2, 0x71), (0x52, 3, 0x3B),                    # from 3
-        (0xA3, 0, 0x71), (0xA3, 1, 0x3B),                    # from 1
+        (0xA3, 0, 0x3B), (0xA3, 1, 0x3B),                    # from 0 (Dazzle Bright DB v43)
+        (0xA4, 0, 0x71), (0xA4, 1, 0x3B),                    # from 1
         (0xAA, 0, 0x3B), (0x53, 0, 0x3B),                    # from 0
     ],
 )
@@ -72,6 +73,62 @@ def test_power_follows_switch_led_v2_min_version(product_id, led_version, opcode
     d = make_device(product_id, led_version)
     asyncio.run(d.turn_on())
     assert last_payload(d)[0] == opcode
+
+
+# Products whose switch_led_v2 starts above version 0, with that version
+_SWITCH_LED_V2_FROM = {
+    0x08: 1, 0x3C: 1, 0x10: 1, 0x1A: 1, 0x1C: 1, 0xA4: 1, 0xA6: 1,
+    0x06: 2, 0x48: 2, 0x09: 2,
+    0x52: 3, 0x62: 3,
+    0x07: 8, 0x0E: 8, 0x1E: 8, 0x29: 8, 0x21: 8,
+}
+
+
+@pytest.mark.parametrize("product_id", sorted(_SWITCH_LED_V2_FROM))
+@pytest.mark.parametrize("ble_version", [None, 0, 5, 7, 12])
+def test_power_is_0x3b_until_an_led_version_is_seen(product_id, ble_version):
+    """No LED version: 0x3B, as up to 2.0.1-beta34. The BLE version does not decide."""
+    d = make_device(product_id, None)
+    d._ble_version = ble_version
+    asyncio.run(d.turn_on())
+    assert last_payload(d) == bytes.fromhex("3b 23 00 00 00 00 00 00 00 32 00 00 90")
+    asyncio.run(d.turn_off())
+    assert last_payload(d) == bytes.fromhex("3b 24 00 00 00 00 00 00 00 32 00 00 91")
+
+
+@pytest.mark.parametrize("product_id", sorted(_SWITCH_LED_V2_FROM))
+def test_power_follows_the_database_once_the_led_version_is_known(product_id):
+    first = _SWITCH_LED_V2_FROM[product_id]
+    d = make_device(product_id, first - 1)
+    d._ble_version = 12   # a high BLE version must not override the LED version
+    asyncio.run(d.turn_on())
+    assert last_payload(d) == bytes.fromhex("71 23 0f a3")
+    d = make_device(product_id, first)
+    d._ble_version = 0
+    asyncio.run(d.turn_on())
+    assert last_payload(d)[0] == 0x3B
+
+
+@pytest.mark.parametrize("product_id", [0x44, 0x54, 0xA1, 0xA2])
+def test_products_with_no_switch_led_v2_get_0x71_without_a_version(product_id):
+    """These have no switch_led_v2 at any version, so the version is not needed."""
+    d = make_device(product_id, None)
+    d._ble_version = None
+    asyncio.run(d.turn_on())
+    assert last_payload(d) == bytes.fromhex("71 23 0f a3")
+
+
+@pytest.mark.parametrize("led_version", [None, 0, 1, 5, 30])
+@pytest.mark.parametrize("product_id", [0xA3, 0x1D])
+def test_0xa3_and_0x1d_power_is_0x3b_at_every_version(product_id, led_version):
+    """0xA3 has switch_led_v2 from version 0 in the Dazzle Bright database (v43).
+
+    The bundled JSON said 1, which made 2.0.1-beta35 send 0x71 at LED version 0.
+    0x1D is not in the database and keeps 0x3B.
+    """
+    d = make_device(product_id, led_version)
+    asyncio.run(d.turn_on())
+    assert last_payload(d) == bytes.fromhex("3b 23 00 00 00 00 00 00 00 32 00 00 90")
 
 
 def test_issue_99_device_keeps_0x3b_power():

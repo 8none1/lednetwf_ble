@@ -660,9 +660,15 @@ class LEDNetWFDevice:
 
         The app's database gives every product `switch_led` from version 0 and
         `switch_led_v2` (the 0x3B power command) only to some products, each
-        from a version of its own. Products with no `switch_led_v2` at this
-        device's version get 0x71: 0x44, 0x54, 0xA1, 0xA2, 0xE1 and 0xE2 at
-        every version, the rest below their version.
+        from a version of its own.
+
+        - Products with no `switch_led_v2` at any version (0x44, 0x54, 0xA1,
+          0xA2, 0xE1, 0xE2) get 0x71 whatever the version.
+        - Products with `switch_led_v2` from some version get 0x71 only when
+          an LED version has been seen and it is below that version. With no
+          LED version seen (no identity advert and no state reply yet) the
+          answer is 0x3B, which is what every release up to 2.0.1-beta34 sent
+          these products. The BLE version is not used for this choice.
 
         Not used for products that are not in the database (they keep 0x3B)
         or for POWER_3B_FIELD_CONFIRMED_PRODUCT_IDS.
@@ -672,7 +678,11 @@ class LEDNetWFDevice:
         app_device = self._app_device()
         if app_device is None or "switch_led" not in app_device.functions:
             return False
-        return not app_device.supports_function("switch_led_v2", self.device_version)
+        if "switch_led_v2" not in app_device.functions:
+            return True
+        if self._led_version is None:
+            return False
+        return not app_device.supports_function("switch_led_v2", self._led_version)
 
     @property
     def uses_colour_data(self) -> bool:
