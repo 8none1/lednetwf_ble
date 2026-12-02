@@ -11,11 +11,13 @@ from __future__ import annotations
 
 import colorsys
 import logging
+from functools import lru_cache
 from typing import Final, Tuple
 
 from .const import (
     EffectType,
     IOTBT_DEFAULT_EFFECT_COUNT,
+    IOTBT_E0_EFFECTS,
     IOTBT_E0_MAX_FX_BY_PRODUCT,
     IOTBT_E0_MUSIC_EFFECTS,
     IOTBT_E0_MUSIC_V2_EFFECTS,
@@ -606,9 +608,144 @@ IOTBT_E0_SCENES_JUNXIN: Final = {
     82: "e1210064230001504b000000000000023c646400000000640000",  # Meditation (accumulation)
 }
 
+# The voiceControlPage products (87, 88, 100, 195) get the scene list of that
+# page, SymphonyControl.defaultList (biz_control_page/src/bean/
+# symphony_control.dart:9613), not the 73-scene tabList the tables above come
+# from. The page reads the list through VoiceControlDataImpl.getDefaultList
+# (magichome2_control_page/framework/data/voice_control/
+# voice_control_data_impl.dart:11), which prefers a list the user has edited
+# and then a remote "PresetSceneConfig", and falls back to this built-in list.
+# The scenes go out as E1 21 with the same 10-byte header
+# (createSymphonyCustomV2Command, app_common_command_lib/voice_control/
+# builder.dart:6).
+#
+# Payloads were produced by replaying the function's disassembly
+# (analysis/E_tools/deflist.py in the decompile tree); the Christmas scene was
+# also read by hand from the asm. Not captured from a device.
+#
+# IDs: seven scenes of the product-100 list are byte-identical to one of the
+# templates above (5, 11, 15, 37, 41, 42, 57). Those keep the existing ID and
+# name, so an automation that names one keeps sending the same bytes. The
+# others are 83-118 (const.IOTBT_E0_EFFECTS).
+#
+# Two variants, chosen in the app by SymphonyControl._noSupport(productId)
+# (symphony_control.dart:7827, a product list holding 100 and 195 and not 87
+# or 88):
+# - 100, 195: default speed 80, and no Fireworks (fx 12), Falling snow (23) or
+#   Sublimation (24).
+# - 87, 88: default speed 60 with other speeds on some scenes, and all three.
+# The last four scenes (Streamer, Shine, Flow, Spark: fx 31-34) are added only
+# when defaultList's second argument is 2 or more; see
+# IOTBT_E0_VOICE_CONTROL_VERSIONED_SCENES.
+IOTBT_E0_SCENES_VOICE_CONTROL: Final = {
+    15: "e12100640100016450000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Birthday (syncBreathe, app name "Colorful breath")
+    83: "e121006402000150500000000000000300006400001e646400000e64640000",  # Candlelight (asyncBreathe)
+    84: "e1210064020001505000000000000003000064000000646400003c64640000",  # Christmas (asyncBreathe)
+    85: "e12100640300016450000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Colorful jump (syncJump)
+    86: "e12100640400016450000000000000040000640000966464000087e46400005a64640000",  # Dynamic (asyncJump)
+    87: "e12100640500016450000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Colorful gradient (syncGradient)
+    88: "e1210064060001645000000000000005000064000000646400003c646400001e646400000e64640000",  # Dreamlike (asyncGradient)
+    89: "e12100640700016450000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Colorful strobe (syncStrobe)
+    90: "e121006408000150500000000000000300006400003c646400001e64640000",  # Firefly (asyncStrobe)
+    91: "e12100640900015050000000000000031e64640000786464000087e4640000",  # Stars (starFlicker)
+    92: "e1210064090001505000000000000003000064000067e46400007864640000",  # Sparkling (starFlicker)
+    93: "e12100640a00016450000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Blossom (blossom)
+    42: "e12100640b00016450000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Quality Stroke (marquee, app name "Marquee")
+    95: "e12100640d00015050000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Colorful shooting stars (meteor)
+    41: "e12100640e00016450000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Rainbow Water (runningWater, app name "Rainbow")
+    57: "e12100640f00016450000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Trend (cover, app name "Cover")
+    96: "e12100641000016450000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Building Blocks (buildingBlocks)
+    11: "e12100641100015050000000000000043c646400001e646400000e646400005a64640000",  # Forest Day (fillingGradient, app name "Four seasons")
+    97: "e121006412000150500000000000000300006400001e646400000e64640000",  # Future (fillingJump)
+    98: "e1210064130001505000000000000004786464000087e4640000ad636300005a64640000",  # Dream realm (fillingBreathe)
+    99: "e12100641400016464000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Colorful (colorfulAlwaysOn)
+    100: "e1210064150001645000000000000003000064000078646400000064640000",  # Warning (colorfulFlicker)
+    101: "e1210064150001645000000000000004000064000000646400003c646400001e64640000",  # Christmas tree (colorfulFlicker)
+    102: "e121006416000164500000000000000300646400000e646400001e64640000",  # Warmth (colorfulBreathe)
+    5: "e121006416000164500000000000000396646400005a646400000e64640000",  # Halloween 2 (colorfulBreathe, app name "Weird")
+    105: "e1210064190001645000000000000004006464000078646400003c646400001e64640000",  # Collision (collision)
+    106: "e12100641a00016450000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Segmentation (interval)
+    107: "e12100641b00015050000000000000010000640000",  # Gorgeous (gorgeous)
+    108: "e12100641c00015050000000000000021e646400000e64640000",  # Warmth (Cozy) (segmentationAsyncBreathe, app name "Warmth")
+    109: "e12100641d00015050000000000000040e6464000087e46400003c643700003c64640000",  # Halloween (segmentationAsyncJump)
+    110: "e12100641300015050000000000000020e6464000087e4640000",  # Halloween 2 (Filling Breathe) (fillingBreathe, app name "Halloween 2")
+    111: "e12100641a00016450000000000000020adf64000087d0640000",  # Halloween 3 (Interval) (interval, app name "Halloween 3")
+    112: "e12100641e000150500000000000000487e46400005a646400001e646400000e64640000",  # Frightened (segmentationAsyncStrobe)
+    113: "e12100642300016450000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Accumulation (accumulation)
+    114: "e12100642400016450000000000000010000640000",  # Time Travel (shuttle)
+    115: "e12100642500016450000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Tunnel (shuttle2)
+    37: "e12100641f00016450000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Science (colorfulMarquee, app name "Streamer")
+    116: "e12100642000015050000000000000010000640000",  # Shine (flickerTransform)
+    117: "e12100642100016450000000000000070064640000966464000078646400005a646400003c646400001e646400000064640000",  # Flow (squirm)
+    118: "e12100642200015050000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Spark (colorAsyncFlicker)
+}
+
+IOTBT_E0_SCENES_VOICE_CONTROL_87_88: Final = {
+    15: "e1210064010001643c000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Birthday (syncBreathe, app name "Colorful breath")
+    83: "e1210064020001503c0000000000000300006400001e646400000e64640000",  # Candlelight (asyncBreathe)
+    84: "e1210064020001503c00000000000003000064000000646400003c64640000",  # Christmas (asyncBreathe)
+    85: "e1210064030001643c000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Colorful jump (syncJump)
+    86: "e1210064040001643c000000000000040000640000966464000087e46400005a64640000",  # Dynamic (asyncJump)
+    87: "e1210064050001643c000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Colorful gradient (syncGradient)
+    88: "e1210064060001643c00000000000005000064000000646400003c646400001e646400000e64640000",  # Dreamlike (asyncGradient)
+    89: "e1210064070001645a000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Colorful strobe (syncStrobe)
+    90: "e1210064080001503c0000000000000300006400003c646400001e64640000",  # Firefly (asyncStrobe)
+    91: "e1210064090001500a000000000000031e64640000786464000087e4640000",  # Stars (starFlicker)
+    92: "e1210064090001500a00000000000003000064000067e46400007864640000",  # Sparkling (starFlicker)
+    93: "e12100640a0001643c000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Blossom (blossom)
+    42: "e12100640b0001643c000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Quality Stroke (marquee, app name "Marquee")
+    94: "e12100640c0001503c000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Fireworks (fireworks)
+    95: "e12100640d0001503c000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Colorful shooting stars (meteor)
+    41: "e12100640e0001641e000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Rainbow Water (runningWater, app name "Rainbow")
+    57: "e12100640f00016414000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Trend (cover, app name "Cover")
+    96: "e12100641000016414000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Building Blocks (buildingBlocks)
+    11: "e12100641100015064000000000000043c646400001e646400000e646400005a64640000",  # Forest Day (fillingGradient, app name "Four seasons")
+    97: "e121006412000150640000000000000300006400001e646400000e64640000",  # Future (fillingJump)
+    98: "e1210064130001506400000000000004786464000087e4640000ad636300005a64640000",  # Dream realm (fillingBreathe)
+    99: "e12100641400016464000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Colorful (colorfulAlwaysOn)
+    100: "e1210064150001645a00000000000003000064000078646400000064640000",  # Warning (colorfulFlicker)
+    101: "e1210064150001645a00000000000004000064000000646400003c646400001e64640000",  # Christmas tree (colorfulFlicker)
+    102: "e121006416000164280000000000000300646400000e646400001e64640000",  # Warmth (colorfulBreathe)
+    5: "e121006416000164280000000000000396646400005a646400000e64640000",  # Halloween 2 (colorfulBreathe, app name "Weird")
+    103: "e1210064170001503c000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Falling snow (fallingSnow, app name "FallingSnow")
+    104: "e1210064180001503c000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Sublimation (sublimation)
+    105: "e1210064190001641400000000000004006464000078646400003c646400001e64640000",  # Collision (collision)
+    106: "e12100641a0001643c000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Segmentation (interval)
+    107: "e12100641b0001503c000000000000010000640000",  # Gorgeous (gorgeous)
+    108: "e12100641c0001503c000000000000021e646400000e64640000",  # Warmth (Cozy) (segmentationAsyncBreathe, app name "Warmth")
+    109: "e12100641d0001503c000000000000040e6464000087e46400003c643700003c64640000",  # Halloween (segmentationAsyncJump)
+    110: "e1210064130001503c000000000000020e6464000087e4640000",  # Halloween 2 (Filling Breathe) (fillingBreathe, app name "Halloween 2")
+    111: "e12100641a0001643c000000000000020adf64000087d0640000",  # Halloween 3 (Interval) (interval, app name "Halloween 3")
+    112: "e12100641e0001503c0000000000000487e46400005a646400001e646400000e64640000",  # Frightened (segmentationAsyncStrobe)
+    113: "e1210064230001643c000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Accumulation (accumulation)
+    114: "e1210064240001643c000000000000010000640000",  # Time Travel (shuttle)
+    115: "e1210064250001643c000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Tunnel (shuttle2)
+    37: "e12100641f0001645a000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Science (colorfulMarquee, app name "Streamer")
+    116: "e1210064200001503c000000000000010000640000",  # Shine (flickerTransform)
+    117: "e1210064210001643c000000000000070064640000966464000078646400005a646400003c646400001e646400000064640000",  # Flow (squirm)
+    118: "e1210064220001503c000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Spark (colorAsyncFlicker)
+}
+
+# Scenes of the two voiceControlPage tables that the app adds only when the
+# second argument of SymphonyControl.defaultList is 2 or more
+# (symphony_control.dart, "cmp x0, #2" at 0x2a1b1d0). The caller passes a value
+# read from the device's state object, 1 when it is missing
+# (voice_control_scene_biz_component/effect.dart:6224,
+# voice_control_data_impl.dart:1018). Which state field that is was not
+# resolved by name; it is taken to be the firmware (LED) version, the only
+# version a state reply carries. The scenes are offered when the LED version is
+# known and at least IOTBT_E0_VOICE_CONTROL_VERSIONED_SCENES_MIN_VERSION. A
+# product 100 seen in the field advertises LED version 5.
+IOTBT_E0_VOICE_CONTROL_VERSIONED_SCENES: Final = frozenset({37, 116, 117, 118})
+IOTBT_E0_VOICE_CONTROL_VERSIONED_SCENES_MIN_VERSION: Final = 2
+
 IOTBT_E0_SCENES_BY_PRODUCT: Final = {
     231: IOTBT_E0_SCENES_JUNXIN,
     232: IOTBT_E0_SCENES_JUNXIN,
+    100: IOTBT_E0_SCENES_VOICE_CONTROL,
+    195: IOTBT_E0_SCENES_VOICE_CONTROL,
+    87: IOTBT_E0_SCENES_VOICE_CONTROL_87_88,
+    88: IOTBT_E0_SCENES_VOICE_CONTROL_87_88,
 }
 
 
@@ -632,13 +769,20 @@ def iotbt_e0_music_effects(product_id: int | None) -> dict[int, str]:
     return IOTBT_E0_MUSIC_EFFECTS
 
 
-def iotbt_e0_hidden_scenes(product_id: int | None) -> frozenset[int]:
+@lru_cache(maxsize=128)
+def iotbt_e0_hidden_scenes(
+    product_id: int | None, led_version: int | None = None
+) -> frozenset[int]:
     """Return the effect IDs a product is not offered, worked out from fx.
 
     A scene is hidden when the product's table has no template for it, when its
     fx byte is above const.IOTBT_E0_MAX_FX_BY_PRODUCT, or when its fx byte is in
     const.IOTBT_E0_UNSUPPORTED_FX_BY_PRODUCT. Working from the fx byte means
     scenes added later are covered without listing IDs by hand.
+
+    On the voiceControlPage tables the scenes in
+    IOTBT_E0_VOICE_CONTROL_VERSIONED_SCENES are also hidden until led_version is
+    known and high enough. led_version is not used for any other product.
 
     Music: a product is offered one of three lists (EC 03, or one of the two
     E1 24 lists, see iotbt_e0_music_effects), and the IDs of the other two are
@@ -649,11 +793,19 @@ def iotbt_e0_hidden_scenes(product_id: int | None) -> frozenset[int]:
     bad_fx = IOTBT_E0_UNSUPPORTED_FX_BY_PRODUCT.get(product_id, frozenset())
     hidden = set(IOTBT_E0_MUSIC_EFFECTS) | set(IOTBT_E0_MUSIC_V2_EFFECTS)
     hidden.difference_update(iotbt_e0_music_effects(product_id))
-    if table is IOTBT_E0_SCENES and max_fx is None and not bad_fx:
-        return frozenset(hidden)
-    for eid in IOTBT_E0_SCENES:
+    versioned: frozenset[int] = frozenset()
+    is_voice_control_table = (
+        table is IOTBT_E0_SCENES_VOICE_CONTROL
+        or table is IOTBT_E0_SCENES_VOICE_CONTROL_87_88
+    )
+    if is_voice_control_table and (
+        led_version is None
+        or led_version < IOTBT_E0_VOICE_CONTROL_VERSIONED_SCENES_MIN_VERSION
+    ):
+        versioned = IOTBT_E0_VOICE_CONTROL_VERSIONED_SCENES
+    for eid in IOTBT_E0_EFFECTS:
         template = table.get(eid)
-        if template is None:
+        if template is None or eid in versioned:
             hidden.add(eid)
             continue
         fx = int(template[8:10], 16)

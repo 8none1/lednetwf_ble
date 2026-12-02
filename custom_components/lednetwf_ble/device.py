@@ -368,9 +368,13 @@ class LEDNetWFDevice:
     def iotbt_e0_hidden_scenes(self) -> frozenset[int]:
         """Return the scene and music IDs this product is not offered (E0 01 family).
 
-        Keyed on the advertised product ID, like iotbt_effect_count.
+        Keyed on the advertised product ID, like iotbt_effect_count. The LED
+        version only matters to the voiceControlPage products (87, 88, 100,
+        195), where the app adds four scenes from version 2.
         """
-        return protocol.iotbt_e0_hidden_scenes(self._advertised_product_id)
+        return protocol.iotbt_e0_hidden_scenes(
+            self._advertised_product_id, self._led_version
+        )
 
     @property
     def advertised_product_id(self) -> int | None:

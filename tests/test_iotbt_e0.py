@@ -106,10 +106,12 @@ def test_header_matches_capture():
 
 
 def test_all_scenes_are_well_formed_and_named():
-    assert len(IOTBT_E0_EFFECTS) == 82
-    assert len(set(IOTBT_E0_EFFECTS.values())) == 82  # names are unique
-    assert set(IOTBT_E0_EFFECTS) == set(protocol.IOTBT_E0_SCENES)
-    for eid in IOTBT_E0_EFFECTS:
+    # 1-82: the default table. 83-118: scenes only the voiceControlPage tables have.
+    assert len(IOTBT_E0_EFFECTS) == 118
+    assert len(set(IOTBT_E0_EFFECTS.values())) == 118  # names are unique
+    assert set(protocol.IOTBT_E0_SCENES) == set(range(1, 83))
+    assert set(IOTBT_E0_EFFECTS) == set(range(1, 119))
+    for eid in protocol.IOTBT_E0_SCENES:
         pkt = protocol.build_iotbt_e0_effect_command(eid)
         p = bytes(pkt[8:])
         assert p[:2] == b"\xe1\x21"
@@ -193,10 +195,12 @@ def test_star_hidden_scenes_are_the_high_fx_engines():
     # Among the captured scenes, exactly the reported ones: unchanged from beta28.
     assert {eid for eid in hidden if eid <= 42} == STAR_BROKEN_ON_BETA27
     # The rule is the fx byte, so it reaches the scenes added from the app too.
-    assert hidden == {
+    # 83 and up belong to the voiceControlPage products only.
+    assert {eid for eid in hidden if eid <= 82} == {
         eid for eid, hexstr in protocol.IOTBT_E0_SCENES.items()
         if bytes.fromhex(hexstr)[4] >= 0x19
     }
+    assert {eid for eid in hidden if eid > 82} == set(range(83, 119))
     assert {48, 53, 55, 56, 58, 59} <= hidden      # fx 0x1d, 0x20, 0x20, 0x22, 0x21, 0x1b
     assert not {43, 44, 49, 82} & hidden           # fx 0x0f, 0x0e, 0x0d, 0x11
 
@@ -210,6 +214,7 @@ def test_star_effect_list_hides_unsupported_scenes():
     assert sum(1 for name in captured if name in effects) == 27
     assert "Sea Wave" in effects and "Green Meadow" not in effects
     assert sum(1 for name in IOTBT_E0_EFFECTS.values() if name in effects) == 55
+    assert "Christmas tree" not in effects      # 101, voiceControlPage list only
     # A hidden scene cannot be selected by name either.
     assert get_effect_id(
         "Green Meadow", EffectType.IOTBT_E0,
@@ -219,7 +224,10 @@ def test_star_effect_list_hides_unsupported_scenes():
 
 def test_other_e0_products_keep_all_scenes():
     d = make_device()  # product 197
-    assert all(name in d.effect_list for name in IOTBT_E0_EFFECTS.values())
+    effects = d.effect_list
+    assert all(IOTBT_E0_EFFECTS[eid] in effects for eid in range(1, 83))
+    # The voiceControlPage scenes (83 and up) are not offered to other products.
+    assert not any(IOTBT_E0_EFFECTS[eid] in effects for eid in range(83, 119))
 
 
 # --- Speed on a running E1 21 scene ---------------------------------------------
@@ -307,7 +315,7 @@ def test_new_scenes_listed_after_the_captured_ones():
 # --- Per-product scene lists ------------------------------------------------------
 
 def test_product_224_hides_the_four_fx_the_app_drops():
-    hidden = hidden_scene_ids(224)
+    hidden = hidden_scene_ids(224) - set(range(83, 119))
     assert {bytes.fromhex(protocol.IOTBT_E0_SCENES[eid])[4] for eid in hidden} <= {1, 3, 7, 16}
     # Birthday, Thunder and lightning and Cloakroom are the three the app removes.
     assert {IOTBT_E0_EFFECTS[eid] for eid in hidden} == {
@@ -319,9 +327,12 @@ def test_products_without_a_rule_hide_nothing():
     from lednetwf_ble.const import IOTBT_E0_MUSIC_V2_EFFECTS
 
     for pid in (132, 134, 197, None):
-        assert hidden_scene_ids(pid) == frozenset()
+        # All 82 scenes of the default table; 83 and up are voiceControlPage only.
+        assert hidden_scene_ids(pid) == frozenset(range(83, 119))
         # Their music is EC 03, so the E1 24 modes are what is left out.
-        assert protocol.iotbt_e0_hidden_scenes(pid) == frozenset(IOTBT_E0_MUSIC_V2_EFFECTS)
+        assert protocol.iotbt_e0_hidden_scenes(pid) == (
+            frozenset(range(83, 119)) | frozenset(IOTBT_E0_MUSIC_V2_EFFECTS)
+        )
 
 
 def test_symphony_page_products_get_no_ec03_music():
@@ -340,15 +351,12 @@ def test_symphony_page_products_get_no_ec03_music():
     assert not set(IOTBT_E0_MUSIC_EFFECTS.values()) & set(make_star().effect_list)
 
 
-def test_voice_control_page_products_get_all_scenes_but_no_ec03_music():
+def test_voice_control_page_products_get_no_ec03_music():
     from lednetwf_ble.const import IOTBT_E0_MUSIC_EFFECTS
 
     for pid in (87, 88, 100, 195):
-        hidden = protocol.iotbt_e0_hidden_scenes(pid)
-        assert hidden_scene_ids(pid) == frozenset()
+        hidden = protocol.iotbt_e0_hidden_scenes(pid, 5)
         assert set(IOTBT_E0_MUSIC_EFFECTS) <= hidden
-        effects = get_effect_list(EffectType.IOTBT_E0, iotbt_e0_hidden_scenes=hidden)
-        assert effects[:82] == list(IOTBT_E0_EFFECTS.values())
         assert get_effect_id(
             "Music: Spectrum", EffectType.IOTBT_E0, iotbt_e0_hidden_scenes=hidden
         ) is None
@@ -360,7 +368,7 @@ def test_junxin_products_use_their_own_table():
     assert set(table) == set(protocol.IOTBT_E0_SCENES) - set(range(16, 25))
     for pid in (231, 232):
         assert protocol.iotbt_e0_scene_table(pid) is table
-        assert hidden_scene_ids(pid) == frozenset(range(16, 25))
+        assert hidden_scene_ids(pid) == frozenset(range(16, 25)) | frozenset(range(83, 119))
         assert protocol.build_iotbt_e0_effect_command(16, product_id=pid) is None
     # Birthday (15): seven colours and speed 75 here, six colours and speed 80 by default.
     junxin = body(protocol.build_effect_command(
@@ -376,7 +384,7 @@ def test_junxin_products_use_their_own_table():
 
 
 def test_other_products_keep_the_default_table():
-    for pid in (100, 134, 197, 253, None):
+    for pid in (134, 197, 253, None):
         assert protocol.iotbt_e0_scene_table(pid) is protocol.IOTBT_E0_SCENES
         assert body(protocol.build_iotbt_e0_effect_command(1, product_id=pid)) == \
             protocol.IOTBT_E0_SCENES[1]
@@ -434,7 +442,7 @@ def test_e0_family_lists_ec03_music_and_no_e1_05_music():
         assert len(effects) == len(set(effects))
     # The old "Music N" names do not resolve, and nothing in this family builds E1 05.
     assert get_effect_id("Music 1", EffectType.IOTBT_E0) is None
-    for eid in list(IOTBT_E0_EFFECTS) + list(IOTBT_E0_MUSIC_EFFECTS):
+    for eid in list(protocol.IOTBT_E0_SCENES) + list(IOTBT_E0_MUSIC_EFFECTS):
         assert body(protocol.build_effect_command(EffectType.IOTBT_E0, eid))[:4] in ("e121", "ec03")
     # A product on EC 03 is not offered the E1 24 modes.
     assert not any(name in make_device().effect_list for name in (
@@ -581,3 +589,129 @@ def test_music_v2_effect_name_round_trip_on_device():
     d = make_product(100)
     assert d._effect_id_to_name(0x2403) == "Music: Flow"
     assert make_product(253)._effect_id_to_name(0x2416) == "Music: Drums"
+
+
+# --- voiceControlPage scene list (SymphonyControl.defaultList): 87, 88, 100, 195 ---
+
+# Scenes of the product-100 list that are byte-identical to a template the
+# product was already offered. They keep the old ID and name.
+VC_KEPT = {
+    5: "Halloween 2",       # app: Weird
+    11: "Forest Day",       # app: Four seasons
+    15: "Birthday",         # app: Colorful breath
+    37: "Science",          # app: Streamer
+    41: "Rainbow Water",    # app: Rainbow
+    42: "Quality Stroke",   # app: Marquee
+    57: "Trend",            # app: Cover
+}
+
+
+def test_voice_control_tables_shape():
+    a = protocol.IOTBT_E0_SCENES_VOICE_CONTROL
+    b = protocol.IOTBT_E0_SCENES_VOICE_CONTROL_87_88
+    assert len(a) == 40 and len(b) == 43
+    # 87 / 88 have the three scenes the app drops for 100 / 195.
+    assert set(b) - set(a) == {94, 103, 104}
+    assert [IOTBT_E0_EFFECTS[eid] for eid in (94, 103, 104)] == [
+        "Fireworks", "Falling snow", "Sublimation",
+    ]
+    assert {bytes.fromhex(b[eid])[4] for eid in (94, 103, 104)} == {12, 23, 24}
+    assert set(a) == set(VC_KEPT) | (set(range(83, 119)) - {94, 103, 104})
+    for table in (a, b):
+        for hexstr in table.values():
+            p = bytes.fromhex(hexstr)
+            assert p[:4] == b"\xe1\x21\x00\x64" and len(p) == 16 + 5 * p[15]
+            assert p[9:15] == bytes(6)          # rotate 0, no background colour
+    # The two variants differ in the speed byte only.
+    for eid in a:
+        pa, pb = bytes.fromhex(a[eid]), bytes.fromhex(b[eid])
+        assert pa[:8] == pb[:8] and pa[9:] == pb[9:]
+    assert {bytes.fromhex(h)[8] for h in a.values()} == {80, 100}   # 100: Colorful
+    assert bytes.fromhex(b[84])[8] == 60        # default speed
+    assert bytes.fromhex(b[91])[8] == 10        # Stars
+    assert bytes.fromhex(b[37])[8] == 90        # Streamer
+
+
+def test_voice_control_kept_scenes_are_byte_identical():
+    for eid, name in VC_KEPT.items():
+        assert IOTBT_E0_EFFECTS[eid] == name
+        assert protocol.IOTBT_E0_SCENES_VOICE_CONTROL[eid] == protocol.IOTBT_E0_SCENES[eid]
+    # No other scene of the list equals an existing template.
+    existing = set(protocol.IOTBT_E0_SCENES.values())
+    for eid, hexstr in protocol.IOTBT_E0_SCENES_VOICE_CONTROL.items():
+        assert (hexstr in existing) == (eid in VC_KEPT)
+
+
+@pytest.mark.parametrize("eid,name,expected", [
+    # Christmas, Christmas tree, Candlelight, Sparkling: product 100 payloads.
+    (84, "Christmas", "e1210064020001505000000000000003000064000000646400003c64640000"),
+    (101, "Christmas tree",
+     "e1210064150001645000000000000004000064000000646400003c646400001e64640000"),
+    (83, "Candlelight", "e121006402000150500000000000000300006400001e646400000e64640000"),
+    (92, "Sparkling", "e1210064090001505000000000000003000064000067e46400007864640000"),
+])
+def test_voice_control_scene_payloads_product_100(eid, name, expected):
+    d = make_product(100)
+    assert name in d.effect_list
+    assert get_effect_id(
+        name, EffectType.IOTBT_E0, iotbt_e0_hidden_scenes=d.iotbt_e0_hidden_scenes
+    ) == eid
+    assert body(protocol.build_iotbt_e0_effect_command(eid, product_id=100)) == expected
+    assert body(protocol.build_iotbt_e0_effect_command(eid, product_id=195)) == expected
+    # 87 / 88: the same scene at that variant's speed.
+    other = body(protocol.build_iotbt_e0_effect_command(eid, product_id=88))
+    assert other[:16] == expected[:16] and other[18:] == expected[18:]
+    assert other == body(protocol.build_iotbt_e0_effect_command(eid, product_id=87))
+    # Not offered to, and not built for, a product on the default table.
+    assert protocol.build_iotbt_e0_effect_command(eid, product_id=197) is None
+    assert protocol.build_iotbt_e0_effect_command(eid) is None
+
+
+def test_product_100_effect_list():
+    from lednetwf_ble.const import IOTBT_E0_MUSIC_V2_VOICE_CONTROL_EFFECTS
+
+    effects = make_product(100).effect_list
+    scenes = effects[:-8]
+    assert effects[-8:] == list(IOTBT_E0_MUSIC_V2_VOICE_CONTROL_EFFECTS.values())
+    assert len(scenes) == 40 and len(set(effects)) == len(effects)
+    # The seven kept names come first (ID order), then the list's own scenes.
+    assert scenes[:7] == [VC_KEPT[eid] for eid in sorted(VC_KEPT)]
+    assert scenes[7:10] == ["Candlelight", "Christmas", "Colorful jump"]
+    assert scenes[-3:] == ["Shine", "Flow", "Spark"]
+    for name in ("Fireworks", "Falling snow", "Sublimation"):
+        assert name not in scenes
+    # Names that were offered to product 100 before and are not in its own list.
+    for name in ("Christmas 1", "Meteor Shower", "Late autumn", "Meditation", "Halloween 3"):
+        assert name not in scenes
+    assert "Halloween 2" in scenes and "Halloween 2 (Filling Breathe)" in scenes
+    assert "Halloween 3 (Interval)" in scenes
+    assert "Warmth" in scenes and "Warmth (Cozy)" in scenes
+
+
+@pytest.mark.parametrize("pid", [87, 88])
+def test_products_87_88_effect_list(pid):
+    effects = make_product(pid).effect_list
+    scenes = effects[:-8]
+    assert len(scenes) == 43
+    for name in ("Fireworks", "Falling snow", "Sublimation", "Christmas tree"):
+        assert name in scenes
+    assert "Christmas 1" not in scenes
+
+
+@pytest.mark.parametrize("led_version,offered", [(None, False), (1, False), (2, True), (5, True)])
+def test_voice_control_versioned_scenes_follow_led_version(led_version, offered):
+    # Streamer (kept as 37 Science), Shine, Flow, Spark: only from version 2.
+    versioned = {37, 116, 117, 118}
+    assert protocol.IOTBT_E0_VOICE_CONTROL_VERSIONED_SCENES == versioned
+    for pid in (87, 88, 100, 195):
+        hidden = protocol.iotbt_e0_hidden_scenes(pid, led_version)
+        assert bool(versioned & hidden) != offered
+        assert (versioned <= hidden) != offered
+    # The version changes nothing for a product on another table.
+    assert protocol.iotbt_e0_hidden_scenes(197, led_version) == protocol.iotbt_e0_hidden_scenes(197)
+
+
+def test_product_100_versioned_scenes_on_device():
+    assert "Science" not in make_product(100, led_version=1).effect_list
+    assert len(make_product(100, led_version=1).effect_list) == 36 + 8
+    assert "Science" in make_product(100, led_version=5).effect_list

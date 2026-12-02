@@ -667,6 +667,13 @@ IOTBT_SEGMENT_MUSIC_EFFECTS: Final = {
 # 1-42 are the position in the Aurelux app list. 43-82 are the scenes the Dazzle
 # Bright app has on top of those, in that app's order and with its English names.
 # Templates live in protocol.IOTBT_E0_SCENES under the same keys.
+# 83-118 are the scenes of the app's voiceControlPage list
+# (SymphonyControl.defaultList) that are not byte-identical to one of 1-82, in
+# that list's order and with its English names. Only products 87, 88, 100 and
+# 195 are offered them (protocol.IOTBT_E0_SCENES_VOICE_CONTROL*). The list has
+# "Warmth" twice and its "Halloween 2" / "Halloween 3" are not the scenes 5 and
+# 6 above, so three names carry a suffix to stay unique: the icon name for the
+# second Warmth, the animation engine for the two Halloween scenes.
 IOTBT_E0_EFFECTS: Final = {
     1: 'Christmas 1',
     2: 'Christmas 2',
@@ -750,6 +757,42 @@ IOTBT_E0_EFFECTS: Final = {
     80: "Childlike",
     81: "Camping",
     82: "Meditation",
+    83: "Candlelight",
+    84: "Christmas",
+    85: "Colorful jump",
+    86: "Dynamic",
+    87: "Colorful gradient",
+    88: "Dreamlike",
+    89: "Colorful strobe",
+    90: "Firefly",
+    91: "Stars",
+    92: "Sparkling",
+    93: "Blossom",
+    94: "Fireworks",
+    95: "Colorful shooting stars",
+    96: "Building Blocks",
+    97: "Future",
+    98: "Dream realm",
+    99: "Colorful",
+    100: "Warning",
+    101: "Christmas tree",
+    102: "Warmth",
+    103: "Falling snow",
+    104: "Sublimation",
+    105: "Collision",
+    106: "Segmentation",
+    107: "Gorgeous",
+    108: "Warmth (Cozy)",
+    109: "Halloween",
+    110: "Halloween 2 (Filling Breathe)",
+    111: "Halloween 3 (Interval)",
+    112: "Frightened",
+    113: "Accumulation",
+    114: "Time Travel",
+    115: "Tunnel",
+    116: "Shine",
+    117: "Flow",
+    118: "Spark",
 }
 
 # Music modes for the E0 01 string-light family (0xEC 0x03 command, device
