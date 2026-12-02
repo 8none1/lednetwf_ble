@@ -91,6 +91,15 @@ IOTBT_SEGMENT_PRODUCT_IDS: Final = frozenset({
     182, 242, 243, 520, 530, 533, 539, 556, 558, 559, 560, 563, 578, 602, 604, 609,
 })
 
+# 8-bit product IDs that an IOTBT device's 0x81 state reply cannot vouch for.
+# Byte 1 of an 0x81 reply holds 8 bits of the product ID. The app's launchers
+# also match 16-bit IDs (257 to 641), and for these the low byte equals an
+# 8-bit ID in one of the family tables above while the 16-bit ID is not in
+# that family: 595 -> 83, 598 -> 86, 616 -> 104, 617 -> 105, 619 -> 107
+# (segment table) and 599 -> 87, 600 -> 88, 612 -> 100 (E0 01 table). For
+# these values the product ID is taken from the advert or an EA 81 reply only.
+IOTBT_PRODUCT_IDS_AMBIGUOUS_IN_0x81: Final = frozenset({83, 86, 87, 88, 100, 104, 105, 107})
+
 # Segment products with a fixed warm-white channel driven by 0xE0 0x01 0x00 0xB1
 # (brightness only, no colour temperature). Issue #114 capture; 173 is not
 # included until someone captures it.

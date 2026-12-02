@@ -44,6 +44,7 @@ from .const import (
     CANDLE_MODE_MARKER,
     IOTBT_E0_PRODUCT_IDS,
     IOTBT_V3_PRODUCT_IDS,
+    IOTBT_PRODUCT_IDS_AMBIGUOUS_IN_0x81,
     IOTBT_SEGMENT_PRODUCT_IDS,
     IOTBT_SEGMENT_WHITE_PRODUCT_IDS,
     IOTBT_DEFAULT_EFFECT_COUNT,
@@ -1521,8 +1522,14 @@ class LEDNetWFDevice:
         - Effect mode: from byte 6 (R position), scaled 0-100 → 0-255
         """
         if len(data) >= 14 and data[0] == 0x81:
-            # Byte 1 of a real 0x81 reply is the product ID (8-bit)
-            self._adopt_product_id_from_state(data[1], "0x81")
+            # Byte 1 of a real 0x81 reply is the product ID, 8 bits only. An
+            # IOTBT device can have a 16-bit ID (the app's launchers list 257
+            # to 641), and then this byte is its low byte: 595 (0x0253) reads
+            # as 83, a segment product. Where the low byte of a known 16-bit
+            # ID lands in a family table, wait for the advert or an EA 81
+            # reply, which carry all 16 bits.
+            if not (self.is_iotbt and data[1] in IOTBT_PRODUCT_IDS_AMBIGUOUS_IN_0x81):
+                self._adopt_product_id_from_state(data[1], "0x81")
             # Byte 10 is the LED version (the app takes it from a real reply)
             self._led_version = data[10]
 
@@ -1561,7 +1568,13 @@ class LEDNetWFDevice:
             # Effect mode (mode_type=0x25) - this is Function Mode for Symphony devices
             # For has_ic_config devices, effect_id 1-100 are Function Mode effects
             # NOT Settled Mode effects (which report mode_type=0x61)
-            if self.has_ic_config:
+            if self.uses_symp_scene:
+                # Product 0xA1 runs effects by 16-bit model number (100-399,
+                # `61 <hi> <lo> <speed> 0F`). The one state byte here cannot
+                # name one of 300 effects, and the 1-100 table of the 0x42
+                # products does not apply. Keep the effect that was set.
+                pass
+            elif self.has_ic_config:
                 # Function Mode effects: use SYMPHONY_EFFECTS directly (bypass _effect_id_to_name)
                 from .const import SYMPHONY_EFFECTS
                 self._effect = SYMPHONY_EFFECTS.get(result["effect_id"])
