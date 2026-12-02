@@ -1294,8 +1294,16 @@ def build_color_command_0x3B(r: int, g: int, b: int, brightness: int = 100) -> b
     """
     Build color command using 0x3B format (BLE v5+, Symphony).
 
-    Uses HSV internally with RGB fallback in bytes 7-9.
+    Layout: 3B A1 <hs_hi> <hs_lo> <V 0-100> 00 00 <fade 24-bit> <delay 16-bit> <cks>.
     Brightness is 0-100 (percentage).
+
+    Bytes 7-9 used to carry R, G, B as a "fallback". The vendor app has no such
+    form: buildColorV2HEXCommand (Dazzle Bright decompile, magichome2_send_command
+    color/builder.dart:1053) always writes a 24-bit fade time in 10 ms units
+    there. Firmware that honours the field turned RGB into fades of minutes or
+    hours (product 0x27, see build_color_command_v2). Firmware that ignores it
+    (0xA3, checked 2 Dec 2026) behaves the same with zeros. So zeros now: an
+    instant change, byte for byte what build_color_command_v2 sends with delay 0.
     """
     h, s, v = rgb_to_hsv(r, g, b)
     # Use provided brightness, capped to 100
@@ -1309,8 +1317,8 @@ def build_color_command_0x3B(r: int, g: int, b: int, brightness: int = 100) -> b
         hs_hi, hs_lo,          # Packed hue + saturation
         brightness & 0xFF,     # Brightness (0-100)
         0x00, 0x00,            # Params
-        r & 0xFF, g & 0xFF, b & 0xFF,  # RGB values
-        0x00, 0x00,            # Time (0 = instant, matches working old code)
+        0x00, 0x00, 0x00,      # Fade time, 24-bit, 10 ms units (0 = instant)
+        0x00, 0x00,            # Delay, 16-bit (0 = none)
     ])
     raw_cmd.append(calculate_checksum(raw_cmd))
     return wrap_command(raw_cmd, cmd_family=0x0b)
