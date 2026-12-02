@@ -77,10 +77,11 @@ was added only where another bundled row already defines it.
 
 **Left as they are**
 
-- **Symphony effect speed read-back (0xA2-0xAD, 0x56).** Sent as 0-100, read from `81` byte 5
-  as a 1-31 value times 3. No effect-mode reply has been captured and the app has no state
-  parser for 162-166. One reply from an 0xA3 after `42 05 3C 64` settles it: `3C` in byte 5
-  means the byte is returned as sent and the decode should read 0-100.
+- **Symphony effect speed read-back: settled and fixed (2 Dec 2026).** On 0xA3, `42 05 32 4E`,
+  `42 05 5A 4E` and `42 05 0A 4E` drew `81 A3 23 25 05 <32|5A|0A> 4E ...`: byte 5 echoes the
+  0-100 speed as sent, and byte 6 the brightness. The old "1-31 times 3" decode showed 90 as
+  96 and 10 as 6. The 0x42 products now read byte 5 as 0-100; 0xA1 (`61` effects) keeps the
+  old decode until a reply is captured.
 - **Ring / FillLight form defaults.** The options form cannot tell untouched defaults from
   wanted defaults, and writing on the first save would bring back the pre-beta33 bug. The
   workaround (change a value, save, change it back, save) is pinned by a test.

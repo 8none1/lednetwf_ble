@@ -95,7 +95,6 @@ Each item is described in the document named.
 | Microphone on 0xA4, 0xAA, 0xAB; `E0 10` on newer mini controllers | [18](18_sound_reactive_music_mode.md) |
 | Colour temperature on v3 and E0 01 products | [19](19_iotbt_families_and_routing.md) |
 | Ring and fill lights (0x53, 0x1D) are not asked for their LED settings, so form defaults left untouched are not written | [17](17_device_configuration.md) |
-| Effect speed read-back on Symphony controllers: the scale of `81` byte 5 in effect mode is not confirmed | [08](08_state_query_response_parsing.md) |
 | Places where the integration does not send what the app sends | below |
 
 ### Where the code and the app disagree
@@ -125,7 +124,7 @@ The protocol documents describe the protocol as the vendor app implements it. Th
 16. **Fades.** The app's default fade is 200 ms on `3B A1` and 300 ms on `3B B1`; the integration sends 0 unless a transition is asked for, and only offers transitions on product 0x27. [05](05_basic_commands.md)
 17. **Power before an LED version has been seen.** The app always has the version (stored when the device is bound). The integration sends `3B` to a product whose `switch_led_v2` starts above version 0 until an advert or a state reply has given the LED version, then follows the database. `3B` is what every release up to 2.0.1-beta34 sent these products. [05](05_basic_commands.md)
 18. **Curtain-light `E2 0B` never carries value 0 for a brightness above 0.** The app sends value 0 at the bottom of its slider (**[capture]** `e2 0b 01 e0`), which leaves the light dark. [19](19_iotbt_families_and_routing.md)
-19. **Symphony effect speed read-back** (0xA2-0xAD, 0x56). `42` carries the speed as 0-100; an `81` reply in effect mode is decoded as a 1-31 value times 3 in byte 5. The app has no state parser for products 162-166 and no effect-mode reply has been captured, so the scale is not confirmed. If the firmware returns the byte it was sent, a read-back moves the speed by up to 3 points. [08](08_state_query_response_parsing.md)
+19. **Symphony effect speed read-back** (0xA2-0xAD, 0x56): fixed. Byte 5 of the `81` effect-mode reply echoes the 0-100 speed as sent (0xA3 replies, 2 Dec 2026). Only 0xA1 keeps the old 1-31 decode, unconfirmed. [08](08_state_query_response_parsing.md)
 
 **Fixed in 2.0.1-beta35** (found in the December 2026 audit against the app)
 
