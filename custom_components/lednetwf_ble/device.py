@@ -114,6 +114,9 @@ class LEDNetWFDevice:
         self._white_mode: bool = False  # fixed warm-white output (segment 170)
         self._effect: str | None = None
         self._effect_speed: int = DEFAULT_EFFECT_SPEED  # 0-100
+        # Sound Reactive mic sensitivity, 0-100 raw on the wire. Kept apart
+        # from _effect_speed so the two do not overwrite each other.
+        self._mic_sensitivity: int | None = None
 
         # Background color state (for devices that support it - 0x56, 0x80)
         self._bg_rgb: tuple[int, int, int] | None = None
@@ -291,8 +294,19 @@ class LEDNetWFDevice:
 
     @property
     def effect_speed(self) -> int:
-        """Return effect speed (0-100)."""
+        """Return effect speed (0-100).
+
+        While Sound Reactive is running the speed slider stands in for the
+        mic sensitivity, so that is what is returned.
+        """
+        if self._effect == "Sound Reactive" and self._mic_sensitivity is not None:
+            return self._mic_sensitivity
         return self._effect_speed
+
+    @property
+    def mic_sensitivity(self) -> int | None:
+        """Return Sound Reactive mic sensitivity (0-100), None if not known."""
+        return self._mic_sensitivity
 
     @property
     def effect_type(self) -> EffectType:
@@ -2217,9 +2231,9 @@ class LEDNetWFDevice:
 
         # Handle sound reactive mode specially (uses different command)
         if effect_id == SOUND_REACTIVE_MARKER:
-            # Speed parameter is used as sensitivity for sound reactive mode
-            sensitivity = speed if speed is not None else self._effect_speed
-            return await self.set_sound_reactive(enable=True, sensitivity=sensitivity)
+            # Speed parameter is used as sensitivity for sound reactive mode.
+            # None lets set_sound_reactive() use the last known sensitivity.
+            return await self.set_sound_reactive(enable=True, sensitivity=speed)
 
         # Handle candle mode specially (uses 0x39 command)
         if effect_id == CANDLE_MODE_MARKER:
@@ -2317,7 +2331,14 @@ class LEDNetWFDevice:
 
         If an effect is active, re-sends the effect with new speed.
         """
-        self._effect_speed = max(0, min(100, speed))
+        speed = max(0, min(100, speed))
+
+        if self._effect == "Sound Reactive" and self.has_builtin_mic:
+            # The slider is the mic sensitivity in this mode; the stored
+            # effect speed is kept for the next real effect.
+            return await self.set_effect(self._effect, speed)
+
+        self._effect_speed = speed
 
         # If an effect is currently active, update it with new speed
         if self._effect:
@@ -2694,7 +2715,7 @@ class LEDNetWFDevice:
 
         Args:
             enable: True to enable sound reactive mode, False to disable
-            sensitivity: Microphone sensitivity 1-100 (None = use current speed or default 50)
+            sensitivity: Microphone sensitivity 1-100 (None = last known sensitivity, or 50)
 
         Returns:
             True if command was sent successfully
@@ -2703,9 +2724,9 @@ class LEDNetWFDevice:
             _LOGGER.warning("Device %s does not have built-in microphone", self._name)
             return False
 
-        # Use provided sensitivity, or current effect_speed, or default to 50
+        # Use provided sensitivity, or the last known one, or default to 50
         if sensitivity is None:
-            sensitivity = self._effect_speed if self._effect_speed and self._effect_speed > 0 else 50
+            sensitivity = self._mic_sensitivity if self._mic_sensitivity else 50
         sensitivity = max(1, min(100, sensitivity))
 
         # Build the appropriate command based on device type
@@ -2742,7 +2763,7 @@ class LEDNetWFDevice:
         if await self._send_command(packet):
             if enable:
                 self._effect = "Sound Reactive"
-                self._effect_speed = sensitivity  # Track sensitivity as speed
+                self._mic_sensitivity = sensitivity
             else:
                 self._effect = None
             self._notify_callbacks()
@@ -3047,7 +3068,7 @@ class LEDNetWFDevice:
 
         elif color_mode == "sound_reactive":
             # Sound reactive mode (built-in microphone)
-            # Byte 17 is SENSITIVITY - mapped to effect_speed for the speed slider
+            # Byte 17 is SENSITIVITY - shown on the speed slider while this mode runs
             # RGB from bytes 18-20 is real-time color (changes with sound)
             effect_speed = result.get("effect_speed")  # Sensitivity as 0-100%
             rgb = result.get("rgb")
@@ -3057,17 +3078,19 @@ class LEDNetWFDevice:
                 self._effect = "Sound Reactive"
                 changed = True
 
-            # Update speed slider with sensitivity value
+            # Sensitivity is a raw 0-100 value (the app sends and reads it with
+            # no rescale). It must not go through convert_speed_from_adv(): on
+            # 0x08 / 0x3C that applies the inverted 1-31 effect-speed decode and
+            # turns anything above 30 into 1%.
             if effect_speed is not None:
-                # Use product_id-based conversion for proper value scaling
-                new_speed = convert_speed_from_adv(effect_speed, self._product_id)
-                if self._effect_speed != new_speed:
-                    self._effect_speed = new_speed
+                new_sensitivity = max(0, min(100, effect_speed))
+                if self._mic_sensitivity != new_sensitivity:
+                    self._mic_sensitivity = new_sensitivity
                     changed = True
 
             if changed:
-                _LOGGER.debug("Advertisement updated sound reactive: sensitivity/speed=%d%%",
-                              self._effect_speed)
+                _LOGGER.debug("Advertisement updated sound reactive: sensitivity=%s%%",
+                              self._mic_sensitivity)
 
         if changed:
             self._notify_callbacks()

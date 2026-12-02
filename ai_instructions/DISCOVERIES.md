@@ -1005,3 +1005,30 @@ only when the user changes an LED field in the form. The `62` command bytes are 
 The app has no `62` builder at all (it sends `E1 08` / `E0 14` / `E1 0A` to product 83, and
 product 29 is not in its database), so the ring command itself is still only backed by the
 v1 integration.
+
+### Sound Reactive sensitivity read through the effect-speed decoder
+
+**Date**: 2 December 2026
+
+**Products**: 0x08, 0x3C for the decode; every `has_builtin_mic` product for the shared
+state.
+
+The wire value is not inverted. The app sends sensitivity raw in `E0 10 <on> <style>
+<sens>` and reads it raw from the `E0 12` reply, and `set_mic_info.sensitivity` is 0-100 in
+the JSON. `build_sound_reactive_simple` (`73 <on> <sens> 0F cks`) was already right.
+
+The fault was on the read side: `update_from_advertisement` passed the 0-100 sensitivity to
+`convert_speed_from_adv`, which applies the inverted 1-31 effect-speed decode on 0x08 and
+0x3C. Any sensitivity above 30 read back as 1%, and the next enable sent `73 01 01 0F`.
+
+Sensitivity and effect speed also shared `_effect_speed`: enabling Sound Reactive after an
+effect at 80% sent 80 as the sensitivity, and the next effect inherited the sensitivity as
+its speed.
+
+Fix: `_mic_sensitivity` holds the sensitivity. `effect_speed` returns it while Sound
+Reactive is running, so the one slider still drives both. With no known sensitivity the
+default is 50. Sent bytes are unchanged.
+
+Not changed: `parse_manufacturer_data` still rescales advert sensitivities of 1-31 by
+100/31 ("IR remote scale"). Nothing in the app supports that, but the app's state mixins
+were not dumped, so which advert byte holds sensitivity is unconfirmed. Needs a capture.
