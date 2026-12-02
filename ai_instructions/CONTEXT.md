@@ -1,271 +1,138 @@
-# AI Context: LEDnetWF BLE Protocol Reverse Engineering
+# AI Context: LEDnetWF BLE
 
-**Last Updated**: 7 December 2025
+**Updated**: 2 December 2026 (integration 2.0.1-beta34)
 
-This document provides context for AI assistants working on this project.
+Context for AI assistants working on this project.
 
-## Project Overview
+## Project overview
 
-This project involves:
+1. **Reverse engineering** the vendor apps (Zengge, Surplife, Dazzle Bright) to understand the BLE protocol of Zengge-platform LED lights
+2. **Documenting** the protocol in `protocol_docs/`
+3. **Implementing** the Home Assistant integration in `custom_components/lednetwf_ble/`
 
-1. **Reverse engineering** the Surplife/MagicHome Android app to understand BLE LED controller protocols
-2. **Documenting** the discovered protocols in `protocol_docs/`
-3. **Implementing** a Home Assistant custom integration in `custom_components/lednetwf_ble/`
+The goal is local control of BLE LED lights (strips, bulbs, controllers, string lights) from Home Assistant with no cloud service.
 
-The goal is to control various BLE LED lights (strips, bulbs, controllers) from Home Assistant without relying on cloud services.
-
-## Directory Structure
+## Repository layout
 
 ```
-/home/will/source/lednetwf_ble/
-├── protocol_docs/           # Protocol documentation (the "source of truth")
-│   ├── INDEX.md            # Start here - lists all docs
-│   ├── 03_device_identification.md  # Product IDs and capabilities
-│   ├── 05_basic_commands.md         # RGB/CCT/power commands
-│   ├── 12_iotbt_protocol.md         # Telink BLE mesh devices
-│   ├── 17_device_configuration.md   # Service data, mic detection
-│   └── ...
-├── custom_components/
-│   └── lednetwf_ble/     # Home Assistant integration
-│       ├── const.py        # Device definitions (DEVICES dict)
-│       ├── protocol.py     # Command building/parsing
-│       ├── device.py       # Device class
-│       └── light.py        # HA light entity
-├── ai_instructions/        # This directory - AI context docs
-└── ...
+protocol_docs/              Protocol documentation. Start at INDEX.md
+  19_iotbt_families_and_routing.md   IOTBT devices: routing and command families
+  20_scene_and_music_commands.md     E1 21, E1 01, E1 05, EC 03
+  archive/                  Superseded notes. Do not rely on them
+custom_components/lednetwf_ble/
+  __init__.py               Setup, advert callback, options update
+  config_flow.py            Discovery, setup flow, options flow
+  const.py                  PRODUCT_CAPABILITIES, IOTBT product ID sets, effect names
+  protocol.py               Transport wrapper, command builders, advert and state parsers, scene tables
+  device.py                 LEDNetWFDevice: connection, state, command dispatch, family detection
+  light.py, number.py       Entities (light, background colour light, Effect Speed)
+  capabilities.py, commands.py   Data-driven lookups against data/*.json
+  data/                     ble_devices.json, ble_dp_cmd.json, wifi_dp_cmd.json from the vendor app
+tests/                      pytest suite. Run: python3 -m pytest tests -q
+ai_instructions/            This directory
+  DISCOVERIES.md            Dated log of corrections. The most current source for recent findings
+  QUICK_REFERENCE.md        Product and command lookup
+  iotbt_variant_findings.md Investigation log for the IOTBT families (historical, with corrections)
+  instructions_doc_review.md  How to review the protocol docs
+  archive/                  Finished task briefs and old plans
+README.md, TROUBLESHOOTING.md, SNIFFING_BLE_TRAFFIC.md   User documentation
 ```
 
-## Decompiled Android App Location
+There are no per-model files. Version 1 had `models/model_0x53.py` and so on; version 2 replaced them with capability tables. Notes that mention model files are out of date.
 
-The Surplife app has been decompiled using JADX:
+## Decompiled apps (maintainer's machine)
 
-```
-/home/will/source/jadx/projects/surplife/
-├── sources/sources/com/zengge/   # Java source code
-│   ├── wifi/Device/              # Device classes
-│   ├── hagallbjarkan/            # BLE handling
-│   └── ...
-└── assets/flutter_assets/packages/
-    └── magichome2_home_data_provide/assets/
-        ├── ble_devices.json      # BLE device configurations
-        ├── wifi_device_panel.json # UI tab configurations
-        └── wifi_devices.json     # WiFi device configurations
-```
+| App | Path | Use |
+|---|---|---|
+| **Dazzle Bright** (Flutter, white label of Surplife) | `/home/will/source/jadx/projects/dazzlebright/` | The best source. `blutter-out/asm/` is the Dart disassembly with function names; `blutter-out/pp.txt` and `objs.txt` are the string pool and constant objects; `jadx-out/` is the Java shell; `extracted/` is the unpacked APK. |
+| | `.../dazzlebright/analysis/` | Written reports with asm file and line references: `A_products_routing.md`, `B_commands.md`, `C_state_parsing.md`, `D_effects_catalogue.md` and `D_*.json` |
+| | `.../dazzlebright/tools/` | `fb.py` (decoder for the device database `data.mdb`), `mixin_dis.py` (disassembles method bodies blutter did not dump), `scenes.py`, `db_dazzle/`, `db_surplife/` |
+| **Surplife** (jadx) | `/home/will/source/jadx/projects/surplife/` | Java sources under `sources/sources/com/zengge/`; JSON under `assets/flutter_assets/packages/magichome2_home_data_provide/assets/` |
+| **Old Zengge app** (jadx) | `/home/will/source/jadx/projects/zengee/` | Legacy commands (`31`, `61`, `62`, `73`) and the Symphony effect names |
 
-### Key App Files
+Key data files in the Flutter apps:
 
 | File | Purpose |
-|------|---------|
-| `ble_devices.json` | Device capabilities, command formats, protocols |
-| `wifi_device_panel.json` | UI tabs per product (music vs musicMic) |
-| `ZGHBDevice.java` | BLE advertisement parsing |
-| `DeviceState.java` | State response parsing |
+|---|---|
+| `ble_devices.json` | Functions and command templates per product, with minimum versions |
+| `wifi_dp_cmd.json`, `ble_dp_cmd.json` | Shared command templates (`switch_led_v2`, `scene_data_v3`, `state_upload_v2`, ...) |
+| `wifi_device_panel.json` | UI tabs per product (`music` versus `musicMic`) |
+| `briturn_core/assets/zg_device_db/data.mdb` | The device database (LMDB / ObjectBox). Lists more products than the JSON. Decode with `tools/fb.py`. |
 
-## Common Tasks
+How to repeat the decompile: `SNIFFING_BLE_TRAFFIC.md`, section "Alternative: Reading the Vendor App".
 
-### 1. Researching a Product ID
+## Common tasks
 
-When asked about a specific product ID:
+### Researching a product ID
 
 ```python
-# Extract from ble_devices.json
-python3 << 'EOF'
 import json
-with open('/home/will/source/jadx/projects/surplife/assets/flutter_assets/packages/magichome2_home_data_provide/assets/ble_devices.json', 'r') as f:
-    data = json.load(f)
-for item in data:
-    if item.get('productId') == 8:  # Change this
+path = '/home/will/source/jadx/projects/surplife/assets/flutter_assets/packages/magichome2_home_data_provide/assets/ble_devices.json'
+for item in json.load(open(path)):
+    if item.get('productId') == 8:  # change this
         print(json.dumps(item, indent=2))
-        break
-EOF
 ```
 
-Key things to check:
-- `protocols` - which command protocols it supports
-- `hexCmdForms` - actual command byte formats
-- `functions` - available device functions
-- `stateProtocol` - how to parse state responses
+Check `protocols`, `hexCmdForms`, `functions` (with `deviceMinVer`) and the state protocol. Then check the launcher tables: the JSON and the database miss many products that the launchers name (`analysis/A_products_routing.md`, section 3.1).
 
-### 2. Verifying Documentation
+### Verifying documentation
 
-**ALWAYS verify docs against the app database.** We've found multiple errors where docs were wrong:
+Always verify a claim against the app data, the disassembly or a capture before repeating the claim. `DISCOVERIES.md` lists the errors found so far. Mark what is confirmed and what is inferred.
 
-- Product 0x08 was incorrectly listed as "Symphony" type
-- Product 0xA4 was incorrectly listed as having no mic
-- Product 0xA1 is the ONLY Symphony without mic
+### Reading a bug report log
 
-### 3. Finding Command Formats
+Look for, in order:
 
-Search the decompiled Java code:
+1. `Device identity for <name>`: product IDs, flags2, versions, protocol override, effect type, raw service data. Written before the first command of a debug session.
+2. `Sending to <name>`: every command, as hex.
+3. `Advert via <source> ... raw=`: adverts with the raw packet. Often absent, because a connected device stops advertising.
+4. State notifications and the state parse lines.
 
-```bash
-# Find where a command byte is used
-grep -r "0x31\|0x46\|0x38" /home/will/source/jadx/projects/surplife/sources/sources/com/zengge/
+## Device families
 
-# Find a specific class
-find /home/will/source/jadx/projects/surplife -name "*.java" | xargs grep -l "DeviceState"
-```
+| Family | Colour | Effects | Examples |
+|---|---|---|---|
+| SIMPLE | `31` (or `3B A1` on product 0x27, BLE v5+) | `61` / `38` / `E0 02`, IDs 37-56 | 0x08, 0x33, 0x06, 0x07, 0x35, 0x54 |
+| Symphony controllers | `3B A1` | `42` numbered, `41` static with two colours | 0xA1-0xAD, 0x56, 0x80 |
+| Ring / fill light | `3B A1` | 4-byte `38`, no checksum | 0x1D, 0x53 |
+| `IOTBT` curtain-light set ("telink") | `E2 0B <hue> <level>` | `E0 02` | product 194 |
+| `IOTBT` segment | `E1 03` | `E1 01` scenes, `E1 05` music | products 121, 170, 173 |
+| `IOTBT` E0 01 string lights | `E0 01 00 C1 ...` | `E1 21` scenes, `EC 03` music | products 100, 197, 253 |
+| `IOTBT` v3 | `E0 01 00 A1 ...` | `E0 02` | product 62 |
 
-### 4. Understanding Device Types
+`IOTBT` is a name prefix. Such a device resolves capabilities as product `0x00`, and the advertised product ID picks the family. See `protocol_docs/19_iotbt_families_and_routing.md`.
 
-| Type | Colour Cmd | Protocol | Examples |
-|------|------------|----------|----------|
-| Simple RGB | 0x31 | rgb_mini | 0x08, 0x33, 0x51 |
-| Simple RGBW | 0x31 | rgbw_mini | 0x06, 0x48, 0x68 |
-| RGBCW | 0x31 | common | 0x07, 0x35, 0x53 |
-| Symphony (old) | 0x31 | symphony_wifi | 0xA1 |
-| Symphony (new) | 0x46 | symphony_wifi_new | 0xA2-0xAD |
-| IOTBT/Telink | 0xE1 | telink_mesh | 0x00 (product_id) |
+## Known pitfalls
 
-## Protocol Patterns
+1. **"Telink" is a misnomer.** The `telink` option value and `IOTBT_PROTOCOL_TELINK` mean the vendor's curtain-light command set. `E0`, `E1`, `EA` are Zengge commands, not Telink mesh opcodes. `0x80` is not an IOTBT product ID or status byte.
+2. **The first advert byte is not a device type.** Use the product ID.
+3. **With service data present, manufacturer data is state only.** Reading that data as "Format B" gives a nonsense product ID.
+4. **Adverts can be replayed.** A proxy that hears a name-only packet makes Home Assistant re-dispatch that proxy's last stored state. The advert callback skips adverts whose raw packet carries no state (`protocol.raw_advert_has_state`).
+5. **State replies lag commands** by 100-200 ms. Replies arriving within 0.5 s of a command are held (`STATE_SETTLE_SECONDS`).
+6. **`3B` bytes 7-9 are a fade time in 10 ms units, never RGB.** Bytes 10-11 stay zero.
+7. **Do not follow a `31` colour command with a `3B 01` brightness command.** The second cancels the first.
+8. **Speed scales differ by command.** `61` and `38` use the inverted 1-31 byte; `42`, `E0 02`, `E1 01`, `E1 21` use a percentage. Decode what the device echoes with the scale of the command that was sent.
+9. **Sound Reactive sensitivity is not a speed** and is never inverted.
+10. **`0x25` means two things** in the `81` reply: effect 37 on a SIMPLE device, or the effect-mode marker on a Symphony device.
+11. **The cmdId byte (`0x0A` / `0x0B`) depends on the family.** Take the byte from a capture.
+12. **The BLE version only comes from adverts.** `LEDNetWFDevice._ble_version` is set by `update_from_advertisement()`, so anything that depends on the firmware version is unknown until the first advert. Home Assistant replays the last advert when the callback registers, so this only matters on a cold start.
+13. **Packed hue and saturation looks like "hue / 2, then saturation"** for saturated colours. Test an odd hue with low saturation before writing down a new encoding.
+14. **"Does not exist" in an old comment often means "was not in the list that was copied".** Check the app.
+15. **Never give a Home Assistant menu path from memory** in a reply to a user.
+16. **Existing effect names and IDs must not change.** Automations use them.
 
-### BLE Advertisement Parsing
+## Adding device support
 
-Two main formats:
-1. **ZengGe format**: Company ID 0x5A** (23040-23295)
-2. **Telink format**: Company ID 0x1102 (4354)
+1. Get the product ID from a `Device identity for` log line or a capture.
+2. Look the product up in `ble_devices.json`, the device database and the launcher tables.
+3. For an `IOTBT` device: add the product ID to the matching set in `const.py` (`IOTBT_E0_PRODUCT_IDS`, `IOTBT_SEGMENT_PRODUCT_IDS`, `IOTBT_V3_PRODUCT_IDS`), with the evidence in the comment. For other devices: add a `PRODUCT_CAPABILITIES` entry.
+4. Add a command builder to `protocol.py` only if a new command is needed. Take the cmdId byte from the capture.
+5. Add a test that pins the bytes.
+6. Update `protocol_docs/` and add an entry to `DISCOVERIES.md` if an earlier claim was wrong.
 
-State data location varies by BLE version:
-- v5-v6: Manufacturer data offset 14
-- v7+: Manufacturer data offset 3 (when service data present)
+## Working style
 
-### Command Formats
-
-Most commands follow: `[cmd_byte] [params...] [checksum]`
-
-Checksum = sum of all preceding bytes & 0xFF
-
-Example RGB command for 0x08:
-```
-31 {R} {G} {B} 00 00 0F [checksum]
-```
-
-### State Response Format
-
-```
-81 [product_id] [power] [mode] [sub_mode] ... [checksum]
-```
-
-- Power: 0x23 = ON, 0x24 = OFF
-- Mode: 0x61 = color/white, 0x25 = effect
-
-## Known Pitfalls
-
-### 1. Product ID Misidentification
-
-Some devices report product_id=0x00 in advertisements but are actually specific types. Check:
-- Company ID (ZengGe vs Telink)
-- BLE version byte
-- Protocol behavior
-
-### 2. Symphony vs Simple
-
-Don't assume all Symphony devices are the same:
-- 0xA1: Old protocol, 0x31 command, NO mic
-- 0xA2+: New protocol, 0x46 command, HAS mic
-
-### 3. Mic Detection
-
-The app uses database lookups, not dynamic detection:
-- `musicMic` UI tab = device has built-in mic
-- `music` UI tab = phone mic only
-- Check `wifi_device_panel.json` or `ble_devices.json` for `symp_mic_info` functions
-
-### 4. Legacy Products
-
-Some product IDs in documentation aren't in the current app database:
-- 0x04 (4), 0x1D (29), 0x25 (37), 0x3B (59), 0xA7 (167), 0xA9 (169)
-
-These may be deprecated or handled dynamically.
-
-### 5. BLE version (and firmware-gated behaviour) only comes from advertisements
-
-`LEDNetWFDevice._ble_version` is populated solely by `update_from_advertisement()`.
-It is not stored in the config entry and the constructor does not read the
-cached advertisement. Any capability that is gated on firmware (for example
-"use unified 0x3B colour on BLE v5+") is therefore `False` until the first
-advert is parsed.
-
-In practice this is fine: Home Assistant's `async_register_callback` replays
-the last known advertisement for the address as soon as the callback is
-registered (the `replay` argument defaults to on), so after a normal restart
-the version is known before any command is sent. The only gap is a cold boot
-where the device has not advertised yet when the entry loads. If that ever
-matters, the config flow already parses the manufacturer data
-(`config_flow.py`, `parse_manufacturer_data`), so `ble_version` could be
-persisted next to `product_id` and used to seed the device.
-
-### 6. The 0x3B "reserved" bytes are not the same across sub-commands
-
-Bytes 7-11 of a 0x3B command are delay/gradient on some sub-commands and
-redundant RGB on others, and the same colour sub-command (0xA1) differs
-between Symphony and the BLE v5 Ctrl_Mini_RGBW. See the "Bytes 7-11 by
-sub-command" table in `protocol_docs/05_basic_commands.md`. When in doubt
-send zeros.
-
-## Integration Development
-
-The Home Assistant integration is in `custom_components/lednetwf_ble/`.
-
-### Key Files
-
-| File | Purpose |
-|------|---------|
-| `const.py` | `DEVICES` dict maps product_id to capabilities |
-| `protocol.py` | Builds commands, parses responses |
-| `device.py` | `LEDNetWFDevice` class - connection, state |
-| `light.py` | Home Assistant `LightEntity` |
-
-### Adding Device Support
-
-1. Research the product ID in app database
-2. Determine command format (0x31 vs 0x46 vs special)
-3. Add entry to `DEVICES` dict in `const.py`
-4. If new command format needed, add to `protocol.py`
-5. Update documentation
-
-### Testing
-
-The user has physical devices:
-- IOTBT (Telink mesh) device with mic
-- Various other LED controllers
-
-## Useful Commands
-
-```bash
-# Search protocol docs
-grep -r "0x08\|product.*8" /home/will/source/lednetwf_ble/protocol_docs/
-
-# Find all mic-related code in app
-grep -ri "mic\|music" /home/will/source/jadx/projects/surplife/sources/sources/com/zengge/
-
-# List products with specific feature
-python3 -c "
-import json
-with open('/home/will/source/jadx/projects/surplife/assets/flutter_assets/packages/magichome2_home_data_provide/assets/ble_devices.json') as f:
-    data = json.load(f)
-for item in data:
-    funcs = [f['code'] for f in item.get('functions', [])]
-    if 'get_mic_info' in funcs:
-        print(item['productId'])
-"
-
-# Extract strings from LMDB database
-strings /home/will/source/jadx/projects/surplife/assets/flutter_assets/packages/briturn_core/assets/zg_device_db/data.mdb | head -100
-```
-
-## Communication Style
-
-When working with the user:
-- Be direct and technical
-- Verify claims against app database before confirming
-- Update documentation when errors are found
-- Provide specific file:line references
-- Show command byte formats in hex
-
-## Related Resources
-
-- Protocol docs: `protocol_docs/INDEX.md`
-- Device capabilities table: `protocol_docs/03_device_identification.md`
-- IOTBT/Telink protocol: `protocol_docs/12_iotbt_protocol.md`
-- Mic detection: `protocol_docs/17_device_configuration.md` (section: Feature Detection)
+- Be direct and technical. Give hex bytes and file:line references.
+- Work in feature branches. Do not commit to `main`.
+- Keep changes minimal.
+- In text for users (release notes, PR text, issue replies): short factual sentences, British English. When a behaviour depends on a condition, state the condition.

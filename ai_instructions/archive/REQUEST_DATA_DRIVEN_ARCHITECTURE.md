@@ -1,3 +1,5 @@
+> **Archived.** A design request from December 2025, written against the version 1 code base (per-model files under `models/`). Version 2 has no model files. The data-driven parts that were built are `capabilities.py`, `commands.py` and `data/*.json`. Kept for history only.
+
 # Request: Data-Driven Device Support Architecture
 
 **Date**: 7 December 2025

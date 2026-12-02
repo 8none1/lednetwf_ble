@@ -1,5 +1,14 @@
 # Findings: distinguishing IOTBT command-set variants (IOTBT812 vs IOTBT6BA segment lamp)
 
+> **Historical investigation log (June to November 2026).** Kept because the capture evidence and the
+> reasoning are referenced from code comments. Sections are in the order they were written, and later
+> sections correct earlier ones. For the current picture read
+> `protocol_docs/19_iotbt_families_and_routing.md`. Known to be superseded in this file:
+> "Telink" as the name of a protocol (the family is the vendor's curtain-light command set),
+> `0x80` as a "status byte", `led_version` / `mesh_address` as names for service data bytes 10 and
+> 8-9 (firmware version and product ID), and `E0 14` having "two conflicting meanings" (one command,
+> see doc 19). The task brief this file answers is in `archive/iotbt_variant_investigation.md`.
+
 Investigation of `iotbt_variant_investigation.md`. Sources used:
 - Decompiled Surplife app at `/home/will/source/jadx/projects/surplife/`
 - Our own protocol parser `custom_components/lednetwf_ble/protocol.py`
@@ -12,7 +21,7 @@ Investigation of `iotbt_variant_investigation.md`. Sources used:
 ## TL;DR
 
 - **The leading hypothesis is WRONG.** `ble_version` does NOT distinguish the two devices:
-  **both IOTBT6BA and IOTBT812 advertise `ble_version = 0x07`.** Do not gate on it.
+  **both IOTBT6BA and IOTBT812 advertise `ble_version = 0x07`.** Do not key on it.
 - The two devices differ only in service-data **bytes 8-13**. In our parser's terms
   (`parse_service_data`, the 14-byte branch, protocol.py:2210-2240) the class-level
   differences are **`led_version` (byte 10)** and **`mode` (byte 11)**:
@@ -78,7 +87,7 @@ All writes go to GATT handle `0x0003` and use the standard wrapped envelope
 already uses). Payloads below are the bytes *after* the 7-byte envelope. Every payload starts
 with the constant `0B`.
 
-### Power — opcode `0x3B` (matches `build_iotbt_segment...`/`build_color_command_0x3B` family)
+### Power - opcode `0x3B` (matches `build_iotbt_segment...`/`build_color_command_0x3B` family)
 ```
 0B 3B 24 00 00 00 00 00 00 00 32 00 00 91
    ^^ ^^                      ^^       ^^
@@ -87,7 +96,7 @@ with the constant `0B`.
 ```
 This is the command the owner confirmed works on **both** devices.
 
-### Colour — opcode `0xE1 0x03` per-segment HSV (matches `build_iotbt_segment_color_command`)
+### Colour - opcode `0xE1 0x03` per-segment HSV (matches `build_iotbt_segment_color_command`)
 ```
 0B E1 03 00 14 00 00 14  [A1 HH SS VV] x20
       ^^^^^ ^^                 ^^ ^^ ^^
@@ -97,7 +106,7 @@ This is the command the owner confirmed works on **both** devices.
 e.g. solid red-ish `A1 00 64 64` x20 (H=0, S=100, V=100); white `A1 00 00 64`;
 the count field (`00 14`) and the trailing `00 00 14` track the 20-segment payload.
 
-### Effect / scene — opcode `0xE1 0x01` palette (matches `build_iotbt_segment_effect_command`)
+### Effect / scene - opcode `0xE1 0x01` palette (matches `build_iotbt_segment_effect_command`)
 ```
 0B E1 01 00 64 <effid> 00 01 64 <speed> 00 A1 00 00 00 <n>  [A1 HH SS VV] x n
       ^^^^^ ^^ ^^       ^^             ^^                ^^
@@ -144,7 +153,7 @@ give the real templates in one session. (Owner has the app and the device.)
 The bug is that `is_iotbt_segment_from_manu_data` (protocol.py:2486) treats every non-Telink
 `0x5A**` device as a segment device, so IOTBT812 is wrongly sent `0xE1 03`/`0xE1 01`.
 
-1. **Narrow segment detection** to the confirmed-working profile. Gate the segment route on the
+1. **Narrow segment detection** to the confirmed-working profile. Make the segment route depend on the
    service-data identity, e.g. require `led_version >= some_threshold` and/or `mode == 0x0A`,
    using the values already parsed into `self._led_version` / `mode`. IOTBT6BA = `led_version
    0x1F`, `mode 0x0A`; IOTBT812 = `led_version 0x0E`, `mode 0x03`. This keeps 6BA on the segment
@@ -179,7 +188,7 @@ means making 812-class neither `is_iotbt_segment` nor `is_iotbt`, keyed on `led_
 Whether standard `0x3B` colour actually drives an 812 is **unproven** and still needs the HCI
 capture before we change anything. Until then: change nothing, 812 keeps working power.
 
-## IOTBT812 commands — DECODED from capture (pcap/surplife.pcapng, 2026-06-27)
+## IOTBT812 commands - DECODED from capture (pcap/surplife.pcapng, 2026-06-27)
 
 Owner captured the Surplife app driving IOTBT812 (MAC 08:65:F0:17:58:12). 125 GATT writes to
 handle 0x0003, standard `00 <seq> 80 00 00 <len> <len+1> 0a` envelope. Payloads (after envelope):
@@ -200,12 +209,12 @@ and colour. So the fix is **detection-only**: route 812-class to the standard IO
 
 This resolves the earlier "narrowing breaks power" caveat: `0x71` IS 812's correct power, so letting
 it fall to the `elif self.is_iotbt` (Telink) branch in `device.py:1279` is exactly right. (The
-`0x3B` power we currently send also happens to work — the device tolerates it — but `0xE1 0x03`
+`0x3B` power we currently send also happens to work - the device tolerates it - but `0xE1 0x03`
 colour does not, which is the actual breakage.)
 
 ### Recommended fix
 Narrow segment detection so only the 6BA-class profile routes to segment, keyed on
-**`led_version`** (6BA `0x1F` segment vs 812 `0x0E` Telink) — preferred over `mode` because
+**`led_version`** (6BA `0x1F` segment vs 812 `0x0E` Telink) - preferred over `mode` because
 led_version looks like a stable firmware attribute whereas `mode` may be operating state. Default
 the rest of the `0x5A**` family to Telink. CAVEAT: this is a 2-device heuristic; the exact
 threshold is unconfirmed. More captures from other segment/Telink units would let us set it
@@ -244,7 +253,7 @@ properly.
 
 Owner updated IOTBT812's firmware via the Surplife app and re-captured the same actions.
 
-**Protocol opcodes UNCHANGED** — still Telink: `0x71` power, `0xE2` colour, `0xE0 0x02` effects,
+**Protocol opcodes UNCHANGED** - still Telink: `0x71` power, `0xE2` colour, `0xE0 0x02` effects,
 `0xE1 0x0A` IC type (now 5 types; new "Common RGBW" = `E1 0A 01 05 02`). Our command builders
 remain correct for the payloads.
 
@@ -264,7 +273,7 @@ remain correct for the payloads.
 
    **ADDENDUM 31 August 2026: `led_version` is mislabelled. Byte 10 is the firmware
    version.** That is why it "shifted": a firmware update is exactly what changes a firmware
-   version byte. 0x0E -> 0x1D is 14 -> 29, and the app's own gates talk in those terms
+   version byte. 0x0E -> 0x1D is 14 -> 29, and the app's own version checks talk in those terms
    (`deviceMinVer: 10`, "firmware >= 11"). An LED *hardware* version would not move.
 
    The 14-byte service data appears to be the standard 16-byte ZengGe layout with the 2-byte
@@ -327,7 +336,7 @@ remain correct for the payloads.
    Example power: PRE `0004800000 02 03 0a 7124` vs POST `0104800000 02 00 03 0a 7124`.
 
    `wrap_command` only emits the v0 (8-byte) header, so a ble_version-8 device will likely reject
-   ALL writes (incl. power). This is NOT IOTBT-specific — it affects any LEDnetWF device whose
+   ALL writes (incl. power). This is NOT IOTBT-specific - it affects any LEDnetWF device whose
    firmware reaches ble_version 8. **wrap_command should branch on advertised ble_version
    (>=8 → v1 framing).** Likely higher priority than the Telink/segment split.
 

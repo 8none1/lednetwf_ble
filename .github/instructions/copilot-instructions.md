@@ -36,24 +36,26 @@ custom_components/lednetwf_ble/
 
 ## Protocol Reference
 
+The protocol is documented in `protocol_docs/` (start at `INDEX.md`). Summary:
+
 ### Device Discovery
-- **Name filter**: Accept `LEDnetWF*`, `IOTWF*`, `IOTB*`
-- **Company ID**: Must be in range 0x5A00-0x5AFF (23040-23295)
-- **Payload length**: Must be exactly 27 bytes (Format B)
-- **Product ID**: Bytes 8-9 of payload (big-endian)
+- **Name filter**: accept `LEDnetWF*`, `IOTWF*`, `IOTB*`
+- **Product ID**: manufacturer data bytes 8-9 when the advert has no service data; service data bytes 8-9 when service data is present (manufacturer data is then state only)
+- Devices named `IOTBT*` resolve capabilities as product `0x00`; the advertised product ID selects one of four command families (`protocol_docs/19_iotbt_families_and_routing.md`)
 
 ### Command Formats
-- **0x3B**: Modern power/color commands (BLE version >= 5)
-- **0x31**: Legacy color command with RGB+WW+CW
-- **0x61**: Simple effects (IDs 37-56)
-- **0x38**: Symphony effects (scene 1-44, build 100-399)
-- **0x62**: LED settings (count, IC type, color order)
-- **0x81**: State query/response
+- **0x3B**: power, colour (`A1`), white (`B1`), brightness (`01`). Bytes 7-9 are a fade time, never RGB
+- **0x31**: colour and white for SIMPLE devices
+- **0x61 / 0x38**: SIMPLE effects (IDs 37-56), inverted 1-31 speed
+- **0x42 / 0x41**: Symphony numbered effects and static two-colour effects
+- **0xE0, 0xE1, 0xEC**: IOTBT families (no checksum)
+- **0x62 / 0x63**: LED settings write / query
+- **0x81, 0xEA 0x81**: state query and reply
 
 ### Transport Layer
-All commands wrapped with 8-byte header:
+All commands are wrapped with an 8-byte header:
 ```
-[0x00, seq, 0x80, payload_len, 0x00, cmd_family, 0x00, 0x00] + payload
+[0x00, seq, 0x80, 0x00, len_hi, len_lo, len + 1, cmdId] + payload
 ```
 
 ## Capability Detection
@@ -96,16 +98,18 @@ For unknown product IDs:
 
 | Document | Content |
 |----------|---------|
-| `02_ble_scanning_device_discovery.md` | Device name filters, scan config |
-| `03_manufacturer_data_parsing.md` | Format A/B parsing, field offsets |
-| `04_device_identification_capabilities.md` | Product ID mapping, probing methods |
-| `06_transport_layer_protocol.md` | 8-byte header format, wrapping |
-| `07_control_commands.md` | Power, color, white, effect commands |
-| `08_state_query_response_parsing.md` | 0x81 response format |
-| `09_effects_addressable_led_support.md` | LED settings, effect types |
+| `protocol_docs/INDEX.md` | Index, key concepts, open items |
+| `02_manufacturer_data.md` | Advertisement formats |
+| `04_connection_transport.md` | 8-byte header, cmdId |
+| `05_basic_commands.md` | Power, colour, white, brightness |
+| `06_effect_commands.md` | Effect commands and speed scales |
+| `08_state_query_response_parsing.md` | `81` and `EA 81` state frames |
+| `19_iotbt_families_and_routing.md` | IOTBT families and product routing |
+| `20_scene_and_music_commands.md` | Scene and music payloads |
 
 ## Testing
 
+- Run `python3 -m pytest tests -q`
 - Test with actual hardware when possible
 - Request debug logs from users for new device variants
 - Verify capability probing works for unknown product IDs

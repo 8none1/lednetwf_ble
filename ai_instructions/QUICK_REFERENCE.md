@@ -1,5 +1,7 @@
 # Quick Reference: Product IDs and Commands
 
+**Updated**: 2 December 2026. Full detail and evidence: `protocol_docs/INDEX.md`.
+
 ## Product ID Quick Lookup
 
 ### Simple RGB Controllers (0x31 command)
@@ -31,17 +33,19 @@
 
 ### Symphony Controllers
 
-| ID | Hex | Name | Cmd | Has Mic | Notes |
+"App colour cmd" is the vendor app's template. The integration sends `3B A1` colour and `42` effects to all of these (see the open items in `protocol_docs/05_basic_commands.md`).
+
+| ID | Hex | Name | App colour cmd | Mic in integration | Notes |
 |----|-----|------|-----|---------|-------|
-| 161 | 0xA1 | Symphony (old) | 0x31 | **NO** | Only Symphony without mic |
-| 162 | 0xA2 | Symphony_new | 0x46 | Yes | |
-| 163 | 0xA3 | Symphony_new | 0x46 | Yes | |
-| 164 | 0xA4 | Symphony_new | 0x46 | Yes | symp_mic_info |
-| 166 | 0xA6 | Symphony_new | 0x46 | Yes | |
-| 170 | 0xAA | Symphony_Line | 0x46 | Yes | musicMic UI |
-| 171 | 0xAB | Symphony_Line | 0x46 | Yes | musicMic UI |
-| 172 | 0xAC | Symphony_Curtain | 0x46 | Yes | musicMic UI |
-| 173 | 0xAD | Symphony_Curtain | 0x46 | Yes | musicMic UI |
+| 161 | 0xA1 | Symphony (old) | `31 R G B 00 00 0F` | No | App also uses `71` power and `61` effects 100-400 |
+| 162 | 0xA2 | Symphony_new | `46 R G B 00 00 cks` | Yes | |
+| 163 | 0xA3 | Symphony_new | `3B A1` (`colour_data_v2`) | Yes | |
+| 164 | 0xA4 | Symphony_new | `3B A1` | No | JSON lists `symp_mic_info`; unresolved |
+| 166 | 0xA6 | Symphony_new | `3B A1` | Yes | |
+| 170 | 0xAA | Symphony_Line | `E1 03` in the app (`symphonyE1`) | No | App: device mic via `E1 05`. Named `IOTBT`: segment family |
+| 171 | 0xAB | Symphony_Line | `E1 03` in the app | No | As 170 |
+| 172 | 0xAC | Symphony_Curtain | curtain launcher | No | |
+| 173 | 0xAD | Symphony_Curtain | curtain launcher | No | Named `IOTBT`: segment family (issue #83) |
 
 ### CCT Only
 
@@ -61,35 +65,32 @@
 | 33 | 0x21 | Bulb_Dim |
 | 65 | 0x41 | Ctrl_Dim |
 
-### IOTBT / Telink Mesh
+### IOTBT devices
 
-| ID | Hex | Company ID | Notes |
-|----|-----|------------|-------|
-| 0 | 0x00 | 0x1102 | Telink BLE Mesh |
-| 0 | 0x00 | 0x5A00-0x5AFF | Same product_id, **four** different command families |
+`IOTBT` is a Bluetooth name prefix, not a product. Capabilities resolve as product `0x00`; the advertised product ID (service data bytes 8-9, or `EA 81` bytes 3-4) selects the family. `0x80` is not an IOTBT product ID or status byte, and none of this is Telink mesh. Some older devices advertise under Telink's company ID `0x1102`; that says nothing about the command set.
 
-`product_id = 0x00` is not one device type. Known families, all advertising the
-same product ID:
+Known families:
 
-| Family | Power | Colour | Effects |
-|--------|-------|--------|---------|
-| "Telink" = vendor curtain-light set (e.g. IOTBT812) | `0x71` | `E2 0B <hue> <0xE0\|lvl>` | `E0 02` |
-| Segment (e.g. IOTBT6BA) | `0x3B` | `E1 03` + `A1` blocks | `E1 01` |
-| v3 wrapper (ZJ-BBLA-RGBWW, PR #101) | `0x71` | `E0 01 00 A1 ...` | unknown |
-| E0 01 string lights (products 0xC5, 0x64, 0xFD) | `E0 01 00 23/24` | `E0 01 00 C1 ...` (5-byte HSV+W) | `E1 21` |
+| Family | Power | Colour | Effects | Music |
+|--------|-------|--------|---------|-------|
+| "telink" = vendor curtain-light set (product 194: IOTBT812) | `71 23/24` | `E2 0B <hue> <0xE0\|lvl>` | `E0 02`, 12 (17 on 194) | `E1 05`, 8 modes |
+| Segment (products 121, 170, 173 and the `symphonyTabBarsPage` group) | `3B 23/24` | `E1 03` + `A1` entries | `E1 01`, 77 scenes | `E1 05`, 26 modes |
+| v3 (product 62: ZJ-BBLA-RGBWW, PR #101) | `71 23/24` | `E0 01 00 A1 ...` | `E0 02` (unconfirmed) | `E1 05`, 8 modes |
+| E0 01 string lights (products 100, 197, 253 and the voice-control page group) | `E0 01 00 23/24` | `E0 01 00 C1 ...` | `E1 21`, 82 scenes | `EC 03`, 9 modes (not on 87, 88, 100, 195) |
 
-E0 01 family members (`const.IOTBT_E0_PRODUCT_IDS`), chosen by advertised product ID:
+E0 01 family members confirmed on hardware (`const.IOTBT_E0_PRODUCT_IDS` holds 29 IDs in all; the rest come from the app's launcher tables):
 
 | Product | Device | Status |
 |---------|--------|--------|
 | 197 (0xC5) | Minetom / Aurelux string lights, also Surplife-app string lights (#126) | Confirmed on firmware 0x08 (flags2 0x2A) and firmware 43 (flags2 0x07) |
 | 100 (0x64) | Surplife-app Christmas string lights (PR #129) | Confirmed by direct writes |
-| 253 (0xFD) | Surplife Christmas tree star, IOTBTAF1 (#130) | Confirmed on 2.0.1-beta27 (power, colour, brightness, 27 of 42 scenes). Scenes with fx >= 0x19 hidden since beta28 |
+| 253 (0xFD) | Surplife Christmas tree star, IOTBTAF1 (#130) | Confirmed on 2.0.1-beta27 (power, colour, brightness, 27 of 42 scenes). Scenes with fx above 0x16 hidden since beta28 |
+| 134 (0x86) | Dazzle Bright Christmas tree, IOTBT549 (#137) | On test. Moved from v3 in beta33 |
 
 Detection order: a manual `CONF_IOTBT_PROTOCOL` override (`telink` / `segment` / `v3`)
 wins, then the advertised product ID lists (`IOTBT_E0_PRODUCT_IDS`,
 `IOTBT_V3_PRODUCT_IDS`, `IOTBT_SEGMENT_PRODUCT_IDS`), then the heuristic on
-service-data `flags2` bit `0x08`. See `iotbt_variant_findings.md`.
+service-data `flags2` bit `0x08`. See `protocol_docs/19_iotbt_families_and_routing.md`.
 
 Signs that an unknown IOTBT device belongs to the E0 01 family: `E0 02` effects are
 ignored with no state reply, `E0 01 00 A1 ...` colour works under the `v3` override,
@@ -118,16 +119,18 @@ are usually absent from bug-report logs because a connected device stops adverti
 31 {R} {G} {B} 00 00 F0 0F [checksum]
 ```
 
-### 0x46 Symphony New Command
+### 0x3B colour (v2)
 
 ```
-46 {R} {G} {B} 00 00 [checksum?]
+3B A1 {hs_hi} {hs_lo} {V} 00 00 {fade x3, 10 ms units} 00 00 [checksum]
 ```
 
-### 0xE1 IOTBT Music Command
+Bytes 7-9 are a fade time, never RGB.
+
+### 0xE1 0x05 IOTBT music command
 
 ```
-E1 05 [effect_id] [brightness] [sensitivity] ... (46 bytes total)
+E1 05 01 {brightness} {musicType 1-26} 00 00 {sensitivity} 00 x17 A1 00 00 00 06 {6 x A1 hs_hi hs_lo V}   (54 bytes)
 ```
 
 ### 0xE0 "v3" Command Wrapper
@@ -140,7 +143,7 @@ E0 {sub} {preview} {v2 payload}     # no checksum on any E0 command
 `switch_led_v3` = `e001{preview}` + the entire `switch_led_v2` form proves it.
 Our "IOTBT effect" command `E0 02 00 {id} {speed} {bright}` is really the app's
 generic `scene_data_v3`. Full table in
-`protocol_docs/17_device_configuration.md`.
+`protocol_docs/19_iotbt_families_and_routing.md`.
 
 ### Packed hue+sat (0x3B colour, and everything derived from it)
 
@@ -159,30 +162,32 @@ palette entry.
 ## State Response Parsing
 
 ```
-81 [product_id] [power] [mode] [sub_mode] [brightness] [R] [G] [B] ...
+81 [product_id] [power] [mode_type] [sub_mode] [value1] [R] [G] [B] [WW] [version] [CW] [colour type] [checksum]
+EA 81 xx [product_id hi lo] [version] [power] [mode] [mode value] [speed] [colour type] [hs_hi hs_lo] [V] [cct] [cctV] [family tail]
 
 power: 0x23=ON, 0x24=OFF
-mode: 0x61=color/white, 0x25=effect
 ```
+
+Query: `81 8A 8B 96` or `EA 81 8A 8B`. Detail: `protocol_docs/08_state_query_response_parsing.md`.
 
 ## BLE Advertisement Company IDs
 
 | Company ID | Format | Devices |
 |------------|--------|---------|
 | 0x5A00-0x5AFF | ZengGe | Most LED controllers |
-| 0x1102 | Telink | IOTBT mesh devices |
+| 0x1102 | Telink company ID | Some older IOTBT devices |
 
 ## Mic Detection
 
 ```python
-# Devices with built-in mic (verified from app database)
-SIMPLE_MIC = {0x08, 0x48}
-SYMPHONY_MIC = {0xA2, 0xA3, 0xA4, 0xA6}
-SYMPHONY_LINE_MIC = {0xAA, 0xAB, 0xAC, 0xAD}
-
-# NO mic despite being Symphony
-NO_MIC = {0xA1}
+# has_builtin_mic in PRODUCT_CAPABILITIES
+SIMPLE_MIC = {0x08, 0x3C, 0x48}                   # 73 <on> <sens> 0F cks
+SYMPHONY_MIC = {0xA2, 0xA3, 0xA6, 0xA7, 0xA9}     # 13-byte 73
+# Not flagged: 0xA1, 0xA4, 0xAA-0xAD
+# IOTBT families use music effects (E1 05 / EC 03), not "Sound Reactive"
 ```
+
+Sensitivity is 0-100 on the wire and is not inverted.
 
 ## File Paths
 
@@ -192,6 +197,9 @@ NO_MIC = {0xA1}
 
 # Integration code
 /home/will/source/lednetwf_ble/custom_components/lednetwf_ble/
+
+# Decompiled Flutter app (blutter asm, analysis reports, tools)
+/home/will/source/jadx/projects/dazzlebright/
 
 # Decompiled app - Java sources
 /home/will/source/jadx/projects/surplife/sources/sources/com/zengge/

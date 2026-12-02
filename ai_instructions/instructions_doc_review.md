@@ -180,6 +180,8 @@ diff /tmp/actual /tmp/indexed
 | Symphony query formats | 16_query_formats_0x63_vs_0x44.md |
 | Device config (color order, LED count) | 17_device_configuration.md |
 | Sound reactive / mic mode | 18_sound_reactive_music_mode.md |
+| IOTBT families, product routing, `E0` commands | 19_iotbt_families_and_routing.md |
+| Scene and music payloads (`E1 21`, `E1 01`, `E1 05`, `EC 03`) | 20_scene_and_music_commands.md |
 
 ---
 
@@ -221,3 +223,7 @@ Example: INDEX says doc 02 covers "27 bytes" but doc now covers multiple formats
 - [ ] INDEX.md version/date/descriptions updated
 - [ ] Final line count verified (should be lower)
 - [ ] No broken links remain
+- [ ] Every byte layout checked against the code (`protocol.py`) and labelled confirmed or inferred
+- [ ] Effect counts checked against `const.py` (regenerate the tables in doc 07 rather than editing by hand)
+- [ ] No "IOTBT = 0x80" or "Telink mesh" claims reintroduced
+- [ ] Superseded notes moved to `archive/` with a note at the top, not left in place
