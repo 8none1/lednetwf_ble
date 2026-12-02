@@ -73,7 +73,7 @@ same product ID:
 
 | Family | Power | Colour | Effects |
 |--------|-------|--------|---------|
-| Telink (e.g. IOTBT812) | `0x71` | `E2 0B <hue> <0xE0\|lvl>` | `E0 02` |
+| "Telink" = vendor curtain-light set (e.g. IOTBT812) | `0x71` | `E2 0B <hue> <0xE0\|lvl>` | `E0 02` |
 | Segment (e.g. IOTBT6BA) | `0x3B` | `E1 03` + `A1` blocks | `E1 01` |
 | v3 wrapper (ZJ-BBLA-RGBWW, PR #101) | `0x71` | `E0 01 00 A1 ...` | unknown |
 | E0 01 string lights (products 0xC5, 0x64, 0xFD) | `E0 01 00 23/24` | `E0 01 00 C1 ...` (5-byte HSV+W) | `E1 21` |

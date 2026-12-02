@@ -20,6 +20,21 @@ CONF_DEFAULT_TRANSITION: Final = "default_transition"
 
 # IOTBT protocol override choices (for the 0x5A00 family where Telink vs segment
 # cannot be auto-detected reliably across firmware versions).
+#
+# Naming note: the family called "Telink" throughout this integration (power
+# 0x71, colour 0xE2 0x0B <hue> <bri>, effects 0xE0 0x02) is not a Telink mesh
+# protocol. The decompiled vendor app (Dazzle Bright build) shows it is the
+# curtain-light command set: protocol curtainLightE2 for colour
+# (magichome2_send_command/src/curtain_light/builder.dart:6952-6979,
+# buildHEXColorFulSingleColorCmd, bytes E2 0B) plus common2_0 for the 0xE0 0x02
+# scenes (scene_data_v3). The "telink" name is kept for the override value and
+# the constants because users already have it stored in their options.
+#
+# How the app picks a command family: findLauncher walks _allLauncherList and
+# opens the page of the first launcher whose match list holds the device's
+# (transport, product ID) pair (magichome2_control_page/framework/launcher/
+# launcher_all.dart:104-162, list order at :174-882). The product-ID sets below
+# mirror those launcher match lists, "BLE" matches only.
 IOTBT_PROTOCOL_AUTO: Final = "auto"
 IOTBT_PROTOCOL_TELINK: Final = "telink"
 IOTBT_PROTOCOL_SEGMENT: Final = "segment"
@@ -55,7 +70,30 @@ IOTBT_V3_PRODUCT_IDS: Final = frozenset({62, 134})
 # flags2 = 0x0D, service data under UUID 0x5A02. Vendor capture shows E1 03
 # colour and E1 01 scenes; the 'segment' override is confirmed working. Listed
 # for the same reason as 173.
-IOTBT_SEGMENT_PRODUCT_IDS: Final = frozenset({121, 170, 173})
+#
+# The rest of the set is the vendor app's symphonyTabBarsPage group: every
+# product LightStripLauncher matches for BLE
+# (magichome2_control_page/framework/launcher/launcher_light_strip.dart:11-1676,
+# page name at :1710-1713), which is the page 121 and 170 open. Not confirmed on
+# hardware. Only a device with flags2 bit 0x08 clear changes behaviour, because
+# one with the bit set already resolved to segment.
+# In the app's product database (protocol symphonyE1, panel symphony_line,
+# functions static_colorful_hc3 + custom_data_hc3): 83, 86, 101, 103, 104, 105,
+# 106, 107, 110, 119, 133, 171, 175, 181, 183, 184, 188, 193.
+# Named by the launcher only (no database row): 182, 242, 243, 520, 530, 533,
+# 539, 556, 558, 559, 560, 563, 578, 602, 604, 609.
+# Left out on purpose: 174 (same launcher, but declares curtainLightE2) and 605
+# (CurtainLightLauncher matches it first). 173 is a curtain-launcher product and
+# is listed from its capture alone.
+IOTBT_SEGMENT_PRODUCT_IDS: Final = frozenset({
+    # Confirmed on hardware
+    121, 170, 173,
+    # symphonyTabBarsPage, in the app database
+    83, 86, 101, 103, 104, 105, 106, 107, 110, 119, 133, 171, 175, 181, 183, 184,
+    188, 193,
+    # symphonyTabBarsPage, launcher only
+    182, 242, 243, 520, 530, 533, 539, 556, 558, 559, 560, 563, 578, 602, 604, 609,
+})
 
 # Segment products with a fixed warm-white channel driven by 0xE0 0x01 0x00 0xB1
 # (brightness only, no colour temperature). Issue #114 capture; 173 is not
@@ -72,7 +110,36 @@ IOTBT_SEGMENT_WHITE_PRODUCT_IDS: Final = frozenset({170})
 # E0 01 power/colour and E1 21 scenes confirmed by direct writes with EA 81 readback.
 # Product 253 (0xFD): Surplife Christmas tree star (IOTBTAF1), issue #130. Power,
 # colour, brightness and 27 of the 42 E1 21 scenes confirmed by a user on beta27.
-IOTBT_E0_PRODUCT_IDS: Final = frozenset({100, 197, 253})
+#
+# The rest of the set is the vendor app's voice-control page group, the pages the
+# three confirmed products open. Not confirmed on hardware. Source: the BLE
+# matches in magichome2_control_page/framework/launcher/:
+#   launcher_voice_control.dart:11-121 (voiceControlPage, name at :172-175):
+#     87, 88, 195, alongside 100.
+#   launcher_voice_control_ii.dart:11-892 (voiceControlIIPage, name at :923-926):
+#     132, 203, 224, 231, 232, alongside 197; and launcher only (no database
+#     row): 245, 252, 257, 519, 527, 528, 541, 552, 553, 554, 557, 576, 577, 579,
+#     580, 586.
+#   launcher_voice_control_symphony.dart:11-69 (voiceControlSymphonyPage, name at
+#     :108-111): 514 (launcher only), alongside 253.
+# The eight database-backed products declare symphonyE4 + custom_68code with
+# state protocol wifibleCarrierWaveSymphony, the same as 100 and 197.
+# Left out on purpose: 134 (same launcher as 197, but listed as v3 above from
+# issue #137 until its retest settles which family it needs), and 223, 2456,
+# 594, 595, 624, 636, whose membership is inferred rather than read from one of
+# these three launchers.
+IOTBT_E0_PRODUCT_IDS: Final = frozenset({
+    # Confirmed on hardware
+    100, 197, 253,
+    # voiceControlPage
+    87, 88, 195,
+    # voiceControlIIPage, in the app database
+    132, 203, 224, 231, 232,
+    # voiceControlIIPage, launcher only
+    245, 252, 257, 519, 527, 528, 541, 552, 553, 554, 557, 576, 577, 579, 580, 586,
+    # voiceControlSymphonyPage, launcher only
+    514,
+})
 
 # E1 21 scenes (keys of IOTBT_E0_EFFECTS) that a product does not run, hidden from
 # its effect list. Product 253: the 15 scenes reported as not working on beta27
@@ -183,7 +250,7 @@ class EffectType(IntEnum):
     SIMPLE = 1              # 0x61 command, effects 37-56
     SYMPHONY = 2            # 0x38 command WITH checksum (5 bytes)
     ADDRESSABLE_0x53 = 3    # 0x38 command NO checksum (4 bytes), brightness in byte 3
-    IOTBT = 4               # 0xE0 0x02 command, effects 1-12 (Telink BLE Mesh based)
+    IOTBT = 4               # 0xE0 0x02 command, effects 1-12 (vendor curtain-light set, "telink" override)
     IOTBT_SEGMENT = 5       # 0xE1 0x01 command, segment-based with palette (newer IOTBT)
     IOTBT_E0 = 6            # 0xE1 0x21 scenes (Minetom string lights, product 197)
 
@@ -460,7 +527,7 @@ ADDRESSABLE_0x53_EFFECTS: Final = {
 
 # IOTBT effects (0xE0 0x02 command) - IDs 1-12
 # Source: protocol_docs/17_device_configuration.md - Effect Command (0xE0 0x02)
-# IOTBT devices (product_id=0x00/0x80 with Telink BLE Mesh) have 12 effects
+# IOTBT devices (product_id=0x00/0x80, vendor curtain-light set) have 12 effects
 IOTBT_EFFECTS: Final = {
     1: "Effect 1",
     2: "Effect 2",
@@ -476,7 +543,7 @@ IOTBT_EFFECTS: Final = {
     12: "Effect 12",
 }
 
-# Number of 0xE0 0x02 effects offered for IOTBT (Telink-style) devices.
+# Number of 0xE0 0x02 effects offered for IOTBT (curtain-light set, "telink") devices.
 IOTBT_DEFAULT_EFFECT_COUNT: Final = 12
 
 # Real product IDs (advertisement bytes 8-9, see parse_service_data) whose 0xE0 0x02
@@ -702,7 +769,8 @@ PRODUCT_CAPABILITIES: Final = {
     41:  {"name": "MirrorLight", "has_rgb": True, "has_ww": True, "has_cw": True, "effect_type": EffectType.SIMPLE},
     209: {"name": "Digital_Light", "has_rgb": True, "has_ww": False, "has_cw": False, "effect_type": EffectType.SYMPHONY, "has_segments": True},
 
-    # IOTBT devices (Telink BLE Mesh based)
+    # IOTBT devices (default family: the vendor curtain-light command set, which
+    # this integration calls "telink"; see the naming note at IOTBT_PROTOCOL_AUTO)
     # Source: protocol_docs/17_device_configuration.md - IOTBT Command Reference
     # Uses different protocol: 0x71 power, 0xE2 hue-based color, 0xE0 0x02 effects, 0xE1 0x05 music
     0:   {"name": "IOTBT_Device", "has_rgb": True, "has_ww": False, "has_cw": False, "effect_type": EffectType.IOTBT, "is_iotbt": True, "has_builtin_mic": True, "mic_cmd_format": "iotbt"},

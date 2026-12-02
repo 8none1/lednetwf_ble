@@ -628,15 +628,18 @@ class LEDNetWFDevice:
 
     @property
     def is_iotbt(self) -> bool:
-        """Return True if device is an IOTBT device (Telink BLE Mesh based).
+        """Return True if device is an IOTBT device (name "IOTBT*", product 0x00).
 
-        IOTBT devices use a different protocol:
+        IOTBT devices default to the command set this integration calls
+        "telink", which is the vendor app's curtain-light set (curtainLightE2 +
+        common2_0), not a Telink mesh protocol:
         - Power: 0x71 command (no checksum)
         - Color: 0xE2 command with hue-based color (not RGB)
         - Effect: 0xE0 0x02 command with 12 effects
         - State query: 0xEA 0x81 format (firmware >= 11)
 
-        Source: protocol_docs/17_device_configuration.md - IOTBT Command Reference
+        Source: protocol_docs/17_device_configuration.md - IOTBT Command Reference;
+        naming note at const.IOTBT_PROTOCOL_AUTO.
         """
         # Check capabilities for is_iotbt flag (product_id=0x00 has is_iotbt=True)
         # Also check product_id directly for backwards compatibility
@@ -647,8 +650,8 @@ class LEDNetWFDevice:
         """Return True if device is an IOTBT segment-based variant.
 
         Segment-based IOTBT devices (detected by 0x5A00 service UUID) use
-        different commands than standard Telink-based IOTBT:
-        - Power: 0x3B command (standard LEDnetWF, NOT 0x71 Telink)
+        different commands than the default "telink" (vendor curtain-light) set:
+        - Power: 0x3B command (standard LEDnetWF, NOT the curtain-light 0x71)
         - Color: 0xE1 0x03 command with segment-based HSB (NOT 0xE2)
         - Effect: 0xE1 0x01 command with palette (NOT 0xE0 0x02)
         - State query: Still uses 0xEA 0x81 format
@@ -656,7 +659,7 @@ class LEDNetWFDevice:
         Source: User protocol capture (Dec 2025) - IOTBT65C device
 
         The 0x5A00 IOTBT family contains BOTH segment devices (0xE1 0x03 colour)
-        and Telink devices (0xE2 colour) that advertise almost identically, so the
+        and "telink" devices (0xE2 colour) that advertise almost identically, so the
         auto-detection (service-data flags2) can be wrong. A manual protocol
         override takes precedence when set.
         """
