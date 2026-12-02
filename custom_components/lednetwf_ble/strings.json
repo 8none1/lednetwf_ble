@@ -12,7 +12,7 @@
         "title": "Add Device",
         "description": "Found device **{name}**\n\n- Address: `{address}`\n- Product ID: `{product_id}`\n- Firmware: `{fw_version}`\n\nWould you like to test the connection by flashing the light?",
         "data": {
-          "test_device": "Test device (flash colors)"
+          "test_device": "Test device (flash colours)"
         }
       },
       "options": {
@@ -20,15 +20,15 @@
         "description": "Configure options for **{name}**. Total LEDs: {total_leds}",
         "data": {
           "disconnect_delay": "Disconnect delay (seconds, 0 = stay connected)",
-          "led_count": "LEDs per segment",
+          "led_count": "Number of LEDs (per segment, on devices with segments)",
           "segments": "Number of segments",
           "led_type": "LED chip type",
-          "color_order": "Color order"
+          "color_order": "Colour order"
         }
       }
     },
     "error": {
-      "cannot_connect": "The Home Assistant server wasn't able to establish a reliable connection to your device. Ensure it is powered on and in range, then try again.",
+      "cannot_connect": "Could not connect to the device. Make sure the light is powered on and in range, then try again.",
       "unknown": "An unexpected error occurred."
     },
     "abort": {
@@ -45,12 +45,18 @@
         "description": "Total LEDs: {total_leds}",
         "data": {
           "disconnect_delay": "Disconnect delay (seconds, 0 = stay connected)",
-          "led_count": "LEDs per segment",
+          "led_count": "Number of LEDs (per segment, on devices with segments)",
           "segments": "Number of segments",
           "led_type": "LED chip type",
-          "color_order": "Color order",
-          "iotbt_protocol": "IOTBT protocol (auto / telink / segment / v3)",
-          "default_transition": "Default fade time when none is given (seconds; blank keeps the device default)"
+          "color_order": "Colour order",
+          "iotbt_protocol": "IOTBT protocol",
+          "default_transition": "Default fade time (seconds)"
+        },
+        "data_description": {
+          "disconnect_delay": "How long the Bluetooth connection stays open after the last command. 0 keeps the light connected all the time, which uses one connection slot and stops the vendor app connecting.",
+          "led_count": "LED settings are written to the light only when one of the LED fields is changed.",
+          "iotbt_protocol": "Leave on auto unless colour or effects do not work. telink is the vendor's curtain-light command set (single-hue colour, numbered effects). segment is for lamps and addressable strips (named scenes). v3 is for bulbs and mood lights.",
+          "default_transition": "Used when a command gives no transition. Leave blank to keep the light's own default."
         }
       }
     }
