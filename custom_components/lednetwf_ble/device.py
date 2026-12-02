@@ -1617,9 +1617,17 @@ class LEDNetWFDevice:
                 # - speed_byte is 1-31 (1=slow, 31=fast)
                 brightness_pct = result["r"] if result["r"] > 0 else 100
                 self._brightness = int(brightness_pct * 255 / 100)
-                # Convert speed: value1 = speed_byte × 3, speed_byte is 1-31 (1=slow, 31=fast)
                 raw_value1 = result["value1"]
-                if raw_value1 > 0:
+                if raw_value1 > 0 and not self.uses_symp_scene:
+                    # The 0x42 products echo the speed they were sent: byte 5 is
+                    # the same 1-100 percent as the 42 <id> <speed> <bright>
+                    # command. Seen on 0xA3, 2 Dec 2026: sent 0x32, 0x5A, 0x0A
+                    # and the replies carried 0x32, 0x5A, 0x0A. The old
+                    # "speed_byte x 3" decode turned 90 into 96 and 10 into 6.
+                    self._effect_speed = max(1, min(100, raw_value1))
+                elif raw_value1 > 0:
+                    # 0xA1 (61 effects): scale unconfirmed, keep the old decode.
+                    # value1 = speed_byte x 3, speed_byte is 1-31 (1=slow, 31=fast)
                     speed_byte = raw_value1 // 3
                     # Clamp to valid range 1-31
                     speed_byte = max(1, min(31, speed_byte))
