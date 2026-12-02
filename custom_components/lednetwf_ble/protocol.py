@@ -1583,40 +1583,6 @@ def build_effect_command_0x53(effect_id: int, speed: int = 50, brightness: int =
     return wrap_command(raw_cmd, cmd_family=0x0b)
 
 
-def build_effect_command_0x38(effect_id: int, speed: int = 50, brightness: int = 100) -> bytearray:
-    """
-    Build Symphony effect command (0x38) WITH checksum.
-
-    Used for Symphony devices (product IDs 0xA1-0xA9, 0x08).
-    Scene effects: IDs 1-44
-
-    Format: [0x38, effect_id, speed_byte, brightness, checksum]
-
-    IMPORTANT:
-    - brightness must be 1-100 (0 = power off!)
-    - speed uses 1-31 scale where 1=slowest, 31=fastest (NOT inverted)
-    """
-    # Validate effect ID (Scene effects are 1-44)
-    effect_id = max(1, min(44, effect_id))
-
-    # Convert speed from 0-100 to 1-31 scale (1=slowest, 31=fastest)
-    # Formula: speed_byte = 1 + round(speed_percent * 30 / 100)
-    speed_byte = 1 + round(speed * 30 / 100)
-    speed_byte = max(1, min(31, speed_byte))
-
-    # Ensure brightness is at least 1 (0 = power off!)
-    brightness = max(1, min(100, brightness))
-
-    raw_cmd = bytearray([
-        0x38,
-        effect_id & 0xFF,
-        speed_byte & 0xFF,
-        brightness & 0xFF,
-    ])
-    raw_cmd.append(calculate_checksum(raw_cmd))
-    return wrap_command(raw_cmd, cmd_family=0x0b)
-
-
 def build_effect_command_0x61(effect_id: int, speed: int = 16, persist: bool = False) -> bytearray:
     """
     Build legacy effect command (0x61).
@@ -1735,6 +1701,14 @@ def build_effect_command_0x38(
     command format WITH brightness, unlike the 0x61 format.
 
     Source: User's working implementation for 0x54 devices
+
+    Also the fallback for SYMPHONY products with neither has_ic_config nor
+    has_bg_color (0xD1, and products not in PRODUCT_CAPABILITIES). This file
+    used to hold a second function of the same name above this one (speed
+    1-31 not inverted, IDs limited to 1-44). Python kept only this definition,
+    so that one never ran in any 2.x release and was removed. The fallback
+    bytes are unchanged; which speed direction 0xD1 wants is not known (no
+    capture, and the product is not in the app's database).
 
     Format (5 bytes): [0x38, effect_id, speed, brightness, checksum]
 
@@ -1884,6 +1858,7 @@ def build_effect_command(
             return build_effect_command_0x42(effect_id, speed, brightness)
         else:
             # Fallback for unknown Symphony devices - use 0x38 command
+            # (inverted 1-31 speed, effect ID not clamped; see the docstring)
             return build_effect_command_0x38(effect_id, speed, brightness)
     elif effect_type == EffectType.SIMPLE:
         if uses_0x38_effects:
