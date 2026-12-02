@@ -689,7 +689,7 @@ Full command and state layout: `protocol_docs/10_device_specific.md`, section
   and the ignored `E0 02` effects (see `DISCOVERIES.md`). A tester on 2.0.1-beta27
   confirmed `E0 01 00 23/24` power, `C1` colour, brightness and 27 of the 42 `E1 21`
   scenes. The 15 failures are the scenes with fx >= `0x19`, an engine set the star does
-  not have; they are hidden for 253 in `const.IOTBT_E0_HIDDEN_SCENES_BY_PRODUCT`.
+  not have; they are hidden for 253 by `const.IOTBT_E0_MAX_FX_BY_PRODUCT`.
 
 ## Still open for this family
 

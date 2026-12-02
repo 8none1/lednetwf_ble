@@ -805,12 +805,32 @@ engines up to `0x16` only. The star accepts an unsupported fx and echoes it in b
 its `EA 81` reply, so the state reply cannot tell you a scene failed: only the user's
 eyes can. When a new E0 01 product reports some scenes dead, sort the failures by fx byte
 before anything else. Unsupported scenes are hidden per product via
-`const.IOTBT_E0_HIDDEN_SCENES_BY_PRODUCT` (2.0.1-beta28).
+`const.IOTBT_E0_HIDDEN_SCENES_BY_PRODUCT` (2.0.1-beta28). Since the scenes from the
+Dazzle Bright app were added (IDs 43-82) the rule is stored as an fx limit
+(`const.IOTBT_E0_MAX_FX_BY_PRODUCT`) and `protocol.iotbt_e0_hidden_scenes` works out the
+IDs, so new scenes are covered without editing a list.
 
 Also from the same log: dimming a running scene with the IR remote changes no byte of the
 `EA 81` reply, so scene brightness cannot be confirmed from notifications. Byte 3 of
 `E1 21` is wired to the brightness slider on the strength of the #126 capture notes and
 still needs a test by eye.
+
+### The blutter dump has a call site for `EC 03`; the analysis notes said it had none
+
+**Date**: 2 December 2026
+
+`analysis/B_commands.md` and `D_effects_catalogue.md` (Dazzle Bright) say no caller of
+`buildMusicModeHEXCommand` is visible, so the `EC 03` byte roles were guessed from
+position. There is one: `voice_control_ii_music_biz_component/effect.dart`
+`_onSendMusicModeCommand` calls `VoiceControlIICommandHandlerMixin.sendMusicModeCommand`,
+a deduplicated mixin method blutter did not dump. Disassembling it from `libapp.so`
+(`tools/mixin_dis.py 0x2febb70:0x2bc`) shows the argument map it logs: micOpen,
+allBrightness, cmdMusicModeType, remnantLightOpen, sensitivity, colors, in the order the
+builder writes bytes 2-6. When the notes say "no call site", grep the asm for the
+`bl` target address and try `mixin_dis.py` before settling for inference.
+
+Still unknown for `EC 03`: the contents of `defaultVoiceControlBeanMusicColorfulList`
+(late static, initialiser not dumped) and what a device does with micOpen 0 versus 1.
 
 ### State replies lag commands; some adverts carry old states for minutes
 

@@ -168,17 +168,19 @@ def test_set_white_sends_command_and_sets_mode():
 
 
 # IOTBT549, issue #137: product 0x0086 (134), flags2 0x2C (bit 0x08 set), but
-# the device needs v3 colour and v3 (0xE0 0x02) scenes. Advertised on 0x5A02.
+# E0 02 effects were ignored on beta32, so it moved to the E0 01 family (E1 21
+# scenes), like product 253. Advertised on 0x5A02.
 ADV_IOTBT549 = bytes.fromhex("5b070865f067c54900865008012c")
 SERVICE_UUID_5A02 = "00005a02-0000-1000-8000-00805f9b34fb"
 
 
-def test_iotbt549_auto_detects_as_v3():
+def test_iotbt549_auto_detects_as_e0():
     device = make_device("IOTBT549")
     device.update_from_advertisement({}, {SERVICE_UUID_5A02: ADV_IOTBT549})
-    assert device.is_iotbt_v3 is True
+    assert device.is_iotbt_e0 is True
+    assert device.is_iotbt_v3 is False
     assert device.is_iotbt_segment is False
-    assert device.effect_type == EffectType.IOTBT
+    assert device.effect_type == EffectType.IOTBT_E0
 
 
 def test_v3_override_drives_effect_type():

@@ -37,7 +37,6 @@ from .const import (
     SOUND_REACTIVE_MARKER,
     CANDLE_MODE_MARKER,
     IOTBT_E0_PRODUCT_IDS,
-    IOTBT_E0_HIDDEN_SCENES_BY_PRODUCT,
     IOTBT_V3_PRODUCT_IDS,
     IOTBT_SEGMENT_PRODUCT_IDS,
     IOTBT_SEGMENT_WHITE_PRODUCT_IDS,
@@ -343,9 +342,7 @@ class LEDNetWFDevice:
 
         Keyed on the advertised product ID, like iotbt_effect_count.
         """
-        return IOTBT_E0_HIDDEN_SCENES_BY_PRODUCT.get(
-            self._advertised_product_id, frozenset()
-        )
+        return protocol.iotbt_e0_hidden_scenes(self._advertised_product_id)
 
     @property
     def advertised_product_id(self) -> int | None:
@@ -1721,7 +1718,9 @@ class LEDNetWFDevice:
                 return IOTBT_MUSIC_EFFECTS[effect_id]
             return None
         elif eff_type == EffectType.IOTBT_E0:
-            from .const import IOTBT_E0_EFFECTS
+            from .const import IOTBT_E0_EFFECTS, IOTBT_E0_MUSIC_EFFECTS
+            if effect_id in IOTBT_E0_MUSIC_EFFECTS:
+                return IOTBT_E0_MUSIC_EFFECTS[effect_id]
             return IOTBT_E0_EFFECTS.get(effect_id)
         elif eff_type == EffectType.IOTBT_SEGMENT:
             # IOTBT segment variant: scenes (1-255) and music modes (0x100+)
@@ -2262,6 +2261,7 @@ class LEDNetWFDevice:
                 bg_rgb=bg_rgb,
                 uses_0x38_effects=self.uses_0x38_effects,
                 iotbt_effect_count=self.iotbt_effect_count,
+                iotbt_e0_product_id=self._advertised_product_id,
             )
         if packet is None:
             return False
