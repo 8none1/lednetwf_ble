@@ -954,3 +954,32 @@ capture.
 
 Lesson: "does not exist" in an inherited comment usually means "was not in the list I
 copied". Check the app before repeating the claim.
+
+## Dazzle Bright decompile audit fixes
+
+Source: blutter decompile of the Dazzle Bright app (white-label Surplife), reports in
+`/home/will/source/jadx/projects/dazzlebright/analysis/` (`B_commands.md`,
+`C_state_parsing.md`).
+
+### SIMPLE effect speed drifted to about 24% on every state read
+
+**Date**: 2 December 2026
+
+Every SIMPLE effect not sent as `scene_data_v3` carries the speed as the inverted 1-31
+byte (0x61, 0x38, `scene_data`, `scene_data_v2`; `ble_devices.json` declares speed min 1
+max 31 for those two functions on every product). The 0x81 reply echoes that byte in byte 5
+(issue #99 capture). The read-back decoded the byte as a percentage unless the product was
+in `INVERTED_SPEED_PRODUCT_IDS`, so 80% was sent as 7, read as 7%, re-sent as 28, and so on
+down to a fixed point near 24%.
+
+Affected: 0x04, 0x06, 0x07, 0x0E, 0x10, 0x1A, 0x1B, 0x1E, 0x20, 0x25, 0x26, 0x27, 0x29,
+0x33, 0x35, 0x3B, 0x44, 0x48 (those with `scene_data_v3` only below that firmware).
+
+Fix: `LEDNetWFDevice.simple_effect_speed_inverted` mirrors the send path (inverted unless
+the data-driven builder picks `scene_data_v3`) and the 0x81 SIMPLE-effect decode uses the
+answer. The sent bytes are unchanged. `scene_data_v3` firmware is still read as a
+percentage; what such firmware reports is unknown (the app's state mixins were not dumped).
+
+Not fixed: the advert path (`parse_manufacturer_data`, SIMPLE effect branch) takes speed
+from `data[16]` (0x81 byte 4, which echoes 0x23) and brightness from `data[17]` (0x81 byte
+5, the speed byte). Needs an advert capture from a SIMPLE device running an effect.

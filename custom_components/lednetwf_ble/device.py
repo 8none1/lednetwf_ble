@@ -34,6 +34,8 @@ from .const import (
     get_effect_id,
     convert_brightness_from_adv,
     convert_speed_from_adv,
+    convert_speed_from_inverted_31,
+    INVERTED_SPEED_PRODUCT_IDS,
     SOUND_REACTIVE_MARKER,
     CANDLE_MODE_MARKER,
     IOTBT_E0_PRODUCT_IDS,
@@ -601,6 +603,30 @@ class LEDNetWFDevice:
         if transition is None or not self.supports_transition:
             return fallback
         return protocol.transition_to_v2_delay(transition)
+
+    @property
+    def simple_effect_speed_inverted(self) -> bool:
+        """Return True if SIMPLE effects carry speed as the inverted 1-31 byte.
+
+        Mirrors the send path in set_effect(): scene_data_v3 (E0 02) carries
+        speed 0-100, everything else (0x61, 0x38, scene_data, scene_data_v2)
+        carries the inverted 1-31 byte. ble_devices.json declares speed
+        min=1 max=31 for scene_data and scene_data_v2 on every product.
+        The 0x81 state reply echoes the byte that was sent (issue #99).
+        """
+        if self.effect_type != EffectType.SIMPLE:
+            return False
+        if self._product_id in INVERTED_SPEED_PRODUCT_IDS:
+            # Products already decoded as inverted keep that behaviour
+            return True
+        if self._product_id is None:
+            return True  # set_effect() falls back to 0x61 / 0x38
+        best = get_best_function(
+            self._product_id,
+            self.device_version,
+            ["scene_data_v3", "scene_data_v2", "scene_data"],
+        )
+        return best != "scene_data_v3"
 
     @property
     def uses_0x38_effects(self) -> bool:
@@ -1354,9 +1380,16 @@ class LEDNetWFDevice:
                 #       now, which changes constantly. NOT brightness or speed.
                 # Brightness is not reported while an effect is running, so it
                 # is deliberately left at whatever we last set.
-                self._effect_speed = convert_speed_from_adv(
-                    result["value1"], self._product_id
-                )
+                # Decode with the scale the effect command uses for this
+                # product and firmware, so a read-back never moves the speed.
+                if self.simple_effect_speed_inverted:
+                    self._effect_speed = convert_speed_from_inverted_31(
+                        result["value1"]
+                    )
+                else:
+                    self._effect_speed = convert_speed_from_adv(
+                        result["value1"], self._product_id
+                    )
                 _LOGGER.debug(
                     "SIMPLE effect mode: effect_id=%d (0x%02X) -> %s, "
                     "sub_mode=0x%02X, raw_speed=%d -> %d%%, live_rgb=(%d,%d,%d) "

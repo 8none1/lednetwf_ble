@@ -1347,6 +1347,27 @@ def convert_speed_to_inverted_31(speed_pct: int) -> int:
     return max(1, min(31, 1 + (30 * (100 - speed_pct)) // 100))
 
 
+def convert_speed_from_inverted_31(raw_value: int) -> int:
+    """Convert the inverted 1-31 protocol speed byte to a 0-100 percentage.
+
+    0x01 = 100% (fastest), 0x1F = slowest.
+
+    This must be the exact inverse of convert_speed_to_inverted_31():
+        raw = 1 + (30 * (100 - pct)) // 100
+    Otherwise the value drifts every time state is read back and fed into
+    the next effect command.
+
+    Inverting that: raw-1 <= 0.3 * (100 - pct) < raw, so any pct in
+    (100 - 10*raw/3, 100 - 10*(raw-1)/3] encodes back to the same byte.
+    Take the top of that interval so decode(encode(pct)) is a fixed point.
+    """
+    raw_value = max(0x01, min(0x1F, raw_value))
+    speed_pct = int(100 - 10 * (raw_value - 1) / 3)
+    # Floor at 1: set_effect() treats a stored speed of 0 as "unset" and
+    # substitutes 50, which would undo the slowest setting
+    return max(1, min(100, speed_pct))
+
+
 def convert_speed_from_adv(raw_value: int, product_id: int | None) -> int:
     """Convert advertisement speed value to 0-100 percentage scale.
 
@@ -1361,24 +1382,7 @@ def convert_speed_from_adv(raw_value: int, product_id: int | None) -> int:
 
     if scale == ValueScale.INVERTED_31:
         # 0x08/0x3C/0x54/0x55/0x62/0x5B: inverted 0x01-0x1F scale
-        # 0x01 = 100% (fastest), 0x1F = slowest
-        # This must be the exact inverse of the encoder used when sending
-        # (protocol.build_effect_command_0x38 / commands.build_effect_command):
-        #     raw = 1 + int(30 * (1 - pct / 100))
-        # Otherwise the value drifts every time state is read back and fed
-        # into the next effect command.
-        #
-        # Inverting that: raw-1 <= 0.3 * (100 - pct) < raw, so any pct in
-        # (100 - 10*raw/3, 100 - 10*(raw-1)/3] encodes back to the same byte.
-        # Take the top of that interval so decode(encode(pct)) is a fixed point.
-        if raw_value < 0x01:
-            raw_value = 0x01
-        elif raw_value > 0x1F:
-            raw_value = 0x1F
-        speed_pct = int(100 - 10 * (raw_value - 1) / 3)
-        # Floor at 1: set_effect() treats a stored speed of 0 as "unset" and
-        # substitutes 50, which would undo the slowest setting
-        return max(1, min(100, speed_pct))
+        return convert_speed_from_inverted_31(raw_value)
     elif scale == ValueScale.PERCENT:
         # Value is 0-100 percentage
         # Handle potential overflow (device reporting 0-255 when we expect 0-100)
