@@ -32,7 +32,7 @@ These documents describe the Bluetooth protocol of Zengge-platform LED lights as
 | 17 | [17_device_configuration.md](17_device_configuration.md) | LED settings: colour order, LED count, IC type (`62`, `63`, `66`) |
 | 18 | [18_sound_reactive_music_mode.md](18_sound_reactive_music_mode.md) | Sound reactive mode on lights with a microphone (`73`) |
 | 19 | [19_iotbt_families_and_routing.md](19_iotbt_families_and_routing.md) | **`IOTBT` devices**: product routing, the four command families, `E0 01`, LED count |
-| 20 | [20_scene_and_music_commands.md](20_scene_and_music_commands.md) | **Scenes and music**: `E1 21`, `E1 01`, `E1 05`, `EC 03` |
+| 20 | [20_scene_and_music_commands.md](20_scene_and_music_commands.md) | **Scenes and music**: `E1 21`, `E1 01`, `E1 05`, `EC 03`, `E1 24` |
 | - | [archive/](archive/) | Superseded notes, kept for history. Do not rely on them. |
 
 Numbers 11 to 14 were merged into other documents in December 2025.
@@ -89,11 +89,11 @@ Each item is described in the document named.
 
 | Item | Document |
 |---|---|
-| Product 100's own scene list and the `E1 24` music command for 87, 88, 100, 195 | [19](19_iotbt_families_and_routing.md), [20](20_scene_and_music_commands.md) |
+| `E1 24` music (87, 88, 100, 195, 253, 514), the `voiceControlPage` scene list (87, 88, 100, 195) and warm white (88, 134) are implemented from the app and not confirmed on a device | [19](19_iotbt_families_and_routing.md), [20](20_scene_and_music_commands.md) |
 | `EC 03` music modes are not confirmed on a device | [20](20_scene_and_music_commands.md) |
 | Full V2 state from adverts; state for the E0 01 family | [02](02_manufacturer_data.md), [08](08_state_query_response_parsing.md) |
 | Microphone on 0xA4, 0xAA, 0xAB; `E0 10` on newer mini controllers | [18](18_sound_reactive_music_mode.md) |
-| Colour temperature on v3 and E0 01 products | [19](19_iotbt_families_and_routing.md) |
+| Colour temperature on v3 products; colour and white together on E0 01 products 88 and 134 | [19](19_iotbt_families_and_routing.md) |
 | Ring and fill lights (0x53, 0x1D) are not asked for their LED settings, so form defaults left untouched are not written | [17](17_device_configuration.md) |
 | Places where the integration does not send what the app sends | below |
 
@@ -107,7 +107,13 @@ The protocol documents describe the protocol as the vendor app implements it. Th
 2. **Colour on product 0x33 is the 9-byte `31 R G B 00 00 F0 0F cks`.** The app's form is `31 R G B 00 00 0F cks` (**[json]**, **[asm]**). Kept: issue #86. `const.COLOUR_0x31_9BYTE_FIELD_CONFIRMED_PRODUCT_IDS`. [05](05_basic_commands.md)
 3. **SIMPLE products stay on `31` colour at every version.** The app moves to `3B A1` once the product has `colour_data_v2` (0x08 / 0x3C from 1, 0x06 / 0x07 / 0x48 from 2, 0x33 from 9, RGBCW bulbs from 8). Kept: `31` is confirmed on product 0x08 at LED version 3 (issue #99) and is what the app sent a product 0x08 at LED version 5 in the issue #24 capture; on 0x35, issue #106 asks to stay on `31` until the state decode is settled. The same holds for white on 0x06, 0x07, 0x48 and the RGBCW bulbs (`31` white, where the app has `temp_value_v2`). [05](05_basic_commands.md)
 4. **Segment family `E1 01`, `E1 03`, `E1 08`, `E0 14` and `3B` go out with cmdId `0x0B`.** The current app sends `0x0A` (**[asm]**; **[capture]** issue #114). Kept: `0x0B` works on IOTBT6BA (#83) and IOTBTC68 (#114), and on IOTBT4B0 (#97) an `E1 01` with `0x0A` did nothing. `E1 05` music is sent with `0x0A`, as the app does. [19](19_iotbt_families_and_routing.md)
-5. **`E0 01 ... C1` colour on the E0 01 family has `00` in byte 2 and `14` in byte 11.** The app's builder has `01` and `02`: `E0 01 01 C1 <hs_hi> <hs_lo> <V> <cct> <cctV> 00 00 02 00 00` (**[asm]** `buildStaticColorHEXCommon`, `magichome2_send_command/src/voice_control/builder.dart:1862`). Kept: issue #126 capture. The family's power command, `E0 01 00 23/24`, is not a difference: the voice-control pages call `buildStaticHEXCommon` with preview false (**[asm]** libapp `0x2eb7228`, `0x30bd1c4`); only the scene module's `buildPowerV3HEXCommand` has `01`. [19](19_iotbt_families_and_routing.md)
+5. **E0 01 family.** `E0 01 00 23/24` power is no longer a difference: the app's voice-control pages send byte 2 = `00` themselves (**[asm]** `sendPowerCommand` calls `buildStaticHEXCommon` with preview false); only the scene module's builder has `01`. What does differ:
+   - **Colour fade.** `E0 01 00 C1` goes out with the fade `00 00 14` (200 ms) on every product. `voiceControlPage` (87, 88, 100, 195) passes a zero fade; the other two pages pass 200 ms. Kept: the issue #126 capture, and product 100 is confirmed on the command as sent.
+   - **Scene names on 87, 88, 100 and 195.** Seven scenes of the app's `voiceControlPage` list keep the name of the byte-identical scene those products already had (for example "Birthday" for the app's "Colorful breath"), so that automations keep working. The bytes are the app's.
+   - **Scene list source.** The app prefers a list from its remote config (`PresetSceneConfig`) over the built-in `defaultList`. The integration uses the built-in list.
+   - **`E1 24` and `EC 03` music** are sent with isOpen / micOpen = 1 and each mode's default colours; the app sends the state of its microphone switch and the colours the user has chosen.
+
+   [19](19_iotbt_families_and_routing.md), [20](20_scene_and_music_commands.md)
 6. **`E1 05` bytes 5, 6 and 24 are zero**; the app sends per-preset values and a direction of 1-4. Kept: the template came from a capture that works on the curtain-light family; no capture shows the app's values. [20](20_scene_and_music_commands.md)
 7. **Ring light and fill light (0x53, 0x1D) use the 4-byte `38` effect command and the `62` / `63` LED settings.** The app drives product 83 with `E1` / `E0 14` and has no entry for 29. Kept: long-standing v1 behaviour on real ring lights. [06](06_effect_commands.md), [17](17_device_configuration.md)
 8. **Segment family power is `3B 23/24`.** The current app's device page sends the two-byte `71 23` / `71 24` to these products (**[asm]** `_onSendPowerCommand` calls `buildPowerHEXCommand`; **[capture]** issue #114, product 170). Kept: `3B` is what the earlier app sent in the issue #83 capture, and it works on IOTBT6BA (#83) and IOTBTC68 (#114). [19](19_iotbt_families_and_routing.md)

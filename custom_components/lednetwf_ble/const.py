@@ -163,15 +163,52 @@ IOTBT_E0_MAX_FX_BY_PRODUCT: Final = {
 # Product 224: the vendor app (Dazzle Bright, SymphonyControl._noSupportE0TypeList)
 # drops the scenes using fx 1 syncBreathe, 3 syncJump, 7 syncStrobe and
 # 16 buildingBlocks. Not confirmed on hardware, like the routing of 224 itself.
+# Product 195: the app's database gives it the function "p3_no_order" (as it
+# does 223, which is not routed to this family). For such a product the scene
+# page drops every scene whose engine is in SymphonyControl.removeTypeList:
+# voice_control_scene_biz_component/effect.dart:6273 calls isP3NoOrder() and
+# then removeTypeModel() (symphony_control.dart:9410, list at :9489). The 18
+# engines: 11 marquee, 12 fireworks, 13 meteor, 14 runningWater, 15 cover,
+# 16 buildingBlocks, 23 fallingSnow, 24 sublimation, 25 collision, 26 interval,
+# 28 segmentationAsyncBreathe, 29 segmentationAsyncJump,
+# 30 segmentationAsyncStrobe, 31 colorfulMarquee, 33 squirm, 35 accumulation,
+# 36 shuttle, 37 shuttle2. Not confirmed on hardware.
 IOTBT_E0_UNSUPPORTED_FX_BY_PRODUCT: Final = {
     224: frozenset({1, 3, 7, 16}),
+    195: frozenset({11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 28, 29, 30, 31, 33, 35, 36, 37}),
 }
+# E0 01 family products with a warm-white channel next to the RGB LEDs. The
+# app's database gives the function "temp_warm" to 88, 134 and 2456 and to no
+# other product of the family, and none has "temp_cct"
+# (getDeviceMixType, magichome2_control_page/src/config/voice_control/
+# voice_control_config.dart:259: temp_cct is mix type 1 "RGBWW", temp_warm is
+# 2 "RGBW", anything else 0 "RGB"). White travels in the colour command, see
+# protocol.build_iotbt_e0_white_command. 2456 is listed for completeness: it
+# has a database row and no launcher, so it is not in IOTBT_E0_PRODUCT_IDS and
+# the entry has no effect until it is. Not confirmed on hardware; 134 is the
+# issue #137 tree.
+IOTBT_E0_WARM_WHITE_PRODUCT_IDS: Final = frozenset({88, 134, 2456})
+
+# Which music command a product of this family gets. In the vendor app:
+# - voiceControlIIPage sends EC 03 (voice_control_ii_music_biz_component/
+#   effect.dart). That is every product not listed below.
+# - voiceControlPage (87, 88, 100, 195) sends E1 24 with the eight modes of
+#   SymphonyControl.musicDefaultList (voice_control_biz_component/component/
+#   voice_control_music_biz_component/effect.dart:985, :1104, :1249).
+# - voiceControlSymphonyPage (253, 514) sends E1 24 with the ten modes of its
+#   own default list (voice_control_symphony_biz_component/component/
+#   music_biz_component/effect.dart:3097, :3220, :3403; list in
+#   bean/local_music_data.dart, _defaultWireLightList). That page calls
+#   sendVoiceControlMusicModeV2Command six times and sendMusicModeCommand
+#   (EC 03) nowhere.
+# Both E1 24 lists go through the same builder; see
+# protocol.build_iotbt_e0_music_v2_command.
+IOTBT_E0_MUSIC_V2_VOICE_CONTROL_PRODUCT_IDS: Final = frozenset({87, 88, 100, 195})
+IOTBT_E0_MUSIC_V2_SYMPHONY_PRODUCT_IDS: Final = frozenset({253, 514})
 # Products that are not offered the EC 03 music modes (IOTBT_E0_MUSIC_EFFECTS).
-# In the vendor app EC 03 is sent by the voiceControlIIPage and
-# voiceControlSymphonyPage pages only. The voiceControlPage products use a
-# different music command (E1 24, sendVoiceControlMusicModeV2Command), which is
-# not implemented, so they get no music effects for now.
-IOTBT_E0_NO_EC03_MUSIC_PRODUCT_IDS: Final = frozenset({87, 88, 100, 195})
+IOTBT_E0_NO_EC03_MUSIC_PRODUCT_IDS: Final = (
+    IOTBT_E0_MUSIC_V2_VOICE_CONTROL_PRODUCT_IDS | IOTBT_E0_MUSIC_V2_SYMPHONY_PRODUCT_IDS
+)
 
 IOTBT_PROTOCOL_CHOICES: Final = (
     IOTBT_PROTOCOL_AUTO,
@@ -662,6 +699,13 @@ IOTBT_SEGMENT_MUSIC_EFFECTS: Final = {
 # 1-42 are the position in the Aurelux app list. 43-82 are the scenes the Dazzle
 # Bright app has on top of those, in that app's order and with its English names.
 # Templates live in protocol.IOTBT_E0_SCENES under the same keys.
+# 83-118 are the scenes of the app's voiceControlPage list
+# (SymphonyControl.defaultList) that are not byte-identical to one of 1-82, in
+# that list's order and with its English names. Only products 87, 88, 100 and
+# 195 are offered them (protocol.IOTBT_E0_SCENES_VOICE_CONTROL*). The list has
+# "Warmth" twice and its "Halloween 2" / "Halloween 3" are not the scenes 5 and
+# 6 above, so three names carry a suffix to stay unique: the icon name for the
+# second Warmth, the animation engine for the two Halloween scenes.
 IOTBT_E0_EFFECTS: Final = {
     1: 'Christmas 1',
     2: 'Christmas 2',
@@ -745,6 +789,42 @@ IOTBT_E0_EFFECTS: Final = {
     80: "Childlike",
     81: "Camping",
     82: "Meditation",
+    83: "Candlelight",
+    84: "Christmas",
+    85: "Colorful jump",
+    86: "Dynamic",
+    87: "Colorful gradient",
+    88: "Dreamlike",
+    89: "Colorful strobe",
+    90: "Firefly",
+    91: "Stars",
+    92: "Sparkling",
+    93: "Blossom",
+    94: "Fireworks",
+    95: "Colorful shooting stars",
+    96: "Building Blocks",
+    97: "Future",
+    98: "Dream realm",
+    99: "Colorful",
+    100: "Warning",
+    101: "Christmas tree",
+    102: "Warmth",
+    103: "Falling snow",
+    104: "Sublimation",
+    105: "Collision",
+    106: "Segmentation",
+    107: "Gorgeous",
+    108: "Warmth (Cozy)",
+    109: "Halloween",
+    110: "Halloween 2 (Filling Breathe)",
+    111: "Halloween 3 (Interval)",
+    112: "Frightened",
+    113: "Accumulation",
+    114: "Time Travel",
+    115: "Tunnel",
+    116: "Shine",
+    117: "Flow",
+    118: "Spark",
 }
 
 # Music modes for the E0 01 string-light family (0xEC 0x03 command, device
@@ -762,6 +842,48 @@ IOTBT_E0_MUSIC_EFFECTS: Final = {
     0x700: "Music: Columnar Rhythm",
     0x800: "Music: Water",
     0x900: "Music: Spectrum",
+}
+
+# Music modes sent with E1 24 ("music mode V2") by two of the family's three
+# vendor pages. The keys are effect IDs only (0x2400 + position), chosen so
+# that they cannot collide with the scene IDs or with the EC 03 keys above; the
+# bytes each one sends are in protocol.IOTBT_E0_MUSIC_V2_MODES under the same
+# keys. Which products see which list: IOTBT_E0_MUSIC_V2_*_PRODUCT_IDS.
+#
+# voiceControlPage (87, 88, 100, 195): the app's names for the eight entries of
+# SymphonyControl.musicDefaultList (biz_control_page/src/bean/
+# symphony_control.dart:99136), in the app's order.
+IOTBT_E0_MUSIC_V2_VOICE_CONTROL_EFFECTS: Final = {
+    0x2401: "Music: Breathe",
+    0x2402: "Music: Cheerful",
+    0x2403: "Music: Flow",
+    0x2404: "Music: Energy",
+    0x2405: "Music: Twinkle",
+    0x2406: "Music: Relax",
+    0x2407: "Music: Brisk",
+    0x2408: "Music: Passion",
+}
+# voiceControlSymphonyPage (253, 514): the ten entries of that page's default
+# list, in the app's order. The app shows an animated preview for each and no
+# text, so the names are the app's MusicType enum identifiers split into words
+# (starBurstMusic2, stroboScopic, startFlash, specificFlash,
+# colorfulAmplification, drums, flicker2, musicWater2, segmentedFlash,
+# changeColor), written like IOTBT_SEGMENT_MUSIC_MODE_NAMES.
+IOTBT_E0_MUSIC_V2_SYMPHONY_EFFECTS: Final = {
+    0x2411: "Music: Star Burst",
+    0x2412: "Music: Stroboscopic",
+    0x2413: "Music: Start Flash",
+    0x2414: "Music: Specific Flash",
+    0x2415: "Music: Colorful Amplification",
+    0x2416: "Music: Drums",
+    0x2417: "Music: Flicker",
+    0x2418: "Music: Music Water",
+    0x2419: "Music: Segmented Flash",
+    0x241A: "Music: Change Color",
+}
+IOTBT_E0_MUSIC_V2_EFFECTS: Final = {
+    **IOTBT_E0_MUSIC_V2_VOICE_CONTROL_EFFECTS,
+    **IOTBT_E0_MUSIC_V2_SYMPHONY_EFFECTS,
 }
 
 # IOTBT Segment-based effects (0xE1 0x01 command)
@@ -1137,8 +1259,8 @@ def get_effect_list(
         has_candle_mode: If True, include "Candle Mode" option (0x54, 0x5B devices)
         iotbt_effect_count: Number of 0xE0 0x02 effects for IOTBT devices
             (see IOTBT_EFFECT_COUNT_BY_PRODUCT)
-        iotbt_e0_hidden_scenes: E1 21 scene and EC 03 music IDs to leave out
-            for this product (see protocol.iotbt_e0_hidden_scenes)
+        iotbt_e0_hidden_scenes: E1 21 scene and EC 03 / E1 24 music IDs to
+            leave out for this product (see protocol.iotbt_e0_hidden_scenes)
 
     Returns:
         List of effect names
@@ -1177,9 +1299,14 @@ def get_effect_list(
             name for eid, name in IOTBT_E0_EFFECTS.items()
             if eid not in iotbt_e0_hidden_scenes
         ]
-        # EC 03 music modes. This family never gets the E1 05 "Music N" effects.
+        # EC 03 or E1 24 music modes, whichever the product's vendor page
+        # sends. This family never gets the E1 05 "Music N" effects.
         effects.extend(
             name for eid, name in IOTBT_E0_MUSIC_EFFECTS.items()
+            if eid not in iotbt_e0_hidden_scenes
+        )
+        effects.extend(
+            name for eid, name in IOTBT_E0_MUSIC_V2_EFFECTS.items()
             if eid not in iotbt_e0_hidden_scenes
         )
     elif effect_type == EffectType.IOTBT_SEGMENT:
@@ -1199,8 +1326,8 @@ def get_effect_list(
     return effects
 
 
-# IOTBT families use their own music effects (0xE1 0x05, or 0xEC 0x03 on the
-# E0 01 family); the generic
+# IOTBT families use their own music effects (0xE1 0x05, or 0xEC 0x03 / 0xE1 0x24
+# on the E0 01 family); the generic
 # "Sound Reactive" (0x73) command does nothing on them.
 _IOTBT_EFFECT_TYPES: Final = frozenset(
     {EffectType.IOTBT, EffectType.IOTBT_SEGMENT, EffectType.IOTBT_E0}
@@ -1235,8 +1362,8 @@ def get_effect_id(
         has_candle_mode: If True, recognize "Candle Mode" effect (0x54, 0x5B devices)
         iotbt_effect_count: Number of 0xE0 0x02 effects for IOTBT devices
             (see IOTBT_EFFECT_COUNT_BY_PRODUCT)
-        iotbt_e0_hidden_scenes: E1 21 scene IDs to leave out for this product
-            (see protocol.iotbt_e0_hidden_scenes)
+        iotbt_e0_hidden_scenes: E1 21 scene and EC 03 / E1 24 music IDs to
+            leave out for this product (see protocol.iotbt_e0_hidden_scenes)
 
     Returns:
         Effect ID or None if not found.
@@ -1307,6 +1434,9 @@ def get_effect_id(
         for eid, name in IOTBT_E0_MUSIC_EFFECTS.items():
             if name == effect_name and eid not in iotbt_e0_hidden_scenes:
                 return eid  # Already encoded (mode << 8)
+        for eid, name in IOTBT_E0_MUSIC_V2_EFFECTS.items():
+            if name == effect_name and eid not in iotbt_e0_hidden_scenes:
+                return eid
     elif effect_type == EffectType.IOTBT_SEGMENT:
         # Segment scenes via 0xE1 0x01 command
         for eid, name in IOTBT_SEGMENT_EFFECTS.items():

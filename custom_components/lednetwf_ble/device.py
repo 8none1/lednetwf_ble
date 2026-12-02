@@ -43,6 +43,7 @@ from .const import (
     SOUND_REACTIVE_MARKER,
     CANDLE_MODE_MARKER,
     IOTBT_E0_PRODUCT_IDS,
+    IOTBT_E0_WARM_WHITE_PRODUCT_IDS,
     IOTBT_V3_PRODUCT_IDS,
     IOTBT_PRODUCT_IDS_AMBIGUOUS_IN_0x81,
     IOTBT_SEGMENT_PRODUCT_IDS,
@@ -367,11 +368,15 @@ class LEDNetWFDevice:
 
     @property
     def iotbt_e0_hidden_scenes(self) -> frozenset[int]:
-        """Return the E1 21 scene IDs this product does not run (E0 01 family).
+        """Return the scene and music IDs this product is not offered (E0 01 family).
 
-        Keyed on the advertised product ID, like iotbt_effect_count.
+        Keyed on the advertised product ID, like iotbt_effect_count. The LED
+        version only matters to the voiceControlPage products (87, 88, 100,
+        195), where the app adds four scenes from version 2.
         """
-        return protocol.iotbt_e0_hidden_scenes(self._advertised_product_id)
+        return protocol.iotbt_e0_hidden_scenes(
+            self._advertised_product_id, self._led_version
+        )
 
     @property
     def advertised_product_id(self) -> int | None:
@@ -391,6 +396,18 @@ class LEDNetWFDevice:
         return (
             self.is_iotbt_segment
             and self._advertised_product_id in IOTBT_SEGMENT_WHITE_PRODUCT_IDS
+        )
+
+    @property
+    def has_e0_white(self) -> bool:
+        """Return True if an E0 01 string light has a warm-white channel.
+
+        Brightness-only white in the E0 01 00 C1 colour command (products with
+        the app's temp_warm function: 88, 134).
+        """
+        return (
+            self.is_iotbt_e0
+            and self._advertised_product_id in IOTBT_E0_WARM_WHITE_PRODUCT_IDS
         )
 
     @property
@@ -915,7 +932,7 @@ class LEDNetWFDevice:
         # exists on segment-white products.
         if self._effect is not None and self._effect not in self.effect_list:
             self._effect = None
-        if not self.has_segment_white:
+        if not (self.has_segment_white or self.has_e0_white):
             self._white_mode = False
         self._notify_callbacks()
 
@@ -1971,9 +1988,13 @@ class LEDNetWFDevice:
                 return IOTBT_MUSIC_EFFECTS[effect_id]
             return None
         elif eff_type == EffectType.IOTBT_E0:
-            from .const import IOTBT_E0_EFFECTS, IOTBT_E0_MUSIC_EFFECTS
+            from .const import (
+                IOTBT_E0_EFFECTS, IOTBT_E0_MUSIC_EFFECTS, IOTBT_E0_MUSIC_V2_EFFECTS,
+            )
             if effect_id in IOTBT_E0_MUSIC_EFFECTS:
                 return IOTBT_E0_MUSIC_EFFECTS[effect_id]
+            if effect_id in IOTBT_E0_MUSIC_V2_EFFECTS:
+                return IOTBT_E0_MUSIC_V2_EFFECTS[effect_id]
             return IOTBT_E0_EFFECTS.get(effect_id)
         elif eff_type == EffectType.IOTBT_SEGMENT:
             # IOTBT segment variant: scenes (1-255) and music modes (0x100+)
@@ -2294,11 +2315,16 @@ class LEDNetWFDevice:
         Args:
             brightness: Brightness 0-255 (sent as 0-100 percent)
         """
-        if not (self.has_segment_white or self.has_fixed_white):
+        if not (self.has_segment_white or self.has_fixed_white or self.has_e0_white):
             _LOGGER.warning("Device %s has no fixed white channel", self._name)
             return False
         brightness_pct = max(1, round(brightness * 100 / 255)) if brightness > 0 else 0
-        if self.has_segment_white:
+        if self.has_e0_white:
+            # E0 01 string lights with a warm-white channel: the colour command
+            # with V 0 and the level in cctV.
+            packet = protocol.build_iotbt_e0_white_command(brightness_pct)
+            _LOGGER.debug("IOTBT E0 01 warm white: %d/255 -> %d%%", brightness, brightness_pct)
+        elif self.has_segment_white:
             packet = protocol.build_iotbt_segment_white_command(brightness_pct)
             _LOGGER.debug("IOTBT segment white: %d/255 -> %d%%", brightness, brightness_pct)
         elif self.uses_color_v2:
@@ -2497,7 +2523,22 @@ class LEDNetWFDevice:
             await self.set_sound_reactive(enable=False)
 
         if speed is None:
-            speed = self._effect_speed if self._effect_speed > 0 else 50
+            # E0 01 family: a scene that is being selected starts at the speed
+            # its own preset carries, as it does in the vendor app, not at
+            # whatever the slider was left on. Re-sending the scene that is
+            # already running (same name) keeps the slider's speed, and so does
+            # any call that passes a speed (the Effect Speed entity, a
+            # brightness change). Music modes are not scenes: the slider is the
+            # mic sensitivity there and is left alone.
+            preset_speed = None
+            if eff_type == EffectType.IOTBT_E0 and effect_name != self._effect:
+                preset_speed = protocol.iotbt_e0_scene_speed(
+                    effect_id, self._advertised_product_id
+                )
+            if preset_speed is not None:
+                speed = max(1, min(100, preset_speed))
+            else:
+                speed = self._effect_speed if self._effect_speed > 0 else 50
 
         if brightness is None:
             brightness = self._brightness

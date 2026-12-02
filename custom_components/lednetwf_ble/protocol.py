@@ -11,14 +11,20 @@ from __future__ import annotations
 
 import colorsys
 import logging
+from functools import lru_cache
 from typing import Final, Tuple
 
 from .const import (
     EffectType,
     IOTBT_DEFAULT_EFFECT_COUNT,
+    IOTBT_E0_EFFECTS,
     IOTBT_E0_MAX_FX_BY_PRODUCT,
     IOTBT_E0_MUSIC_EFFECTS,
-    IOTBT_E0_NO_EC03_MUSIC_PRODUCT_IDS,
+    IOTBT_E0_MUSIC_V2_EFFECTS,
+    IOTBT_E0_MUSIC_V2_SYMPHONY_EFFECTS,
+    IOTBT_E0_MUSIC_V2_SYMPHONY_PRODUCT_IDS,
+    IOTBT_E0_MUSIC_V2_VOICE_CONTROL_EFFECTS,
+    IOTBT_E0_MUSIC_V2_VOICE_CONTROL_PRODUCT_IDS,
     IOTBT_E0_UNSUPPORTED_FX_BY_PRODUCT,
     MIN_KELVIN,
     MAX_KELVIN,
@@ -344,6 +350,41 @@ def build_iotbt_e0_color_command(r: int, g: int, b: int, brightness: int = 100) 
     return wrap_command(raw_cmd, cmd_family=0x0A)
 
 
+def build_iotbt_e0_white_command(brightness: int = 100) -> bytearray:
+    """Warm white for the E0 01 products that have a white channel.
+
+        E0 01 00 C1 00 00 00 <cct 00> <cctV> 00 00 14 00 00
+
+    The same C1 command as build_iotbt_e0_color_command, with the colour value
+    V at 0 and the white level in cctV (byte 8), 1-100.
+
+    Byte roles are from the vendor app (Dazzle Bright). Both voice-control
+    colour pages send colour and white in one command: onSendMixColorCommand
+    (not in the blutter dump; libapp.so 0x35af68c for voiceControlPage,
+    0x306d850 for voiceControlIIPage and voiceControlSymphonyPage) logs its
+    arguments as h, s, v, cct, cctV and passes them by name to
+    buildStaticHEXCommon with mode C1 and preview false
+    (command_protocol_lib/wifi&ble/common2.0_E0.dart:321), which writes cct to
+    byte 7 and cctV to byte 8. On voiceControlPage the two levels come from
+    one mix ratio r: V = v * r and cctV = cctV * (1 - r)
+    (voice_control_home_biz_component/effect.dart, _onSendRGBColor), so white
+    alone is V 0 with the level in cctV.
+
+    Assumed, not read from the app: the value of cct. These products are the
+    app's "RGBW" mix type (one warm-white channel, no colour temperature), and
+    which cct the app's white tab holds for that type was not traced. 0 is sent,
+    the warm end, as in the one capture of a fixed warm white
+    (build_iotbt_segment_white_command, issue #114). The fade bytes 00 00 14
+    are those of the colour command.
+
+    Not confirmed against a device or a capture.
+    """
+    level = max(1, min(100, brightness))
+    raw_cmd = bytearray([0xE0, 0x01, 0x00, 0xC1, 0x00, 0x00, 0x00,
+                         0x00, level, 0x00, 0x00, 0x14, 0x00, 0x00])
+    return wrap_command(raw_cmd, cmd_family=0x0A)
+
+
 # Scene payloads (E1 21 ...) for the same family. Keyed like const.IOTBT_E0_EFFECTS.
 #
 #   E1 21 <preview> <bright> <fx> <otherMode> <dir> <density> <speed> <rotate>
@@ -575,9 +616,144 @@ IOTBT_E0_SCENES_JUNXIN: Final = {
     82: "e1210064230001504b000000000000023c646400000000640000",  # Meditation (accumulation)
 }
 
+# The voiceControlPage products (87, 88, 100, 195) get the scene list of that
+# page, SymphonyControl.defaultList (biz_control_page/src/bean/
+# symphony_control.dart:9613), not the 73-scene tabList the tables above come
+# from. The page reads the list through VoiceControlDataImpl.getDefaultList
+# (magichome2_control_page/framework/data/voice_control/
+# voice_control_data_impl.dart:11), which prefers a list the user has edited
+# and then a remote "PresetSceneConfig", and falls back to this built-in list.
+# The scenes go out as E1 21 with the same 10-byte header
+# (createSymphonyCustomV2Command, app_common_command_lib/voice_control/
+# builder.dart:6).
+#
+# Payloads were produced by replaying the function's disassembly
+# (analysis/E_tools/deflist.py in the decompile tree); the Christmas scene was
+# also read by hand from the asm. Not captured from a device.
+#
+# IDs: seven scenes of the product-100 list are byte-identical to one of the
+# templates above (5, 11, 15, 37, 41, 42, 57). Those keep the existing ID and
+# name, so an automation that names one keeps sending the same bytes. The
+# others are 83-118 (const.IOTBT_E0_EFFECTS).
+#
+# Two variants, chosen in the app by SymphonyControl._noSupport(productId)
+# (symphony_control.dart:7827, a product list holding 100 and 195 and not 87
+# or 88):
+# - 100, 195: default speed 80, and no Fireworks (fx 12), Falling snow (23) or
+#   Sublimation (24).
+# - 87, 88: default speed 60 with other speeds on some scenes, and all three.
+# The last four scenes (Streamer, Shine, Flow, Spark: fx 31-34) are added only
+# when defaultList's second argument is 2 or more; see
+# IOTBT_E0_VOICE_CONTROL_VERSIONED_SCENES.
+IOTBT_E0_SCENES_VOICE_CONTROL: Final = {
+    15: "e12100640100016450000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Birthday (syncBreathe, app name "Colorful breath")
+    83: "e121006402000150500000000000000300006400001e646400000e64640000",  # Candlelight (asyncBreathe)
+    84: "e1210064020001505000000000000003000064000000646400003c64640000",  # Christmas (asyncBreathe)
+    85: "e12100640300016450000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Colorful jump (syncJump)
+    86: "e12100640400016450000000000000040000640000966464000087e46400005a64640000",  # Dynamic (asyncJump)
+    87: "e12100640500016450000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Colorful gradient (syncGradient)
+    88: "e1210064060001645000000000000005000064000000646400003c646400001e646400000e64640000",  # Dreamlike (asyncGradient)
+    89: "e12100640700016450000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Colorful strobe (syncStrobe)
+    90: "e121006408000150500000000000000300006400003c646400001e64640000",  # Firefly (asyncStrobe)
+    91: "e12100640900015050000000000000031e64640000786464000087e4640000",  # Stars (starFlicker)
+    92: "e1210064090001505000000000000003000064000067e46400007864640000",  # Sparkling (starFlicker)
+    93: "e12100640a00016450000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Blossom (blossom)
+    42: "e12100640b00016450000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Quality Stroke (marquee, app name "Marquee")
+    95: "e12100640d00015050000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Colorful shooting stars (meteor)
+    41: "e12100640e00016450000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Rainbow Water (runningWater, app name "Rainbow")
+    57: "e12100640f00016450000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Trend (cover, app name "Cover")
+    96: "e12100641000016450000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Building Blocks (buildingBlocks)
+    11: "e12100641100015050000000000000043c646400001e646400000e646400005a64640000",  # Forest Day (fillingGradient, app name "Four seasons")
+    97: "e121006412000150500000000000000300006400001e646400000e64640000",  # Future (fillingJump)
+    98: "e1210064130001505000000000000004786464000087e4640000ad636300005a64640000",  # Dream realm (fillingBreathe)
+    99: "e12100641400016464000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Colorful (colorfulAlwaysOn)
+    100: "e1210064150001645000000000000003000064000078646400000064640000",  # Warning (colorfulFlicker)
+    101: "e1210064150001645000000000000004000064000000646400003c646400001e64640000",  # Christmas tree (colorfulFlicker)
+    102: "e121006416000164500000000000000300646400000e646400001e64640000",  # Warmth (colorfulBreathe)
+    5: "e121006416000164500000000000000396646400005a646400000e64640000",  # Halloween 2 (colorfulBreathe, app name "Weird")
+    105: "e1210064190001645000000000000004006464000078646400003c646400001e64640000",  # Collision (collision)
+    106: "e12100641a00016450000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Segmentation (interval)
+    107: "e12100641b00015050000000000000010000640000",  # Gorgeous (gorgeous)
+    108: "e12100641c00015050000000000000021e646400000e64640000",  # Warmth (Cozy) (segmentationAsyncBreathe, app name "Warmth")
+    109: "e12100641d00015050000000000000040e6464000087e46400003c643700003c64640000",  # Halloween (segmentationAsyncJump)
+    110: "e12100641300015050000000000000020e6464000087e4640000",  # Halloween 2 (Filling Breathe) (fillingBreathe, app name "Halloween 2")
+    111: "e12100641a00016450000000000000020adf64000087d0640000",  # Halloween 3 (Interval) (interval, app name "Halloween 3")
+    112: "e12100641e000150500000000000000487e46400005a646400001e646400000e64640000",  # Frightened (segmentationAsyncStrobe)
+    113: "e12100642300016450000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Accumulation (accumulation)
+    114: "e12100642400016450000000000000010000640000",  # Time Travel (shuttle)
+    115: "e12100642500016450000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Tunnel (shuttle2)
+    37: "e12100641f00016450000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Science (colorfulMarquee, app name "Streamer")
+    116: "e12100642000015050000000000000010000640000",  # Shine (flickerTransform)
+    117: "e12100642100016450000000000000070064640000966464000078646400005a646400003c646400001e646400000064640000",  # Flow (squirm)
+    118: "e12100642200015050000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Spark (colorAsyncFlicker)
+}
+
+IOTBT_E0_SCENES_VOICE_CONTROL_87_88: Final = {
+    15: "e1210064010001643c000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Birthday (syncBreathe, app name "Colorful breath")
+    83: "e1210064020001503c0000000000000300006400001e646400000e64640000",  # Candlelight (asyncBreathe)
+    84: "e1210064020001503c00000000000003000064000000646400003c64640000",  # Christmas (asyncBreathe)
+    85: "e1210064030001643c000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Colorful jump (syncJump)
+    86: "e1210064040001643c000000000000040000640000966464000087e46400005a64640000",  # Dynamic (asyncJump)
+    87: "e1210064050001643c000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Colorful gradient (syncGradient)
+    88: "e1210064060001643c00000000000005000064000000646400003c646400001e646400000e64640000",  # Dreamlike (asyncGradient)
+    89: "e1210064070001645a000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Colorful strobe (syncStrobe)
+    90: "e1210064080001503c0000000000000300006400003c646400001e64640000",  # Firefly (asyncStrobe)
+    91: "e1210064090001500a000000000000031e64640000786464000087e4640000",  # Stars (starFlicker)
+    92: "e1210064090001500a00000000000003000064000067e46400007864640000",  # Sparkling (starFlicker)
+    93: "e12100640a0001643c000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Blossom (blossom)
+    42: "e12100640b0001643c000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Quality Stroke (marquee, app name "Marquee")
+    94: "e12100640c0001503c000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Fireworks (fireworks)
+    95: "e12100640d0001503c000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Colorful shooting stars (meteor)
+    41: "e12100640e0001641e000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Rainbow Water (runningWater, app name "Rainbow")
+    57: "e12100640f00016414000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Trend (cover, app name "Cover")
+    96: "e12100641000016414000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Building Blocks (buildingBlocks)
+    11: "e12100641100015064000000000000043c646400001e646400000e646400005a64640000",  # Forest Day (fillingGradient, app name "Four seasons")
+    97: "e121006412000150640000000000000300006400001e646400000e64640000",  # Future (fillingJump)
+    98: "e1210064130001506400000000000004786464000087e4640000ad636300005a64640000",  # Dream realm (fillingBreathe)
+    99: "e12100641400016464000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Colorful (colorfulAlwaysOn)
+    100: "e1210064150001645a00000000000003000064000078646400000064640000",  # Warning (colorfulFlicker)
+    101: "e1210064150001645a00000000000004000064000000646400003c646400001e64640000",  # Christmas tree (colorfulFlicker)
+    102: "e121006416000164280000000000000300646400000e646400001e64640000",  # Warmth (colorfulBreathe)
+    5: "e121006416000164280000000000000396646400005a646400000e64640000",  # Halloween 2 (colorfulBreathe, app name "Weird")
+    103: "e1210064170001503c000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Falling snow (fallingSnow, app name "FallingSnow")
+    104: "e1210064180001503c000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Sublimation (sublimation)
+    105: "e1210064190001641400000000000004006464000078646400003c646400001e64640000",  # Collision (collision)
+    106: "e12100641a0001643c000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Segmentation (interval)
+    107: "e12100641b0001503c000000000000010000640000",  # Gorgeous (gorgeous)
+    108: "e12100641c0001503c000000000000021e646400000e64640000",  # Warmth (Cozy) (segmentationAsyncBreathe, app name "Warmth")
+    109: "e12100641d0001503c000000000000040e6464000087e46400003c643700003c64640000",  # Halloween (segmentationAsyncJump)
+    110: "e1210064130001503c000000000000020e6464000087e4640000",  # Halloween 2 (Filling Breathe) (fillingBreathe, app name "Halloween 2")
+    111: "e12100641a0001643c000000000000020adf64000087d0640000",  # Halloween 3 (Interval) (interval, app name "Halloween 3")
+    112: "e12100641e0001503c0000000000000487e46400005a646400001e646400000e64640000",  # Frightened (segmentationAsyncStrobe)
+    113: "e1210064230001643c000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Accumulation (accumulation)
+    114: "e1210064240001643c000000000000010000640000",  # Time Travel (shuttle)
+    115: "e1210064250001643c000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Tunnel (shuttle2)
+    37: "e12100641f0001645a000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Science (colorfulMarquee, app name "Streamer")
+    116: "e1210064200001503c000000000000010000640000",  # Shine (flickerTransform)
+    117: "e1210064210001643c000000000000070064640000966464000078646400005a646400003c646400001e646400000064640000",  # Flow (squirm)
+    118: "e1210064220001503c000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Spark (colorAsyncFlicker)
+}
+
+# Scenes of the two voiceControlPage tables that the app adds only when the
+# second argument of SymphonyControl.defaultList is 2 or more
+# (symphony_control.dart, "cmp x0, #2" at 0x2a1b1d0). The caller passes a value
+# read from the device's state object, 1 when it is missing
+# (voice_control_scene_biz_component/effect.dart:6224,
+# voice_control_data_impl.dart:1018). Which state field that is was not
+# resolved by name; it is taken to be the firmware (LED) version, the only
+# version a state reply carries. The scenes are offered when the LED version is
+# known and at least IOTBT_E0_VOICE_CONTROL_VERSIONED_SCENES_MIN_VERSION. A
+# product 100 seen in the field advertises LED version 5.
+IOTBT_E0_VOICE_CONTROL_VERSIONED_SCENES: Final = frozenset({37, 116, 117, 118})
+IOTBT_E0_VOICE_CONTROL_VERSIONED_SCENES_MIN_VERSION: Final = 2
+
 IOTBT_E0_SCENES_BY_PRODUCT: Final = {
     231: IOTBT_E0_SCENES_JUNXIN,
     232: IOTBT_E0_SCENES_JUNXIN,
+    100: IOTBT_E0_SCENES_VOICE_CONTROL,
+    195: IOTBT_E0_SCENES_VOICE_CONTROL,
+    87: IOTBT_E0_SCENES_VOICE_CONTROL_87_88,
+    88: IOTBT_E0_SCENES_VOICE_CONTROL_87_88,
 }
 
 
@@ -586,32 +762,78 @@ def iotbt_e0_scene_table(product_id: int | None) -> dict[int, str]:
     return IOTBT_E0_SCENES_BY_PRODUCT.get(product_id, IOTBT_E0_SCENES)
 
 
-def iotbt_e0_hidden_scenes(product_id: int | None) -> frozenset[int]:
+def iotbt_e0_music_effects(product_id: int | None) -> dict[int, str]:
+    """Return the music effects (ID -> name) a product of the E0 01 family is offered.
+
+    The vendor app has one music page per control page, and each sends its own
+    command: E1 24 with the voiceControlPage list, E1 24 with the
+    voiceControlSymphonyPage list, or EC 03 (voiceControlIIPage, and any
+    product not known to be on one of the other two pages).
+    """
+    if product_id in IOTBT_E0_MUSIC_V2_VOICE_CONTROL_PRODUCT_IDS:
+        return IOTBT_E0_MUSIC_V2_VOICE_CONTROL_EFFECTS
+    if product_id in IOTBT_E0_MUSIC_V2_SYMPHONY_PRODUCT_IDS:
+        return IOTBT_E0_MUSIC_V2_SYMPHONY_EFFECTS
+    return IOTBT_E0_MUSIC_EFFECTS
+
+
+@lru_cache(maxsize=128)
+def iotbt_e0_hidden_scenes(
+    product_id: int | None, led_version: int | None = None
+) -> frozenset[int]:
     """Return the effect IDs a product is not offered, worked out from fx.
 
     A scene is hidden when the product's table has no template for it, when its
     fx byte is above const.IOTBT_E0_MAX_FX_BY_PRODUCT, or when its fx byte is in
     const.IOTBT_E0_UNSUPPORTED_FX_BY_PRODUCT. Working from the fx byte means
-    scenes added later are covered without listing IDs by hand. The EC 03 music
-    IDs are included for const.IOTBT_E0_NO_EC03_MUSIC_PRODUCT_IDS.
+    scenes added later are covered without listing IDs by hand.
+
+    On the voiceControlPage tables the scenes in
+    IOTBT_E0_VOICE_CONTROL_VERSIONED_SCENES are also hidden until led_version is
+    known and high enough. led_version is not used for any other product.
+
+    Music: a product is offered one of three lists (EC 03, or one of the two
+    E1 24 lists, see iotbt_e0_music_effects), and the IDs of the other two are
+    hidden.
     """
     table = iotbt_e0_scene_table(product_id)
     max_fx = IOTBT_E0_MAX_FX_BY_PRODUCT.get(product_id)
     bad_fx = IOTBT_E0_UNSUPPORTED_FX_BY_PRODUCT.get(product_id, frozenset())
-    hidden = set()
-    if product_id in IOTBT_E0_NO_EC03_MUSIC_PRODUCT_IDS:
-        hidden.update(IOTBT_E0_MUSIC_EFFECTS)
-    if table is IOTBT_E0_SCENES and max_fx is None and not bad_fx:
-        return frozenset(hidden)
-    for eid in IOTBT_E0_SCENES:
+    hidden = set(IOTBT_E0_MUSIC_EFFECTS) | set(IOTBT_E0_MUSIC_V2_EFFECTS)
+    hidden.difference_update(iotbt_e0_music_effects(product_id))
+    versioned: frozenset[int] = frozenset()
+    is_voice_control_table = (
+        table is IOTBT_E0_SCENES_VOICE_CONTROL
+        or table is IOTBT_E0_SCENES_VOICE_CONTROL_87_88
+    )
+    if is_voice_control_table and (
+        led_version is None
+        or led_version < IOTBT_E0_VOICE_CONTROL_VERSIONED_SCENES_MIN_VERSION
+    ):
+        versioned = IOTBT_E0_VOICE_CONTROL_VERSIONED_SCENES
+    for eid in IOTBT_E0_EFFECTS:
         template = table.get(eid)
-        if template is None:
+        if template is None or eid in versioned:
             hidden.add(eid)
             continue
         fx = int(template[8:10], 16)
         if (max_fx is not None and fx > max_fx) or fx in bad_fx:
             hidden.add(eid)
     return frozenset(hidden)
+
+
+def iotbt_e0_scene_speed(effect_id: int, product_id: int | None = None) -> int | None:
+    """Return the speed a scene's own preset carries (byte 8), or None.
+
+    None for an ID that is not an E1 21 scene of the product's table (music
+    modes, unknown IDs). The app stores a speed with every preset (80 in most,
+    75 on products 231 / 232, 60 on 87 / 88, other values on a few scenes) and
+    sends that value when a preset is tapped.
+    """
+    template = iotbt_e0_scene_table(product_id).get(effect_id)
+    if template is None:
+        return None
+    return int(template[16:18], 16)
 
 
 def build_iotbt_e0_effect_command(
@@ -693,6 +915,104 @@ def build_iotbt_e0_music_command(
         max(0, min(100, sensitivity)),
         len(colours) // 5,
     ]) + colours
+    return wrap_command(raw_cmd, cmd_family=0x0A)
+
+
+# E1 24 music modes, keyed like const.IOTBT_E0_MUSIC_V2_EFFECTS:
+#   effect ID -> (performMode, otherMode, direction, colours)
+#
+# voiceControlPage list (0x2401-0x2408): SymphonyControl.musicDefaultList
+# (biz_control_page/src/bean/symphony_control.dart:99136). performMode is the
+# SymphonyControlType value, the same numbering as the fx byte of E1 21:
+# 1 syncBreathe, 2 asyncBreathe, 5 syncGradient, 6 asyncGradient, 8 asyncStrobe,
+# 28 segmentationAsyncBreathe, 30 segmentationAsyncStrobe, 21 colorfulFlicker.
+# Every entry has direction "up" (SymphonyControlDirectionType value 1) and
+# the same six colours: red, magenta, blue, cyan, green, yellow. The page's
+# handler passes otherMode 0.
+_IOTBT_E0_MUSIC_V2_VOICE_CONTROL_COLOURS: Final = bytes.fromhex(
+    "0064640000" "9664640000" "7864640000" "5a64640000" "3c64640000" "1e64640000"
+)
+# voiceControlSymphonyPage list (0x2411-0x241A): _defaultWireLightList
+# (.../voice_control_symphony_biz_component/component/music_biz_component/bean/
+# local_music_data.dart:296). performMode is that page's MusicType value, the
+# numbering of the E1 05 strip modes (5-14), not SymphonyControlType. Every
+# entry has direction "right" (MusicDirectionType value 1), drop point "none"
+# (pointMode 0) and the colours red, yellow, green, cyan, blue, magenta. Only
+# colorfulAmplification (9) has an otherMode, 2.
+_IOTBT_E0_MUSIC_V2_SYMPHONY_COLOURS: Final = bytes.fromhex(
+    "0064640000" "1e64640000" "3c64640000" "5a64640000" "7864640000" "9664640000"
+)
+IOTBT_E0_MUSIC_V2_MODES: Final = {
+    0x2401: (1, 0, 1, _IOTBT_E0_MUSIC_V2_VOICE_CONTROL_COLOURS),   # Breathe
+    0x2402: (2, 0, 1, _IOTBT_E0_MUSIC_V2_VOICE_CONTROL_COLOURS),   # Cheerful
+    0x2403: (5, 0, 1, _IOTBT_E0_MUSIC_V2_VOICE_CONTROL_COLOURS),   # Flow
+    0x2404: (6, 0, 1, _IOTBT_E0_MUSIC_V2_VOICE_CONTROL_COLOURS),   # Energy
+    0x2405: (8, 0, 1, _IOTBT_E0_MUSIC_V2_VOICE_CONTROL_COLOURS),   # Twinkle
+    0x2406: (28, 0, 1, _IOTBT_E0_MUSIC_V2_VOICE_CONTROL_COLOURS),  # Relax
+    0x2407: (30, 0, 1, _IOTBT_E0_MUSIC_V2_VOICE_CONTROL_COLOURS),  # Brisk
+    0x2408: (21, 0, 1, _IOTBT_E0_MUSIC_V2_VOICE_CONTROL_COLOURS),  # Passion
+    0x2411: (5, 0, 1, _IOTBT_E0_MUSIC_V2_SYMPHONY_COLOURS),        # Star Burst
+    0x2412: (6, 0, 1, _IOTBT_E0_MUSIC_V2_SYMPHONY_COLOURS),        # Stroboscopic
+    0x2413: (7, 0, 1, _IOTBT_E0_MUSIC_V2_SYMPHONY_COLOURS),        # Start Flash
+    0x2414: (8, 0, 1, _IOTBT_E0_MUSIC_V2_SYMPHONY_COLOURS),        # Specific Flash
+    0x2415: (9, 2, 1, _IOTBT_E0_MUSIC_V2_SYMPHONY_COLOURS),        # Colorful Amplification
+    0x2416: (10, 0, 1, _IOTBT_E0_MUSIC_V2_SYMPHONY_COLOURS),       # Drums
+    0x2417: (11, 0, 1, _IOTBT_E0_MUSIC_V2_SYMPHONY_COLOURS),       # Flicker
+    0x2418: (12, 0, 1, _IOTBT_E0_MUSIC_V2_SYMPHONY_COLOURS),       # Music Water
+    0x2419: (13, 0, 1, _IOTBT_E0_MUSIC_V2_SYMPHONY_COLOURS),       # Segmented Flash
+    0x241A: (14, 0, 1, _IOTBT_E0_MUSIC_V2_SYMPHONY_COLOURS),       # Change Color
+}
+
+
+def build_iotbt_e0_music_v2_command(
+    effect_id: int, brightness: int = 100, sensitivity: int = 100
+) -> bytearray | None:
+    """Music mode (E1 24) for the E0 01 string-light family, device microphone.
+
+        E1 24 <isOpen> <allBrightness> <performMode> <otherMode> <direction>
+              <sensitivity> 00 x16 <pointMode> <bg: hs_hi hs_lo V cct cctV>
+              <n> n*[hs_hi hs_lo V cct cctV]
+
+    61 bytes with six colours. Layout from the vendor app (Dazzle Bright):
+    createSymphonyMusicModeV2Command, app_common_command_lib/voice_control/
+    builder.dart:841. The field names are the keys of the argument map its two
+    callers log (sendVoiceControlMusicModeV2Command, not in the blutter dump,
+    disassembled from libapp.so at 0x358f2b0 for voiceControlPage and 0x2e65510
+    for voiceControlSymphonyPage), matched to the builder's registers:
+    byte 2 isOpen, 3 allBrightness, 4 performMode, 5 otherMode, 6 direction,
+    7 sensitivity, 24 pointMode, then the background colour, the colour count
+    and the colours. The command goes out through the same sendNoResponse call
+    as the E1 21 scenes, so cmd_family is 0x0A like the scenes.
+
+    effect_id is a key of IOTBT_E0_MUSIC_V2_MODES. Not confirmed against a
+    device or a capture. What is taken from the app and what is assumed:
+    - isOpen (byte 2): both pages send false for their "app music" and "phone
+      mic" sources and the device-mic switch state for the "device mic" source.
+      1 is sent here because the device microphone is the only source Home
+      Assistant can use. That 1 means "listen on the built-in mic" is read from
+      the field name, not seen on the wire.
+    - brightness and sensitivity are 0-100. For the device mic the app sends the
+      two values the page holds for that source, 100 each when it holds none.
+    - background colour: both pages send black (five zero bytes).
+    - performMode, otherMode, direction and colours: each mode's defaults in
+      the app's list (IOTBT_E0_MUSIC_V2_MODES).
+    Returns None for an unknown effect_id.
+    """
+    spec = IOTBT_E0_MUSIC_V2_MODES.get(effect_id)
+    if spec is None:
+        return None
+    perform_mode, other_mode, direction, colours = spec
+    raw_cmd = bytearray([
+        0xE1, 0x24,
+        0x01,                               # isOpen: device microphone
+        max(1, min(100, brightness)),
+        perform_mode,
+        other_mode,
+        direction,
+        max(0, min(100, sensitivity)),
+    ]) + bytearray(16) + bytearray([0x00]) + bytearray(5) + bytearray(
+        [len(colours) // 5]
+    ) + colours
     return wrap_command(raw_cmd, cmd_family=0x0A)
 
 
@@ -1793,6 +2113,9 @@ def build_effect_command(
           Speed parameter is used as mic sensitivity for music mode
     """
     if effect_type == EffectType.IOTBT_E0:
+        if effect_id in IOTBT_E0_MUSIC_V2_MODES:
+            # E1 24 music mode; speed carries the mic sensitivity here too.
+            return build_iotbt_e0_music_v2_command(effect_id, brightness, speed)
         if effect_id >= 0x100:
             # EC 03 music mode (mode << 8); speed carries the mic sensitivity,
             # as it does for the E1 05 music effects of the other IOTBT families.

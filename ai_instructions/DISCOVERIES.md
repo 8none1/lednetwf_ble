@@ -4,6 +4,54 @@ This document tracks significant findings and corrections made during the revers
 
 ## Documentation Errors Found and Fixed
 
+### E0 01 string lights: what the vendor pages send (music, scene lists, white)
+
+**Date**: 2 December 2026 (branch `feat/e0-christmas`, for the release after 2.0.1-beta35)
+
+Source: the Dazzle Bright decompile. Each item was re-read in the asm before the code was
+changed. Handler mixins that blutter did not dump were disassembled from `libapp.so` with
+`tools/mixin_dis.py`. Nothing here has been captured or tested on a device.
+
+- **The family has three vendor pages and each has its own music command and list.**
+  `voiceControlIIPage` sends `EC 03` (9 modes). `voiceControlPage` (87, 88, 100, 195) sends
+  `E1 24` with the 8 entries of `SymphonyControl.musicDefaultList`. `voiceControlSymphonyPage`
+  (253, 514) sends `E1 24` too, with a different list: the 10 entries of `_defaultWireLightList`,
+  whose performMode is a `MusicType` value (5-14, the `E1 05` strip numbering), not a
+  `SymphonyControlType`. Two earlier statements were wrong: that `EC 03` belongs to the
+  Symphony page (it never sends `EC 03`), and that the Symphony page uses the 8
+  `musicDefaultList` modes (`musicDefaultList` has one caller, the `voiceControlPage` music
+  component).
+- **`E1 24` byte roles are read, not inferred.** `createSymphonyMusicModeV2Command`
+  (`app_common_command_lib/voice_control/builder.dart:841`) puts isOpen, allBrightness,
+  performMode, otherMode, direction, sensitivity in bytes 2-7, 16 zero bytes, pointMode in
+  byte 24, then the background colour, the count and the colours. The names come from the
+  argument map the two callers log (libapp `0x358f2b0`, `0x2e65510`).
+- **`voiceControlPage` has its own scene list.** `SymphonyControl.defaultList(productId, n)`:
+  36 scenes at speed 80 for products in `_noSupport` (100, 195), 39 at speed 60 (some at other
+  speeds) for 87 and 88, plus four more (Streamer, Shine, Flow, Spark) when `n` is 2 or more.
+  `n` comes from the device state and defaults to 1; it is taken to be the LED version, which
+  is not proven. The app asks for a user-edited list and a remote `PresetSceneConfig` list
+  first, so what a real phone shows may differ from the built-in list.
+- **Pitfall: the built-in list reuses names.** Its "Halloween 2" and "Halloween 3" are not the
+  Aurelux scenes 5 and 6, its "Weird" is byte-identical to scene 5 ("Halloween 2"), and it has
+  "Warmth" twice. Seven scenes that are byte-identical to existing templates keep the old ID
+  and name; the rest are IDs 83-118.
+- **Product 195 loses 18 engines** (`p3_no_order`, `removeTypeList`): fx 11-16, 23-26, 28-31,
+  33, 35-37.
+- **Scenes were always started at speed 50.** `set_effect()` filled in the slider value when no
+  speed was given, so byte 8 of the template was overwritten on every scene. A selected scene
+  now goes out at its preset's own speed.
+- **White on this family is part of the `C1` colour command**, not a command of its own:
+  byte 7 is `cct`, byte 8 is `cctV` (named arguments of `buildStaticHEXCommon`, reached from the
+  pages' `onSendMixColorCommand`). Products with `temp_warm` (88, 134, 2456) are the app's
+  "RGBW" mix type. White alone is V = 0 with the level in `cctV`. The `cct` value for a
+  one-channel white was not traced; 0 is sent.
+- **`E0 01 00 23/24` power is what the pages send.** `sendPowerCommand` calls
+  `buildStaticHEXCommon` with preview false. The `E0 01 01 ...` form is the scene module's
+  builder. The same holds for `C1`: the builder with preview `01` and fade `02`
+  (`voice_control/builder.dart:1862`) is not the one the colour pages call.
+- **`buildStaticHEXCommon` units**: gradient is the duration in 10 ms units, delay in seconds.
+
 ### Final audit after beta35: two beta35 changes reverted, `E2 0B` packing, stale adverts
 
 **Date**: 2 December 2026 (branch `fix/final-audit`)
