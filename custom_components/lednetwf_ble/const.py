@@ -158,11 +158,15 @@ IOTBT_E0_UNSUPPORTED_FX_BY_PRODUCT: Final = {
     224: frozenset({1, 3, 7, 16}),
 }
 # Products that are not offered the EC 03 music modes (IOTBT_E0_MUSIC_EFFECTS).
-# In the vendor app EC 03 is sent by the voiceControlIIPage and
-# voiceControlSymphonyPage pages only. The voiceControlPage products use a
-# different music command (E1 24, sendVoiceControlMusicModeV2Command), which is
-# not implemented, so they get no music effects for now.
-IOTBT_E0_NO_EC03_MUSIC_PRODUCT_IDS: Final = frozenset({87, 88, 100, 195})
+# In the vendor app EC 03 is sent by the voiceControlIIPage music component only
+# (voice_control_ii_music_biz_component/effect.dart). The voiceControlPage
+# products (87, 88, 100, 195) and the voiceControlSymphonyPage products (253,
+# 514) send E1 24 (sendVoiceControlMusicModeV2Command) and never EC 03: the
+# Symphony page's music component calls sendVoiceControlMusicModeV2Command six
+# times (biz_control_page/src/symphony/voice_control_symphony_biz_component/
+# component/music_biz_component/effect.dart:3097, :3220, :3403, :4224, :4377,
+# :4556) and sendMusicModeCommand nowhere.
+IOTBT_E0_NO_EC03_MUSIC_PRODUCT_IDS: Final = frozenset({87, 88, 100, 195, 253, 514})
 
 IOTBT_PROTOCOL_CHOICES: Final = (
     IOTBT_PROTOCOL_AUTO,

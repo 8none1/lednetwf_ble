@@ -181,7 +181,10 @@ STAR_BROKEN_ON_BETA27 = {2, 6, 7, 8, 9, 10, 12, 16, 18, 23, 29, 32, 37, 38, 40}
 
 
 def test_star_hidden_scenes_are_the_high_fx_engines():
-    hidden = protocol.iotbt_e0_hidden_scenes(253)
+    from lednetwf_ble.const import IOTBT_E0_MUSIC_EFFECTS
+
+    # Scene IDs only: the music IDs (0x100 and up) are covered further down.
+    hidden = protocol.iotbt_e0_hidden_scenes(253) - set(IOTBT_E0_MUSIC_EFFECTS)
     # Among the captured scenes, exactly the reported ones: unchanged from beta28.
     assert {eid for eid in hidden if eid <= 42} == STAR_BROKEN_ON_BETA27
     # The rule is the fx byte, so it reaches the scenes added from the app too.
@@ -308,8 +311,25 @@ def test_product_224_hides_the_four_fx_the_app_drops():
 
 
 def test_products_without_a_rule_hide_nothing():
-    for pid in (132, 134, 197, 514, None):
+    for pid in (132, 134, 197, None):
         assert protocol.iotbt_e0_hidden_scenes(pid) == frozenset()
+
+
+def test_symphony_page_products_get_no_ec03_music():
+    # voiceControlSymphonyPage (253, 514): the app's music component for that
+    # page sends E1 24 and never EC 03, so the EC 03 modes are not offered.
+    from lednetwf_ble.const import IOTBT_E0_MUSIC_EFFECTS
+
+    for pid in (253, 514):
+        hidden = protocol.iotbt_e0_hidden_scenes(pid)
+        assert set(IOTBT_E0_MUSIC_EFFECTS) <= hidden
+        effects = get_effect_list(EffectType.IOTBT_E0, iotbt_e0_hidden_scenes=hidden)
+        assert not set(IOTBT_E0_MUSIC_EFFECTS.values()) & set(effects)
+        assert get_effect_id(
+            "Music: Spectrum", EffectType.IOTBT_E0, iotbt_e0_hidden_scenes=hidden
+        ) is None
+    star = make_star()
+    assert not any(name.startswith("Music: ") for name in star.effect_list)
 
 
 def test_voice_control_page_products_get_all_scenes_but_no_ec03_music():
@@ -397,7 +417,7 @@ def test_music_mode_out_of_range(mode):
 def test_e0_family_lists_ec03_music_and_no_e1_05_music():
     from lednetwf_ble.const import IOTBT_E0_MUSIC_EFFECTS, IOTBT_MUSIC_EFFECTS
 
-    for d in (make_device(), make_star()):
+    for d in (make_device(),):
         effects = d.effect_list
         assert effects[-9:] == list(IOTBT_E0_MUSIC_EFFECTS.values())
         assert not set(IOTBT_MUSIC_EFFECTS.values()) & set(effects)
