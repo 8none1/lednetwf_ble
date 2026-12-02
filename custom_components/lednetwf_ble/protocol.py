@@ -1646,21 +1646,32 @@ def build_effect_command_0x61(effect_id: int, speed: int = 16, persist: bool = F
 
 
 def build_candle_command(
-    r: int, g: int, b: int, speed: int = 50, brightness: int = 100
+    r: int, g: int, b: int, speed: int = 50, brightness: int = 100, extent: int = 3
 ) -> bytearray:
     """
     Build candle flicker effect command (0x39).
 
-    Used for product IDs 0x54 and 0x5B devices.
+    Used for products with has_candle_mode (0x08, 0x3C, 0x54, 0x5B).
 
-    Source: protocol_docs/06_effect_commands.md, model_0x54.py
+    Format (9 bytes): [0x39, 0xD1, R, G, B, speed, brightness, extent, checksum]
 
-    Format (9 bytes): [0x39, enable, R, G, B, speed, brightness, reserved, checksum]
+    Sources:
+    - Vendor app capture in issue #24 (product 0x54):
+        39 d1 ff 00 00 01 64 01 6f   candle "low", full speed, 100%
+        39 d1 ff 00 00 01 64 03 71   candle "high"
+        39 d1 ff 00 00 18 2e 03 52   candle "high", slower, 46%
+    - App JSON `candle_data`: 39{exeType}{exeValue x3}{speed}{bright}{extent},
+      speed 1-31, bright 1-100, extent 1-3.
+    - App asm (magichome2_send_command/src/candle/builder.dart): exeType is
+      0xD1 for a colour and 0xB1 for white.
+    - The v1 integration (models/model_0x54.py) sent the same `39 d1 .. 03`.
 
     Args:
         r, g, b: Candle color (0-255)
         speed: Flicker speed 0-100 (converted to inverted 1-31 range)
         brightness: Brightness 0-100
+        extent: Flicker amplitude, 1 low, 2 medium, 3 high (the app's range).
+            3 is what the v1 integration sent.
 
     Note: Speed is inverted like SIMPLE effects: 1=fastest, 31=slowest
     """
@@ -1668,16 +1679,17 @@ def build_candle_command(
     speed_byte = convert_speed_to_inverted_31(speed)
 
     brightness = max(1, min(100, brightness))
+    extent = max(1, min(3, extent))
 
     raw_cmd = bytearray([
         0x39,
-        0x01,  # Enable candle mode
+        0xD1,  # exeType: colour (0xB1 would be white)
         r & 0xFF,
         g & 0xFF,
         b & 0xFF,
         speed_byte & 0xFF,
         brightness & 0xFF,
-        0x00,  # Reserved
+        extent & 0xFF,  # Flicker amplitude 1-3
     ])
     raw_cmd.append(calculate_checksum(raw_cmd))
     return wrap_command(raw_cmd, cmd_family=0x0b)

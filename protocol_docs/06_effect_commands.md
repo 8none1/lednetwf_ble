@@ -525,19 +525,19 @@ def build_effect_standard(effect_id: int, speed: int, brightness: int) -> bytes:
 
 ### Special Commands for 0x54/0x5B Devices
 
-**Candle Mode (0x39)**:
+**Candle Mode (0x39)**: `39 D1 R G B <speed> <bright> <extent> cks`. Byte 1 is the app's exeType (`D1` colour, `B1` white). Speed is inverted 1-31, brightness 1-100, extent is the flicker amplitude (1 low, 2 medium, 3 high). **[capture]** issue #24, product 0x54: `39 d1 ff 00 00 01 64 03 71`. **[json]** `candle_data`.
 ```python
-def build_candle_mode(on: bool, r: int, g: int, b: int, speed: int, brightness: int) -> bytes:
+def build_candle_mode(r: int, g: int, b: int, speed: int, brightness: int, extent: int = 3) -> bytes:
     """Build candle flicker effect command."""
     cmd = bytearray([
         0x39,
-        0x01 if on else 0x00,
+        0xD1,  # exeType: colour
         r & 0xFF,
         g & 0xFF,
         b & 0xFF,
-        speed & 0xFF,
-        brightness & 0xFF,
-        0x00  # Reserved
+        speed & 0xFF,       # inverted 1-31
+        brightness & 0xFF,  # 1-100
+        extent & 0xFF,      # 1-3
     ])
     cmd.append(sum(cmd) & 0xFF)
     return bytes(cmd)
