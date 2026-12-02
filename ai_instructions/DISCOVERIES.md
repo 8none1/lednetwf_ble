@@ -1032,3 +1032,35 @@ default is 50. Sent bytes are unchanged.
 Not changed: `parse_manufacturer_data` still rescales advert sensitivities of 1-31 by
 100/31 ("IR remote scale"). Nothing in the app supports that, but the app's state mixins
 were not dumped, so which advert byte holds sensitivity is unconfirmed. Needs a capture.
+
+### `E1 08` / `E0 14` LED count is 16-bit, not one byte
+
+**Date**: 2 December 2026
+
+**Products**: IOTBT segment family (`is_iotbt_segment`).
+
+**Wrong**: the builders, written from the issue #83 capture, treated the byte before the
+LED count as a constant `00` and clamped the count to 255.
+
+**Right** (blutter asm, read directly):
+
+- `buildEffectLengthHEXCommand` (`command_protocol_lib/wifi&ble/symphony2.0_E1.dart`):
+  `E1 08 <FF> <len_hi> <len_lo> <4 x packed colour> <last>`. The "constant block"
+  `00 64 3C 64 78 64 00 00` is four preview colours in `(hue << 7) | sat` form (red, green,
+  blue, none).
+- `buildLEDSettingsCommand` (`command_protocol_lib/wifi&ble/common2.0_E0.dart`):
+  `E0 14 01 00 <points_hi> <points_lo> <segments> 00`.
+
+The `EA 81` parser already read the count as 16-bit (bytes 17-18), so a device reporting
+more than 255 LEDs could not be saved back: the options form limit was 255 and the write
+would have dropped the high byte.
+
+Fix: both builders send the count big-endian over two bytes (bytes are identical for
+counts up to 255) and the options form accepts up to 1000. The app's own upper limit was
+not found.
+
+This also explains the two "conflicting" `E0 14` captures in
+`protocol_docs/17_device_configuration.md`: the full layout is
+`E0 14 <mode> <icType> <points_hi> <points_lo> <segments> <wiringType>`, and the IOTBT812
+"effect brightness" capture `E0 14 00 <1-4> 01 90 00 01` fits the IC-type page (mode 00,
+IC index, 400 LEDs, wiring 01). That reading is inferred from the layout.

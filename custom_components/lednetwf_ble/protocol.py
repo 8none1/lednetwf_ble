@@ -1173,18 +1173,25 @@ def build_iotbt_segment_led_settings_command(
     per segment" setting. Payload layout (14 bytes):
         E1 08 FF 00 [leds_per_segment] 00 64 3C 64 78 64 00 00 [segment_count]
 
-    Only the LEDs-per-segment byte and the trailing segment-count byte vary; the
+    Only the LEDs-per-segment bytes and the trailing segment-count byte vary; the
     middle block (00 64 3C 64 78 64 00 00) was constant across every captured
-    value and is sent verbatim. Both counts are single bytes on the wire.
+    value and is sent verbatim.
 
-    leds_per_segment: number of physical LEDs in one segment (1-255).
+    App layout (buildEffectLengthHEXCommand, symphony2.0_E1.dart, blutter asm):
+        E1 08 <FF> <len_hi> <len_lo> <4 x packed (hue << 7 | sat) colour> <last>
+    The length is 16-bit big-endian: the byte before the count is its high
+    byte, not a constant 00. The middle block is the four preview colours
+    (red, green, blue, none).
+
+    leds_per_segment: number of physical LEDs in one segment (1-65535).
     segment_count: number of segments (1-255). Total LEDs = the two multiplied.
     """
-    leds_per_segment = max(1, min(255, leds_per_segment))
+    leds_per_segment = max(1, min(0xFFFF, leds_per_segment))
     segment_count = max(1, min(255, segment_count))
 
     raw_cmd = bytearray([
-        0xE1, 0x08, 0xFF, 0x00,
+        0xE1, 0x08, 0xFF,
+        (leds_per_segment >> 8) & 0xFF,
         leds_per_segment & 0xFF,
         0x00, 0x64, 0x3C, 0x64, 0x78, 0x64, 0x00, 0x00,
         segment_count & 0xFF,
@@ -1207,12 +1214,18 @@ def build_iotbt_segment_led_commit_command(
     change and the device froze); this commit is the missing half. Confirmed
     byte-for-byte against the capture (E0 14 01 00 00 3C 01 00 for 60 LEDs / 1
     segment) and confirmed working on the device by the reporter.
+
+    App layout (buildLEDSettingsCommand, common2.0_E0.dart, blutter asm):
+        E0 14 01 00 <points_hi> <points_lo> <segments> 00
+    The LED count is 16-bit big-endian; the byte before it in the capture is
+    the high byte.
     """
-    leds_per_segment = max(1, min(255, leds_per_segment))
+    leds_per_segment = max(1, min(0xFFFF, leds_per_segment))
     segment_count = max(1, min(255, segment_count))
 
     raw_cmd = bytearray([
-        0xE0, 0x14, 0x01, 0x00, 0x00,
+        0xE0, 0x14, 0x01, 0x00,
+        (leds_per_segment >> 8) & 0xFF,
         leds_per_segment & 0xFF,
         segment_count & 0xFF,
         0x00,

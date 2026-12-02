@@ -629,8 +629,11 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
             )
 
             schema_dict.update({
+                # The LED count is 16-bit on the wire (E1 08 / E0 14) and in the
+                # EA 81 state, so a device can report more than 255. With a 255
+                # limit the form could not be saved for such a device.
                 vol.Optional(CONF_LED_COUNT, default=current_led_count): NumberSelector(
-                    NumberSelectorConfig(min=1, max=255, mode=NumberSelectorMode.BOX)
+                    NumberSelectorConfig(min=1, max=1000, mode=NumberSelectorMode.BOX)
                 ),
                 vol.Optional(CONF_SEGMENTS, default=current_segments): NumberSelector(
                     NumberSelectorConfig(min=1, max=255, mode=NumberSelectorMode.BOX)
