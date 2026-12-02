@@ -23,6 +23,11 @@ against the Dazzle Bright decompile.
 - **`EC 13` effect bytes are the app's `CmdSmearSingleEffectType`.** The reporter named them
   from the icons ("lightning", "star"); the enum says blink `0x18`, breath `0x19`, and has an
   eighth value, fixed `0x1A`, which is byte 3 of the `E1 23` header too.
+  Trace (2 Dec 2026): the single-frame smear page offers all eight and sends them through
+  `sendSmearSingleFrameCommand` → `buildSmearSingleFrameBgHexCommand` (`EC 13`), so `EC 13`
+  `0x1A` is the app's "hold still" path and `E1 23` is most likely the multi-frame editor's
+  live preview. The integration still sends `E1 23` for `static`; fixed `0x1A` packets are
+  with the #155 reporter, and a pass moves `static` and 134 white to `EC 13` `0x1A`.
 - **Why the decode missed `EC 13`.** The builder lives in
   `app_common_command_lib/voice_control_ii/builder.dart`, which was read for `EC 03` only. The
   2 December audit compared commands the integration sends against the app; it did not list
