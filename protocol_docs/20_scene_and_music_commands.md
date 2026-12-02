@@ -1,4 +1,4 @@
-# Scene and Music Commands: E1 21, E1 01, E1 05, EC 03
+# Scene and Music Commands: E1 21, E1 01, E1 05, EC 03, E1 24
 
 **Updated**: 2 December 2026
 
@@ -26,7 +26,7 @@ E1 21 <preview> <bright> <type> <otherMode> <dir> <density> <speed> <rotate>
       <bg: hs_hi hs_lo V cct cctV> <n> n x (hs_hi hs_lo V cct cctV)
 ```
 
-**[asm]** `buildCustomModeHEXCommand`, `app_common_command_lib/voice_control_ii/builder.dart:858-998`; scene data in `SymphonyControl.tabList`, `biz_control_page/src/bean/symphony_control.dart:17751`. **[capture]** issue #126 (42 scenes, Aurelux app, product 197).
+**[asm]** `buildCustomModeHEXCommand`, `app_common_command_lib/voice_control_ii/builder.dart:858-998`; scene data in `SymphonyControl.tabList`, `biz_control_page/src/bean/symphony_control.dart:17751`. **[capture]** issue #126 (42 scenes, Aurelux app, product 197). `voiceControlPage` builds the same bytes with `createSymphonyCustomV2Command` (`app_common_command_lib/voice_control/builder.dart:6`) from `SymphonyControl.defaultList` (`symphony_control.dart:9613`).
 
 | Byte | Field | Notes |
 |---|---|---|
@@ -37,13 +37,13 @@ E1 21 <preview> <bright> <type> <otherMode> <dir> <density> <speed> <rotate>
 | 5 | otherMode | Variant of the engine. 0 for most presets, 1 or 2 on some meteor scenes. |
 | 6 | dir | Direction. 1 when the engine has no direction. |
 | 7 | density | 0-100. 100 when the engine has no density. |
-| 8 | speed | 1-100, higher is faster. `0x50` in nearly every preset. **[device]**: a product 197 tester sent different values, the state reply echoed each one, and `0xC8` was accepted and visibly faster. |
+| 8 | speed | 1-100, higher is faster. Every preset carries its own value: `0x50` (80) in nearly every `tabList` preset, 75 on products 231 and 232, 80 or 60 in `defaultList`. **[device]**: a product 197 tester sent different values, the state reply echoed each one, and `0xC8` was accepted and visibly faster. |
 | 9 | rotate | `00` in presets |
 | 10-14 | bg | Background colour, 5-byte entry. All zero when the scene has none. |
 | 15 | n | Number of colours, at most 8 |
 | 16+ | colours | n x 5-byte entry |
 
-The integration stores each scene as a complete payload (`protocol.IOTBT_E0_SCENES`) and replaces bytes 3 and 8 only.
+The integration stores each scene as a complete payload (`protocol.IOTBT_E0_SCENES` and the per-product tables) and replaces byte 3, and byte 8 when a speed is given. Selecting a scene sends the preset's own speed and moves the Effect Speed slider to that value; moving the slider resends the scene at the slider's speed. Up to 2.0.1-beta35 every scene was started at the slider value, 50 by default.
 
 The colour list is a palette, not a bulb map **[device]**: the controller spreads the palette along the string.
 
@@ -54,6 +54,7 @@ The colour list is a palette, not a bulb map **[device]**: the controller spread
 | 1-42 | Captured from the Aurelux app on product 197 | **[capture]**. Products 100, 197 and 253 confirmed on these bytes **[device]**. |
 | 16-24 | Aurelux-only festival scenes | **[capture]**. Not in the Dazzle Bright list. |
 | 43-82 | The other 40 scenes of Dazzle Bright's 73-scene `tabList`, built from the app's scene data | **[asm]**, not captured |
+| 83-118 | The scenes of `SymphonyControl.defaultList` (the `voiceControlPage` list) that are not byte-identical to one of 1-82 | **[asm]**, not captured. Offered to 87, 88, 100 and 195 only. |
 
 Of the 33 scenes both apps have, 31 regenerate byte for byte from the asm. Astral Summit (33) and Meteoric Crest (35) differ in `otherMode` only: the capture has `00`, the app data has `02`. The captured value is kept (`protocol.IOTBT_E0_APP_SCENE_DIFFS`).
 
@@ -64,9 +65,51 @@ Per-product lists:
 | 253 (tree star) | Scenes with type above `0x16` are hidden: 27 of the 82. 55 remain. | **[device]** issue #130: the 15 scenes of the first 42 that did nothing are exactly the ones with type `0x19` or above. `const.IOTBT_E0_MAX_FX_BY_PRODUCT` |
 | 224 | Scenes with type 1, 3, 7 or 16 are hidden: Birthday, Thunder and lightning, Cloakroom. 79 remain. | **[asm]** `_noSupportE0TypeList`, `symphony_control.dart:8071`. `const.IOTBT_E0_UNSUPPORTED_FX_BY_PRODUCT`. Not confirmed on hardware. |
 | 231, 232 | A separate table: the same 73 names with other engines, speed 75 and palettes of eight plain colours. The 9 Aurelux-only scenes are hidden. 73 remain. | **[asm]** `VoiceControlIIUtils.isJunXin`. `protocol.IOTBT_E0_SCENES_JUNXIN`. Not confirmed on hardware. |
-| all others | All 82 | |
+| 100 | The `voiceControlPage` list, 40 scenes (36 below LED version 2). | **[asm]** `SymphonyControl.defaultList`. `protocol.IOTBT_E0_SCENES_VOICE_CONTROL`. See the next section. |
+| 195 | The same list less the 18 engines the app removes for `p3_no_order` products: 24 scenes (22 below LED version 2). | **[asm]** `removeTypeModel`, **[db]** `p3_no_order`. `const.IOTBT_E0_UNSUPPORTED_FX_BY_PRODUCT`. Not confirmed on hardware. |
+| 87, 88 | The `voiceControlPage` list at its other speeds, with Fireworks, Falling snow and Sublimation: 43 scenes (39 below LED version 2). | **[asm]**. `protocol.IOTBT_E0_SCENES_VOICE_CONTROL_87_88`. Not confirmed on hardware. |
+| all others | The 82 scenes of the default table | |
 
 A device accepts an unsupported type and echoes the type in its state reply, so a state reply cannot show that a scene failed **[device]** (253).
+
+### The `voiceControlPage` list (87, 88, 100, 195)
+
+**[asm]** `voiceControlPage` does not show `tabList`. The scene component asks `VoiceControlDataImpl.getDefaultList` (`magichome2_control_page/framework/data/voice_control/voice_control_data_impl.dart:11`) for its list, which returns, in this order of preference:
+
+1. a list the user has edited, stored under the key `keyDefault_<productId>`;
+2. a list downloaded from the remote resource config `PresetSceneConfig` for the product;
+3. `SymphonyControl.defaultList(productId, n)`, the list built into the app.
+
+The integration uses the built-in list. What the remote config holds is not known.
+
+`defaultList` has two variants, chosen by `SymphonyControl._noSupport(productId)` (`symphony_control.dart:7827`). That function tests the product ID against the list 100, 132, 134, 195, 197, 203, 245, 552, 553, 554, 557, 576, 577, 579, 580, 594, 595.
+
+| | In the list (100, 195) | Not in the list (87, 88) |
+|---|---|---|
+| Default speed (`_defaultSpeed`) | 80 | 60 |
+| Other speeds | Colorful 100 | Colorful strobe, Warning, Christmas tree, Streamer 90; Stars, Sparkling 10; Rainbow 30; Cover, Building Blocks, Collision 20; Four seasons, Future, Dream realm 100; Warmth, Weird 40; Colorful 100 |
+| Fireworks (fx 12), Falling snow (23), Sublimation (24) | left out | included |
+| Scenes | 36, or 40 with the last four | 39, or 43 with the last four |
+
+The last four scenes (Streamer fx 31, Shine 32, Flow 33, Spark 34) are appended only when the second argument `n` is 2 or more. The caller passes a value read from the device's state object, and 1 when that value is missing (`voice_control_scene_biz_component/effect.dart:6224`). Which state field that is was not resolved by name. The integration takes that field to be the LED version **[inferred]** and offers the four scenes when the LED version is known and at least 2. A product 100 in the field reports LED version 5.
+
+After the list is built the scene component removes scenes for `p3_no_order` products **[asm]** (`voice_control_scene_biz_component/effect.dart:6273`: `isP3NoOrder()`, then `removeTypeModel()`, `symphony_control.dart:9410`). `removeTypeList` (`:9489`) holds the 18 engines 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 28, 29, 30, 31, 33, 35, 36, 37. **[db]** The database gives `p3_no_order` to 195 and 223.
+
+Payloads **[asm]**: all 43 scenes of both variants were produced by replaying the disassembly of `defaultList` (`analysis/E_tools/deflist.py` in the decompile tree, output in `analysis/E_defaultList_payloads.json`). The Christmas scene was also read by hand: type asyncBreathe (2), no direction, the default speed, density 80, colours white, red, green, which gives `E1 21 00 64 02 00 01 50 50 00 00 00 00 00 00 03 00 00 64 00 00 00 64 64 00 00 3C 64 64 00 00` on product 100. Every scene has brightness 100, rotate 0 and no background colour. None was captured from a device.
+
+IDs and names in the integration: seven scenes of the product 100 list are byte-identical to a template the default table already had. Those keep the existing ID and name, so that an automation naming one keeps sending the same bytes:
+
+| ID | Name in Home Assistant | Name in the app's `voiceControlPage` list |
+|---|---|---|
+| 5 | Halloween 2 | Weird |
+| 11 | Forest Day | Four seasons |
+| 15 | Birthday | Colorful breath |
+| 37 | Science | Streamer |
+| 41 | Rainbow Water | Rainbow |
+| 42 | Quality Stroke | Marquee |
+| 57 | Trend | Cover |
+
+The other 36 scenes are IDs 83-118 with the app's names (list in [07_effect_names.md](07_effect_names.md)). Three carry a suffix to stay unique: the app's list has "Warmth" twice (the second is "Warmth (Cozy)", after its icon), and its "Halloween 2" and "Halloween 3" are not scenes 5 and 6 ("Halloween 2 (Filling Breathe)", "Halloween 3 (Interval)", after their engines).
 
 ### `SymphonyControlType` (byte 4) **[asm]**
 
@@ -191,13 +234,69 @@ Modes **[asm]**: 1 syncBreath, 2 asyncBreath, 3 gradient, 4 jump, 5 strobe, 6 bg
 
 **Status: not captured and not tested on a device.** The layout is from the app. The micOpen value and the colour list are assumptions. The contents of the app's own default colour list could not be read (the initialiser is not in the disassembly).
 
-`EC 03` belongs to `voiceControlIIPage` and `voiceControlSymphonyPage`. The `voiceControlPage` products (87, 88, 100, 195) use `E1 24` instead and are not offered these modes (`const.IOTBT_E0_NO_EC03_MUSIC_PRODUCT_IDS`). The E0 01 family is never sent `E1 05`.
+**[asm]** `EC 03` is sent by the `voiceControlIIPage` music component only (`voice_control_ii_music_biz_component/effect.dart`). The `voiceControlPage` products (87, 88, 100, 195) and the `voiceControlSymphonyPage` products (253, 514) send `E1 24` instead and are not offered these modes (`const.IOTBT_E0_NO_EC03_MUSIC_PRODUCT_IDS`). An older version of this document said `EC 03` belonged to `voiceControlSymphonyPage` too; that was wrong. The E0 01 family is never sent `E1 05`.
+
+## `E1 24`: music modes of `voiceControlPage` and `voiceControlSymphonyPage` (device microphone)
+
+```
+E1 24 <isOpen> <allBrightness> <performMode> <otherMode> <direction> <sensitivity> 00 x16 <pointMode>
+      <bg: hs_hi hs_lo V cct cctV> <n> n x (hs_hi hs_lo V cct cctV)
+```
+
+61 bytes with six colours. **[asm]** `createSymphonyMusicModeV2Command`, `app_common_command_lib/voice_control/builder.dart:841`. The field names are the keys of the argument map that the caller, `sendVoiceControlMusicModeV2Command`, logs. blutter did not dump that method; it was disassembled from `libapp.so` at `0x358f2b0` (the `voiceControlPage` handler) and `0x2e65510` (the `voiceControlSymphonyPage` handler) and its arguments were matched to the builder's registers.
+
+| Byte | Field | Notes | Integration sends |
+|---|---|---|---|
+| 2 | isOpen | Both pages send false for the app-music and phone-mic sources and the device-mic switch state for the device-mic source. | `01`. That 1 means "listen on the built-in microphone" is read from the name. |
+| 3 | allBrightness | 0-100. The brightness the page holds for the device microphone, 100 when it holds none. | Brightness 1-100 |
+| 4 | performMode | The mode. Two numberings, see below. | Per mode |
+| 5 | otherMode | `voiceControlPage` always passes 0. `voiceControlSymphonyPage` passes the mode's own value. | Per mode |
+| 6 | direction | The value of the mode's direction enum. | `01` |
+| 7 | sensitivity | 0-100. The sensitivity the page holds for the device microphone, 100 when it holds none. | The Effect Speed slider |
+| 8-23 | | `00` | |
+| 24 | pointMode | `voiceControlPage` always passes 0. `voiceControlSymphonyPage` passes the mode's drop-point type, 0 ("noDropPoint") in every default mode. | `00` |
+| 25-29 | background | 5-byte colour entry. Black in both pages' defaults. | `00 00 00 00 00` |
+| 30 | n | Number of colours | `06` |
+| 31+ | colours | n x 5-byte entry | Per list |
+
+The command leaves through the same `sendNoResponse` call as the `E1 21` scenes, so the integration sends it with cmdId `0x0A`, as the scenes are in the issue #126 capture.
+
+The two pages have different mode lists **[asm]**.
+
+**`voiceControlPage` (87, 88, 100, 195)**: `SymphonyControl.musicDefaultList` (`biz_control_page/src/bean/symphony_control.dart:99136`), read by `voice_control_music_biz_component/effect.dart:6184`. performMode is a `SymphonyControlType` value, the numbering of byte 4 of `E1 21`. Every entry has direction "up" (value 1; "down" is 2, "upAndDown" 5) and the colours red, magenta, blue, cyan, green, yellow.
+
+| ID in the integration | Name | performMode |
+|---|---|---|
+| `0x2401` | Music: Breathe | 1 syncBreathe |
+| `0x2402` | Music: Cheerful | 2 asyncBreathe |
+| `0x2403` | Music: Flow | 5 syncGradient |
+| `0x2404` | Music: Energy | 6 asyncGradient |
+| `0x2405` | Music: Twinkle | 8 asyncStrobe |
+| `0x2406` | Music: Relax | 28 segmentationAsyncBreathe |
+| `0x2407` | Music: Brisk | 30 segmentationAsyncStrobe |
+| `0x2408` | Music: Passion | 21 colorfulFlicker |
+
+**`voiceControlSymphonyPage` (253, 514)**: `_defaultWireLightList` (`biz_control_page/src/symphony/voice_control_symphony_biz_component/component/music_biz_component/bean/local_music_data.dart:296`). The page offers the same ten modes under each of its light-shape previews. performMode is that page's `MusicType` value, the numbering of the `E1 05` strip modes, not `SymphonyControlType`. Every entry has direction "right" (value 1) and the colours red, yellow, green, cyan, blue, magenta. The app shows an animated preview for each mode and no name, so the integration's names are the enum identifiers.
+
+| ID in the integration | Name | performMode | otherMode |
+|---|---|---|---|
+| `0x2411` | Music: Star Burst | 5 starBurstMusic2 | 0 |
+| `0x2412` | Music: Stroboscopic | 6 stroboScopic | 0 |
+| `0x2413` | Music: Start Flash | 7 startFlash | 0 |
+| `0x2414` | Music: Specific Flash | 8 specificFlash | 0 |
+| `0x2415` | Music: Colorful Amplification | 9 colorfulAmplification | 2 |
+| `0x2416` | Music: Drums | 10 drums | 0 |
+| `0x2417` | Music: Flicker | 11 flicker2 | 0 |
+| `0x2418` | Music: Music Water | 12 musicWater2 | 0 |
+| `0x2419` | Music: Segmented Flash | 13 segmentedFlash | 0 |
+| `0x241A` | Music: Change Color | 14 changeColor | 0 |
+
+**Status: not captured and not tested on a device.** The layout, the mode numbers and each mode's defaults are from the app. The isOpen value is an assumption. An earlier report gave both pages the eight `musicDefaultList` modes; the Symphony page has its own list.
 
 ## Related commands that are not implemented
 
 | Command | Layout | Evidence |
 |---|---|---|
-| `E1 24` | Music V2 for `voiceControlPage` products: `E1 24 <on> <brightness> <type> <p> <direction> <sensitivity> 00 x16 <q> <bg 5 bytes> <n> n x 5-byte colour`. The app's list has 8 entries (types 1, 2, 5, 6, 8, 21, 28, 30). | **[asm]** opcode and header, `app_common_command_lib/voice_control/builder.dart:841`. Byte roles **[inferred]**. |
 | `EC 07` | Multi-colour static on the E0 01 family: `EC 07 00 <bright> <count> count x 5-byte colour` | **[capture]** issue #126 |
 | `E1 30` | Multi-colour static with white: `E1 30 <preview> <allBrightness> <n> n x 5-byte colour`, n up to 8 | **[asm]** `symphony2.0_E1.dart:1219` |
 | `E1 06` / `E1 25` | Music state query, V1 / V2 | **[asm]** `magichome2_send_command/src/mic/builder.dart:6-121` |
@@ -211,5 +310,8 @@ Modes **[asm]**: 1 syncBreath, 2 asyncBreath, 3 gradient, 4 jump, 5 strobe, 6 bg
 - `E1 05` bytes 5, 6 and 24: the app sends per-preset values and a direction of 1-4. No capture shows the app's values.
 - `E1 05` goes out with cmdId `0x0A` on every family, which is the app's default for a raw command (**[asm]**, and **[capture]** issue #114 for the segment family's other `E1` writes). The integration's other segment commands use `0x0B`, see [19](19_iotbt_families_and_routing.md). No capture of `E1 05` from a segment device exists.
 - `E1 21` byte 3 (brightness) on the E0 01 family needs a test by eye.
-- Product 100's own scene list (`SymphonyControl.defaultList`, 43 scenes) and `defaultListII` (40 scenes): names and types are known, payloads were not extracted.
+- `E1 24` music, the `voiceControlPage` scene list and its two variants need a test on a device (87, 88, 100 or 195 for the list, 253 for the Symphony music modes).
+- Which state field `defaultList`'s second argument is (the four scenes added from 2).
+- `defaultListII` (40 scenes): names and types are known, payloads were not extracted, and which page shows that list was not traced.
+- The scene list `voiceControlSymphonyPage` shows for 253 and 514.
 - The app may replace the `E1 21` preset tabs from a remote config (`PresetSceneConfig`, `PresetScene1314Tabs`): keys **[asm]**, effect **[inferred]**.

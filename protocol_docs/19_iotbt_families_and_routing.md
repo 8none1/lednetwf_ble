@@ -4,7 +4,7 @@
 
 This document is the reference for devices whose Bluetooth name starts with `IOTBT`. It covers how the vendor app picks a command family for a product, the four families the integration implements, the product ID sets in `const.py`, and the command layouts shared by those families.
 
-Scene and music payloads (`E1 21`, `E1 01`, `E1 05`, `EC 03`) are in [20_scene_and_music_commands.md](20_scene_and_music_commands.md). State frames are in [08_state_query_response_parsing.md](08_state_query_response_parsing.md).
+Scene and music payloads (`E1 21`, `E1 01`, `E1 05`, `EC 03`, `E1 24`) are in [20_scene_and_music_commands.md](20_scene_and_music_commands.md). State frames are in [08_state_query_response_parsing.md](08_state_query_response_parsing.md).
 
 ## Evidence labels
 
@@ -77,6 +77,9 @@ The sets only affect devices named `IOTBT*`. A device with another name and the 
 | | 182, 242, 243, 520, 530, 533, 539, 556, 558, 559, 560, 563, 578, 602, 604, 609 | **[asm]** launcher only, not confirmed on hardware |
 | `IOTBT_V3_PRODUCT_IDS` | 62 | **[device]** PR #101 |
 | `IOTBT_SEGMENT_WHITE_PRODUCT_IDS` | 170 | **[capture]** issue #114 |
+| `IOTBT_E0_WARM_WHITE_PRODUCT_IDS` | 88, 134 (and 2456, which is not routed to the family) | **[db]** function `temp_warm`, **[asm]** mix type "RGBW". Not confirmed on hardware |
+| `IOTBT_E0_MUSIC_V2_VOICE_CONTROL_PRODUCT_IDS` | 87, 88, 100, 195 | **[asm]** `voiceControlPage` sends `E1 24` |
+| `IOTBT_E0_MUSIC_V2_SYMPHONY_PRODUCT_IDS` | 253, 514 | **[asm]** `voiceControlSymphonyPage` sends `E1 24` |
 | `IOTBT_EFFECT_COUNT_BY_PRODUCT` | 194: 17 effects | **[capture]** `pcap/surplife.pcapng` |
 
 Held back as **[inferred]** only: 223 and 2456 (database only, no launcher), 594 and 595 (`symphonyCarrierPage`), 624 and 636 (`voiceControlSymphonyIIPage`).
@@ -144,13 +147,27 @@ Christmas string lights and tree toppers with IR remotes. Confirmed on products 
 
 | Action | Payload | Evidence |
 |---|---|---|
-| Power | `E0 01 00 23` (on) / `E0 01 00 24` (off) + 10 zero bytes | **[capture]** issue #126. **[asm]** `buildPowerV3HEXCommand` (`power/builder.dart:1642`) builds the same 14 bytes with byte 2 = `01`. The app's device page sends `71 23/24`. |
-| Colour | `E0 01 00 C1 hs_hi hs_lo V <cct> <cctV> 00 00 14 00 00` | **[capture]** issue #126. Layout **[asm]**, see below. Where the `C1` byte comes from in the voice-control page was not located in the asm. |
+| Power | `E0 01 00 23` (on) / `E0 01 00 24` (off) + 10 zero bytes | **[capture]** issue #126. **[asm]** the voice-control pages' `sendPowerCommand` handlers (not in the blutter dump; libapp `0x30bd1c4` and `0x2eb7228`) call `buildStaticHEXCommon` with preview false and mode `23` or `24`, so byte 2 is `00`. The scene module's `buildPowerV3HEXCommand` (`power/builder.dart:1642`) builds the same 14 bytes with byte 2 = `01`. |
+| Colour | `E0 01 00 C1 hs_hi hs_lo V <cct> <cctV> 00 00 14 00 00` | **[capture]** issue #126. **[asm]** the pages' `onSendMixColorCommand` (libapp `0x35af68c` for `voiceControlPage`, `0x306d850` for the other two pages) logs its arguments as `h`, `s`, `v`, `cct`, `cctV` and passes them by name to `buildStaticHEXCommon` (`command_protocol_lib/wifi&ble/common2.0_E0.dart:321`) with mode `C1` and preview false. |
+| White (products 88 and 134) | `E0 01 00 C1 00 00 00 00 <cctV> 00 00 14 00 00` | The colour command with V = 0 and the white level in `cctV`. Byte roles **[asm]**, the `cct` value of 0 **[inferred]**. See "White on the E0 01 family" below. Not confirmed on hardware. |
 | Scene | `E1 21 ...` | See doc 20 |
-| Music (device microphone) | `EC 03 ...`, modes 1-9. Not offered to 87, 88, 100, 195. | See doc 20 |
+| Music (device microphone) | `EC 03 ...` on `voiceControlIIPage` products; `E1 24 ...` on `voiceControlPage` (87, 88, 100, 195) and `voiceControlSymphonyPage` (253, 514) products | **[asm]**, see doc 20 |
 | State query | `EA 81 8A 8B` | **[capture]** |
 
 `E0 02` effects are ignored by this family **[device]** (197, 253, 134). The pattern "power and `E0 01 00 A1` colour work under the `v3` override, `E0 02` effects do nothing, and the state reply has byte 7 = `0x24`/`0x25`" marks an E0 01 device.
+
+### White on the E0 01 family
+
+**[db]** The database gives the function `temp_warm` to products 88, 134 and 2456 and to no other product of the family. None has `temp_cct`. **[asm]** `getDeviceMixType` (`magichome2_control_page/src/config/voice_control/voice_control_config.dart:259`) turns `temp_cct` into mix type 1 ("RGBWW"), `temp_warm` into 2 ("RGBW") and anything else into 0 ("RGB"). For the "RGBW" type the colour picker has the tabs Color, White, Mixed light and Slider (`voice_control_ii_color_biz_component/pick_color_component/effect.dart`, `_initState`).
+
+**[asm]** There is no separate white command. The colour and the white level travel together in the `C1` command:
+
+- `cct` (byte 7) is `EffectColor.cct`, 0-100.
+- `cctV` (byte 8) is the white level, 0-100.
+- On `voiceControlPage` both levels come from one mix ratio `r` (0 to 1): `V = v x r` and `cctV = cctV x (1 - r)` (`voice_control_home_biz_component/effect.dart`, `_onSendRGBColor`). White alone is therefore V = 0 with the level in `cctV`.
+- `voiceControlPage` passes a zero fade (bytes 9-11 `00 00 00`); the other two pages pass 200 ms (`00 00 14`).
+
+Integration note: products 88 and 134 get a white colour mode with brightness only. The command is `E0 01 00 C1 00 00 00 00 <level> 00 00 14 00 00`. Which `cct` value the app holds for a one-channel white was not traced, so 0 (the warm end) is sent **[inferred]**. Colour and white together ("Mixed light") are not offered. Product 2456 is in the set and is not routed to the family (database row, no launcher).
 
 ## Family 4: v3
 
@@ -184,25 +201,28 @@ E0 01 <preview> <mode> <hs_hi> <hs_lo> <V> <cct> <cctV> <gradient x3> <delay x2>
 | 3 | mode | See the mode table |
 | 4-5 | hue and saturation | `(hue << 7) OR sat`, big-endian. Hue 0-360, saturation 0-100. |
 | 6 | V | Colour value 0-100. This byte is the brightness. |
-| 7 | cct | Colour temperature 0-100 |
-| 8 | cctV | White brightness 0-100 |
-| 9-11 | gradient | 24-bit fade time. `00 00 14` in every capture. On the `3B` form of the same field the unit is 10 ms **[device]** (product 0x27), which would make `0x14` 200 ms. The unit is **[inferred]** for `E0 01`. |
-| 12-13 | delay | 16-bit. `00 00` in every capture. The countdown command puts a time in seconds here **[asm]**. |
+| 7 | cct | Colour temperature 0-100 **[asm]** (named argument of `buildStaticHEXCommon`) |
+| 8 | cctV | White brightness 0-100 **[asm]** |
+| 9-11 | gradient | 24-bit fade time. `00 00 14` in every capture. **[asm]** `buildStaticHEXCommon` writes the `gradient` duration in units of 10 ms (microseconds / 1000 / 10), so `0x14` is 200 ms. |
+| 12-13 | delay | 16-bit. `00 00` in every capture. **[asm]** the `delay` duration in seconds. |
 
 Mode bytes:
 
 | Mode | Meaning | Evidence |
 |---|---|---|
 | `23` / `24` | Power on / off (all other bytes zero) | **[capture]** #126, **[asm]** |
+| `25` | Sent by one of the voice-control power handlers when the state to set is null **[asm]**. Toggle **[inferred]**. Not implemented. | **[asm]** `sendPowerCommand`, libapp `0x30bd1c4` |
 | `A1` | RGB colour (hue, saturation, V) | **[capture]** PR #101, **[asm]** |
 | `B1` | White: `cct` and `cctV` (bytes 4-6 zero) | **[capture]** #114 (cct 0), **[asm]** `buildHEXDimCctBrightnessCmd`, `symphony_scene/builder.dart:9059` |
 | `B9` | Warm white, level in the V byte | **[asm]** `buildHEXSetWarmWhiteCmd`, `:8490` |
-| `C1` | RGB and white together | **[capture]** #126, **[asm]** `buildC1RGBCCTHEXCommand`, `color/builder.dart:323` |
+| `C1` | RGB and white together | **[capture]** #126, **[asm]** `onSendMixColorCommand` (voice-control pages), `buildC1RGBCCTHEXCommand`, `color/builder.dart:323` |
 | `C3` | RGB only | **[asm]** `buildC3RGBHEXCommand`, `:164` |
 | `C4` | White only (`cct`, `cctV`) | **[asm]** `buildC4CCTHEXCommand`, `:6` |
 | `29` / `2A` / `2C` | Set speed / speed up / speed down. Byte 4 is the value, the rest zero. Changes the speed of a running effect without restarting the effect. | **[asm]** `buildStaticSpeedHEXCommon`, `common2.0_E0.dart:109-217`. Meaning of `2A`/`2C` **[inferred]**. Not implemented. |
 
-The integration sends `A1` (v3), `C1` (E0 01 family) and `B1` (segment white on product 170), always with `cct` = 0. On a product 197 the `A1` form also sets a solid colour **[device]**.
+The integration sends `A1` (v3), `C1` (E0 01 family) and `B1` (segment white on product 170), always with `cct` = 0. `cctV` is 0 as well, except in the white mode of products 88 and 134. On a product 197 the `A1` form also sets a solid colour **[device]**.
+
+A second `C1` builder exists in the app's scene module: `buildStaticColorHEXCommon` (`magichome2_send_command/src/voice_control/builder.dart:1862`) writes `E0 01 01 C1 hs_hi hs_lo V <cct> <cctV> 00 00 02 00 00`, with preview `01` and a 20 ms fade **[asm]**. The control pages do not use that builder for the live colour.
 
 Two other forms exist in the app and are not used by the integration **[asm]** / **[json]**:
 
@@ -253,9 +273,10 @@ The device reports the values in its `EA 81` state: byte 16 is the segment count
 
 ## Open items
 
-- Products 87, 88, 100 and 195 use `E1 24` for music in the app. Not implemented, so those products are offered no music modes.
-- Product 100 opens `voiceControlPage` in the app, which shows `SymphonyControl.defaultList` (43 scenes), not the 73-scene list the integration's templates come from. The payloads of that list were not extracted. Product 100 is confirmed working on the captured templates.
+- `E1 24` music (87, 88, 100, 195, 253, 514), the `voiceControlPage` scene list (87, 88, 100, 195) and warm white (88, 134) are implemented from the app and not confirmed on a device.
+- The scene list `voiceControlSymphonyPage` shows for 253 and 514 was not read. Those products keep the default table (253 with its engine limit from issue #130).
 - Which command the curtain page sends for an IC-selectable curtain (97, 173, 174, 179). One capture from 97 or 179 would settle the split inside the curtain launcher.
 - Whether `symphonyCarrierPage` (594, 595) and `voiceControlSymphonyIIPage` (624, 636) belong with the E0 01 family.
-- Colour temperature for v3 products (product 62) and for E0 01 products (`cct` and `cctV` bytes are sent as zero).
+- Colour temperature for v3 products (product 62). No E0 01 product has `temp_cct` in the database, so the `cct` byte is always sent as zero.
+- Colour and white together ("Mixed light") on products 88 and 134.
 - State from adverts: for BLE version 6 and above the advert carries the whole V2 state. The integration reads power only for `IOTBT` devices.

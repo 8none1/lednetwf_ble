@@ -1019,7 +1019,7 @@ def build_iotbt_e0_music_v2_command(
       Assistant can use. That 1 means "listen on the built-in mic" is read from
       the field name, not seen on the wire.
     - brightness and sensitivity are 0-100. For the device mic the app sends the
-      values of its two sliders, 100 and 100 until the user moves them.
+      two values the page holds for that source, 100 each when it holds none.
     - background colour: both pages send black (five zero bytes).
     - performMode, otherMode, direction and colours: each mode's defaults in
       the app's list (IOTBT_E0_MUSIC_V2_MODES).

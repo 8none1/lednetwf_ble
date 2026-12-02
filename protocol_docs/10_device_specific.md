@@ -148,7 +148,9 @@ Transport is the standard wrapper with cmd_family 0x0A. Payloads (after the 8-by
 | Solid colour | `E0 01 00 C1 <hs_hi> <hs_lo> <V> <cct> <cctV> 00 00 14 00 00` (packed hue and saturation; `00 00 14` is the fade field) |
 | Multi-colour static | `EC 07 00 <bright 01-64> <count> <count x 5-byte colour>` (not implemented; state then reports mode 0x24) |
 | Scene | `E1 21 00 <bright> <type> <otherMode> <direction> <density> <speed> <rotate> <5-byte bg> <count> <count x 5-byte colour>` |
+| White (products 88, 134) | `E0 01 00 C1 00 00 00 00 <cctV> 00 00 14 00 00` (the colour command with V 0 and the white level in cctV; from the app, not captured) |
 | Music mode (device mic) | `EC 03 <micOpen> <bright> <mode 01-09> <afterglow> <sensitivity> <count> <count x 5-byte colour>` (from the app, not captured) |
+| Music mode (device mic), products 87, 88, 100, 195, 253, 514 | `E1 24 <isOpen> <bright> <performMode> <otherMode> <direction> <sensitivity> 00 x16 <pointMode> <5-byte bg> <count> <count x 5-byte colour>` (from the app, not captured) |
 
 **Scenes 43-82 and the vendor app's field names.** The Dazzle Bright app (a Surplife
 white label) builds `E1 21` in `buildCustomModeHEXCommand` as
@@ -171,10 +173,19 @@ afterglow `00`, the speed slider as sensitivity (default 50) and the six default
 of the app's music page (red, yellow, green, cyan, blue, magenta). The micOpen value,
 the colour list and whether every product accepts all nine modes are assumptions: the
 command has not been captured or tested on a device. This family is never sent the
-`E1 05` music command. In the app `EC 03` belongs to the voiceControlIIPage and
-voiceControlSymphonyPage pages; the voiceControlPage products (87, 88, 100, 195) use
-`E1 24` instead, which is not implemented, so they are not offered the music modes
-(`const.IOTBT_E0_NO_EC03_MUSIC_PRODUCT_IDS`).
+`E1 05` music command. In the app `EC 03` belongs to the voiceControlIIPage page only.
+The voiceControlPage products (87, 88, 100, 195) and the voiceControlSymphonyPage
+products (253, 514) send `E1 24` instead, each page with its own mode list, and are
+offered those modes in place of the `EC 03` ones (since the release after 2.0.1-beta35; layout and lists
+in [20_scene_and_music_commands.md](20_scene_and_music_commands.md)).
+
+**Product 100's own scene list.** In the app, products 87, 88, 100 and 195 open
+voiceControlPage, which shows `SymphonyControl.defaultList` and not the 73-scene list
+above. Since the release after 2.0.1-beta35 those four products are offered that list (40 scenes on 100,
+24 on 195, 43 on 87 and 88). Product 100 was confirmed on the captured templates before
+the change; seven scenes of its own list are byte-identical to one of those templates
+and keep their old names (Halloween 2, Forest Day, Birthday, Science, Rainbow Water,
+Quality Stroke, Trend). The rest of the list has not been seen on a device.
 
 Brightness is the V byte of the colour tuple. The 42 captured scene payloads are stored verbatim
 (`protocol.IOTBT_E0_SCENES`) apart from byte 3, which the integration replaces with the
@@ -182,6 +193,9 @@ requested brightness (`0x01`-`0x64`; the captures all have `0x64`). The #126 cap
 notes label byte 3 as overall brightness; the effect is not yet confirmed by eye. Since
 2.0.1-beta29 byte 8 carries the speed slider value (`0x01`-`0x64`, higher is faster;
 the captures all have `0x50`), so moving the slider resends the scene at the new speed.
+Since the release after 2.0.1-beta35 selecting a scene sends the preset's own speed (the captured `0x50`
+for most) and moves the slider there; before that every scene started at the slider
+value, 50 by default.
 The speed byte position is confirmed: a tester on product 197 (firmware 43)
 sent `E1 21` frames with different speed values, the state reply echoed each one, and
 `0xC8` (above the app's maximum of `0x64`) was accepted and visibly faster. The

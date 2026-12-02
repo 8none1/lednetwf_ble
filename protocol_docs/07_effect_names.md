@@ -16,7 +16,7 @@ The tables in the first part are generated from `const.py` and `protocol.py`. Au
 | `ADDRESSABLE_0x53` ring lights | 113 named effects and "Cycle Through All Modes" | v1 integration (`const.ADDRESSABLE_0x53_EFFECTS`) |
 | `IOTBT` curtain-light set and v3 | "Effect 1" to "Effect 12" (to "Effect 17" on product 194), and 8 music modes "Music 1, 2, 3, 4, 7, 8, 12, 13" | Numbered |
 | `IOTBT_SEGMENT` | **77 scenes and 26 music modes** | Vendor app, see below |
-| `IOTBT_E0` string lights | **82 scenes and 9 music modes**, fewer on products 224, 231, 232 and 253 | Vendor apps, see below |
+| `IOTBT_E0` string lights | **82 scenes and 9 music modes**, fewer on products 224, 231, 232 and 253. Products 87, 88, 100 and 195 have their own list of up to 43 scenes and 8 music modes. Product 253 has 10 music modes of its own. | Vendor apps, see below |
 
 The Symphony Scene (1-44) and Build (1-300) names in the second part of this document are **not** used by the integration: Symphony controllers are sent `42` Function Mode effects, which are numbered 1-100.
 
@@ -106,6 +106,23 @@ The curtain-light set and v3 families are offered modes 1, 2, 3, 4, 7, 8, 12 and
 | 27 | Summer Wind | 55 | Game |  |  |
 | 28 | Moonlight | 56 | Party |  |  |
 
+IDs 83-118 are the scenes of the vendor app's `voiceControlPage` list (`SymphonyControl.defaultList`) that are not byte-identical to one of 1-82. Only products 87, 88, 100 and 195 are offered them. Names are the app's; three carry a suffix to stay unique (108, 110, 111).
+
+| ID | Name | ID | Name | ID | Name |
+|---|---|---|---|---|---|
+| 83 | Candlelight | 95 | Colorful shooting stars | 107 | Gorgeous |
+| 84 | Christmas | 96 | Building Blocks | 108 | Warmth (Cozy) |
+| 85 | Colorful jump | 97 | Future | 109 | Halloween |
+| 86 | Dynamic | 98 | Dream realm | 110 | Halloween 2 (Filling Breathe) |
+| 87 | Colorful gradient | 99 | Colorful | 111 | Halloween 3 (Interval) |
+| 88 | Dreamlike | 100 | Warning | 112 | Frightened |
+| 89 | Colorful strobe | 101 | Christmas tree | 113 | Accumulation |
+| 90 | Firefly | 102 | Warmth | 114 | Time Travel |
+| 91 | Stars | 103 | Falling snow | 115 | Tunnel |
+| 92 | Sparkling | 104 | Sublimation | 116 | Shine |
+| 93 | Blossom | 105 | Collision | 117 | Flow |
+| 94 | Fireworks | 106 | Segmentation | 118 | Spark |
+
 Per-product lists (`protocol.iotbt_e0_hidden_scenes`):
 
 | Product | Scenes shown | Hidden IDs | Reason |
@@ -113,17 +130,40 @@ Per-product lists (`protocol.iotbt_e0_hidden_scenes`):
 | 253 (tree star) | 55 | 2, 6, 7, 8, 9, 10, 12, 16, 18, 23, 29, 32, 37, 38, 40, 48, 53, 55, 56, 58, 59, 67, 69, 71, 73, 77, 80 | The star has no animation engine above `0x16` (issue #130) |
 | 224 | 79 | 15, 54, 76 | The app drops engines 1, 3, 7 and 16 for this product |
 | 231, 232 | 73 | 16, 17, 18, 19, 20, 21, 22, 23, 24 | These products have their own scene table in the app. The table has no entry for the Aurelux-only scenes. The 73 names shown are sent with that table's payloads. |
-| all others | 82 | none | |
+| 100 | 40 | all of 1-82 except 5, 11, 15, 37, 41, 42, 57; and 94, 103, 104 | The app's `voiceControlPage` list. The seven IDs kept from 1-82 are byte-identical to scenes of that list. Below LED version 2 also 37, 116, 117, 118 (36 shown). |
+| 195 | 24 | as product 100, and 37, 41, 42, 57, 95, 96, 105, 106, 108, 109, 111, 112, 113, 114, 115, 117 | The same list less the 18 engines the app removes for this product. Below LED version 2 also 116, 118 (22 shown). |
+| 87, 88 | 43 | all of 1-82 except 5, 11, 15, 37, 41, 42, 57 | The same list at other speeds, with Fireworks, Falling snow and Sublimation. Below LED version 2 also 37, 116, 117, 118 (39 shown). |
+| all others | 82 | 83-118 | |
+
+Since the release after 2.0.1-beta35 products 87, 88, 100 and 195 are no longer offered the other 75 names of 1-82. The names kept are Halloween 2, Forest Day, Birthday, Science, Rainbow Water, Quality Stroke and Trend.
 
 ## IOTBT E0 01 string lights: 9 music modes (`EC 03`)
 
-`const.IOTBT_E0_MUSIC_EFFECTS`. Not offered to products 87, 88, 100 and 195, which use a different music command in the app. Not yet confirmed on a device.
+`const.IOTBT_E0_MUSIC_EFFECTS`. Not offered to products 87, 88, 100, 195, 253 and 514, which use `E1 24` in the app. Not yet confirmed on a device.
 
 | ID | Name | ID | Name | ID | Name |
 |---|---|---|---|---|---|
 | 1 | Music: Sync Breath | 4 | Music: Jump | 7 | Music: Columnar Rhythm |
 | 2 | Music: Async Breath | 5 | Music: Strobe | 8 | Music: Water |
 | 3 | Music: Gradient | 6 | Music: Background Flicker | 9 | Music: Spectrum |
+
+## IOTBT E0 01 string lights: music modes of products 87, 88, 100, 195, 253 and 514 (`E1 24`)
+
+`const.IOTBT_E0_MUSIC_V2_VOICE_CONTROL_EFFECTS` and `const.IOTBT_E0_MUSIC_V2_SYMPHONY_EFFECTS`. The bytes each mode sends are in [20_scene_and_music_commands.md](20_scene_and_music_commands.md). Not yet confirmed on a device.
+
+Products 87, 88, 100 and 195 (the app's names):
+
+| Name | Name | Name | Name |
+|---|---|---|---|
+| Music: Breathe | Music: Flow | Music: Twinkle | Music: Brisk |
+| Music: Cheerful | Music: Energy | Music: Relax | Music: Passion |
+
+Products 253 and 514 (the app shows previews and no names; these are its enum identifiers):
+
+| Name | Name | Name | Name | Name |
+|---|---|---|---|---|
+| Music: Star Burst | Music: Start Flash | Music: Colorful Amplification | Music: Flicker | Music: Segmented Flash |
+| Music: Stroboscopic | Music: Specific Flash | Music: Drums | Music: Music Water | Music: Change Color |
 
 ---
 
