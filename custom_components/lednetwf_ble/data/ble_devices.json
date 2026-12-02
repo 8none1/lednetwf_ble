@@ -6877,6 +6877,37 @@
         "isEffect": false,
         "deviceMinVer": 0,
         "value": {}
+      },
+      {
+        "code": "set_wiring_preview",
+        "desc": "Unified command 2.0 sort settings - preview",
+        "name": "Unified command 2.0 sort settings - preview",
+        "type": "Hex",
+        "deviceMinVer": 4,
+        "value": {}
+      },
+      {
+        "code": "set_wiring_v2",
+        "desc": "Unified command 2.0 set wiring type (if wiring min/max is null, wiring not supported)",
+        "name": "Unified command 2.0 set wiring type",
+        "type": "Json",
+        "deviceMinVer": 4,
+        "value": {
+          "fields": [
+            {
+              "fieldName": "wiring",
+              "max": 6,
+              "min": 4,
+              "step": 2
+            },
+            {
+              "fieldName": "sort",
+              "max": 3,
+              "min": 1,
+              "step": 1
+            }
+          ]
+        }
       }
     ],
     "hexCmdForms": {
@@ -10694,7 +10725,7 @@
         "desc": "Function settings",
         "name": "Function settings",
         "type": "Hex",
-        "deviceMinVer": 0,
+        "deviceMinVer": 9,
         "value": {}
       },
       {
@@ -10779,7 +10810,7 @@
         "desc": "Unified command switch",
         "name": "Power switch",
         "type": "Json",
-        "deviceMinVer": 1,
+        "deviceMinVer": 0,
         "value": {
           "fields": [
             {
@@ -10843,7 +10874,7 @@
         "desc": "Unified command brightness adjustment",
         "name": "Brightness",
         "type": "Json",
-        "deviceMinVer": 1,
+        "deviceMinVer": 0,
         "value": {
           "fields": [
             {
@@ -10872,7 +10903,7 @@
         "desc": "Unified command RGB adjustment",
         "name": "Color mode",
         "type": "Hex",
-        "deviceMinVer": 1,
+        "deviceMinVer": 0,
         "value": {}
       },
       {
@@ -11149,6 +11180,175 @@
         "code": "get_timer_list",
         "desc": "Get timer list (send value is null)",
         "name": "Get timer list",
+        "type": "Hex",
+        "deviceMinVer": 0,
+        "value": {}
+      },
+      {
+        "code": "multiple_screen_data",
+        "desc": "Addressable/SymphonyMulti-screen",
+        "name": "Addressable/SymphonyMulti-screen",
+        "type": "Hex",
+        "deviceMinVer": 2,
+        "value": {}
+      },
+      {
+        "code": "timer_data",
+        "desc": "Set timer",
+        "name": "Set timer",
+        "type": "Hex",
+        "deviceMinVer": 0,
+        "value": {}
+      },
+      {
+        "code": "state_upload_v2",
+        "desc": "State upload2.0",
+        "name": "State upload2.0",
+        "type": "Hex",
+        "deviceMinVer": 0,
+        "value": {}
+      },
+      {
+        "code": "switch_led_v3",
+        "desc": "UnifiedCommand2.0Power switch",
+        "name": "Power switch",
+        "type": "Json",
+        "deviceMinVer": 0,
+        "value": {
+          "fields": [
+            {
+              "fieldName": "preview",
+              "max": 255,
+              "min": 0,
+              "step": 1
+            },
+            {
+              "fieldName": "open",
+              "step": 1
+            },
+            {
+              "fieldName": "delay",
+              "max": 65535,
+              "min": 0,
+              "step": 1
+            },
+            {
+              "fieldName": "gradient",
+              "max": 16777215,
+              "min": 0,
+              "step": 1
+            }
+          ]
+        }
+      },
+      {
+        "code": "timer_data_v2",
+        "desc": "Unified command set timer 2.0",
+        "name": "Set timer 2.0",
+        "type": "Hex",
+        "deviceMinVer": 0,
+        "value": {}
+      },
+      {
+        "code": "colour_data_v3",
+        "desc": "UnifiedCommand2.0Adjustrgb",
+        "name": "Color mode",
+        "type": "Hex",
+        "deviceMinVer": 0,
+        "value": {}
+      },
+      {
+        "code": "get_timer_list_v2",
+        "desc": "Unified command 2.0 timer list (send value is null)",
+        "name": "Get timer list 2.0",
+        "type": "Hex",
+        "deviceMinVer": 0,
+        "value": {}
+      },
+      {
+        "code": "wake_up",
+        "desc": "Wake up",
+        "name": "Wake up",
+        "type": "Hex",
+        "deviceMinVer": 0,
+        "value": {}
+      },
+      {
+        "code": "wake_up_inquire",
+        "desc": "Wake up query",
+        "name": "Wake up query",
+        "type": "Hex",
+        "deviceMinVer": 0,
+        "value": {}
+      },
+      {
+        "code": "fall_asleep",
+        "desc": "Fall asleep",
+        "name": "Fall asleep",
+        "type": "Hex",
+        "deviceMinVer": 0,
+        "value": {}
+      },
+      {
+        "code": "fall_asleep_inquire",
+        "desc": "Fall asleep query",
+        "name": "Fall asleep query",
+        "type": "Hex",
+        "deviceMinVer": 0,
+        "value": {}
+      },
+      {
+        "code": "countdown",
+        "desc": "Countdown",
+        "name": "Countdown",
+        "type": "Hex",
+        "deviceMinVer": 0,
+        "value": {}
+      },
+      {
+        "code": "music_data_hc3",
+        "desc": "NewAddressable/SymphonyMusic modeCommand",
+        "name": "Music mode",
+        "type": "Hex",
+        "deviceMinVer": 0,
+        "value": {}
+      },
+      {
+        "code": "custom_data_hc3",
+        "desc": "Addressable/SymphonyCustom mode",
+        "name": "Custom mode",
+        "type": "Hex",
+        "deviceMinVer": 0,
+        "value": {}
+      },
+      {
+        "code": "linkage_hc3",
+        "desc": "Addressable/SymphonyLinkage mode",
+        "name": "Linkage mode",
+        "type": "Hex",
+        "deviceMinVer": 0,
+        "value": {}
+      },
+      {
+        "code": "static_colorful_hc3",
+        "desc": "Addressable/SymphonyMulti-colorStatic mode",
+        "name": "Multi-colorStatic mode",
+        "type": "Hex",
+        "deviceMinVer": 0,
+        "value": {}
+      },
+      {
+        "code": "smear_hc3",
+        "desc": "Addressable/SymphonySmear/Paint",
+        "name": "Smear/Paint",
+        "type": "Hex",
+        "deviceMinVer": 0,
+        "value": {}
+      },
+      {
+        "code": "set_wiring_preview",
+        "desc": "Unified command 2.0 sort settings - preview",
+        "name": "Unified command 2.0 sort settings - preview",
         "type": "Hex",
         "deviceMinVer": 0,
         "value": {}
@@ -13918,13 +14118,21 @@
         "desc": "Addressable/SymphonySmear/PaintV2",
         "name": "PreviewSmear/Paint",
         "type": "Hex",
-        "deviceMinVer": 6,
+        "deviceMinVer": 3,
         "value": {}
       },
       {
         "code": "microphone_V2",
         "desc": "Hardware microphone",
         "name": "Hardware microphone",
+        "type": "Hex",
+        "deviceMinVer": 0,
+        "value": {}
+      },
+      {
+        "code": "game",
+        "desc": "Fun/Game feature",
+        "name": "Fun/Game feature",
         "type": "Hex",
         "deviceMinVer": 0,
         "value": {}
@@ -29119,6 +29327,14 @@
         "type": "Hex",
         "deviceMinVer": 0,
         "value": {}
+      },
+      {
+        "code": "horizontal_screen_mode",
+        "desc": "LandscapeMode",
+        "name": "LandscapeMode",
+        "type": "Hex",
+        "deviceMinVer": 0,
+        "value": {}
       }
     ],
     "hexCmdForms": {},
@@ -29528,13 +29744,21 @@
         "desc": "Addressable/SymphonySmear/PaintV2",
         "name": "PreviewSmear/Paint",
         "type": "Hex",
-        "deviceMinVer": 6,
+        "deviceMinVer": 3,
         "value": {}
       },
       {
         "code": "microphone_V2",
         "desc": "Hardware microphone",
         "name": "Hardware microphone",
+        "type": "Hex",
+        "deviceMinVer": 0,
+        "value": {}
+      },
+      {
+        "code": "game",
+        "desc": "Fun/Game feature",
+        "name": "Fun/Game feature",
         "type": "Hex",
         "deviceMinVer": 0,
         "value": {}

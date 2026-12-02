@@ -45,6 +45,7 @@ from .const import (
     IOTBT_E0_PRODUCT_IDS,
     IOTBT_E0_WARM_WHITE_PRODUCT_IDS,
     IOTBT_V3_PRODUCT_IDS,
+    IOTBT_PRODUCT_IDS_AMBIGUOUS_IN_0x81,
     IOTBT_SEGMENT_PRODUCT_IDS,
     IOTBT_SEGMENT_WHITE_PRODUCT_IDS,
     IOTBT_DEFAULT_EFFECT_COUNT,
@@ -677,9 +678,15 @@ class LEDNetWFDevice:
 
         The app's database gives every product `switch_led` from version 0 and
         `switch_led_v2` (the 0x3B power command) only to some products, each
-        from a version of its own. Products with no `switch_led_v2` at this
-        device's version get 0x71: 0x44, 0x54, 0xA1, 0xA2, 0xE1 and 0xE2 at
-        every version, the rest below their version.
+        from a version of its own.
+
+        - Products with no `switch_led_v2` at any version (0x44, 0x54, 0xA1,
+          0xA2, 0xE1, 0xE2) get 0x71 whatever the version.
+        - Products with `switch_led_v2` from some version get 0x71 only when
+          an LED version has been seen and it is below that version. With no
+          LED version seen (no identity advert and no state reply yet) the
+          answer is 0x3B, which is what every release up to 2.0.1-beta34 sent
+          these products. The BLE version is not used for this choice.
 
         Not used for products that are not in the database (they keep 0x3B)
         or for POWER_3B_FIELD_CONFIRMED_PRODUCT_IDS.
@@ -689,7 +696,11 @@ class LEDNetWFDevice:
         app_device = self._app_device()
         if app_device is None or "switch_led" not in app_device.functions:
             return False
-        return not app_device.supports_function("switch_led_v2", self.device_version)
+        if "switch_led_v2" not in app_device.functions:
+            return True
+        if self._led_version is None:
+            return False
+        return not app_device.supports_function("switch_led_v2", self._led_version)
 
     @property
     def uses_colour_data(self) -> bool:
@@ -699,7 +710,8 @@ class LEDNetWFDevice:
         and no `colour_data_v2` (the 0x3B A1 command) at this device's version.
         In the database that is product 0xA1 (31 R G B 00 00 0F cks) and
         product 0xA2 (46 R G B 00 00 cks). 0xA3 and later have colour_data_v2
-        from version 1 and no colour_data, so they keep 0x3B.
+        (0xA3 from version 0, 0xA4 and 0xA6 from 1) and no colour_data, so they
+        keep 0x3B.
         """
         app_device = self._app_device()
         if app_device is None or "colour_data" not in app_device.hex_cmd_forms:
@@ -1528,8 +1540,14 @@ class LEDNetWFDevice:
         - Effect mode: from byte 6 (R position), scaled 0-100 → 0-255
         """
         if len(data) >= 14 and data[0] == 0x81:
-            # Byte 1 of a real 0x81 reply is the product ID (8-bit)
-            self._adopt_product_id_from_state(data[1], "0x81")
+            # Byte 1 of a real 0x81 reply is the product ID, 8 bits only. An
+            # IOTBT device can have a 16-bit ID (the app's launchers list 257
+            # to 641), and then this byte is its low byte: 595 (0x0253) reads
+            # as 83, a segment product. Where the low byte of a known 16-bit
+            # ID lands in a family table, wait for the advert or an EA 81
+            # reply, which carry all 16 bits.
+            if not (self.is_iotbt and data[1] in IOTBT_PRODUCT_IDS_AMBIGUOUS_IN_0x81):
+                self._adopt_product_id_from_state(data[1], "0x81")
             # Byte 10 is the LED version (the app takes it from a real reply)
             self._led_version = data[10]
 
@@ -1568,7 +1586,13 @@ class LEDNetWFDevice:
             # Effect mode (mode_type=0x25) - this is Function Mode for Symphony devices
             # For has_ic_config devices, effect_id 1-100 are Function Mode effects
             # NOT Settled Mode effects (which report mode_type=0x61)
-            if self.has_ic_config:
+            if self.uses_symp_scene:
+                # Product 0xA1 runs effects by 16-bit model number (100-399,
+                # `61 <hi> <lo> <speed> 0F`). The one state byte here cannot
+                # name one of 300 effects, and the 1-100 table of the 0x42
+                # products does not apply. Keep the effect that was set.
+                pass
+            elif self.has_ic_config:
                 # Function Mode effects: use SYMPHONY_EFFECTS directly (bypass _effect_id_to_name)
                 from .const import SYMPHONY_EFFECTS
                 self._effect = SYMPHONY_EFFECTS.get(result["effect_id"])
@@ -1610,9 +1634,17 @@ class LEDNetWFDevice:
                 # - speed_byte is 1-31 (1=slow, 31=fast)
                 brightness_pct = result["r"] if result["r"] > 0 else 100
                 self._brightness = int(brightness_pct * 255 / 100)
-                # Convert speed: value1 = speed_byte × 3, speed_byte is 1-31 (1=slow, 31=fast)
                 raw_value1 = result["value1"]
-                if raw_value1 > 0:
+                if raw_value1 > 0 and not self.uses_symp_scene:
+                    # The 0x42 products echo the speed they were sent: byte 5 is
+                    # the same 1-100 percent as the 42 <id> <speed> <bright>
+                    # command. Seen on 0xA3, 2 Dec 2026: sent 0x32, 0x5A, 0x0A
+                    # and the replies carried 0x32, 0x5A, 0x0A. The old
+                    # "speed_byte x 3" decode turned 90 into 96 and 10 into 6.
+                    self._effect_speed = max(1, min(100, raw_value1))
+                elif raw_value1 > 0:
+                    # 0xA1 (61 effects): scale unconfirmed, keep the old decode.
+                    # value1 = speed_byte x 3, speed_byte is 1-31 (1=slow, 31=fast)
                     speed_byte = raw_value1 // 3
                     # Clamp to valid range 1-31
                     speed_byte = max(1, min(31, speed_byte))
@@ -2189,14 +2221,14 @@ class LEDNetWFDevice:
                 rgb[0], rgb[1], rgb[2], brightness_pct
             )
         elif self.is_iotbt:
-            # Standard IOTBT devices use 0xE2 command with hue-based color (not RGB)
-            # Source: protocol_docs/17_device_configuration.md - Color Command (0xE2)
+            # Default (curtain-light) family: E2 0B with a packed 7-bit hue,
+            # 4-bit saturation, 5-bit value word (protocol.iotbt_pack_hsv)
             brightness_pct = max(1, round(brightness * 100 / 255)) if brightness > 0 else 0
             packet = protocol.build_iotbt_color_command(
                 rgb[0], rgb[1], rgb[2], brightness_pct
             )
             _LOGGER.debug(
-                "IOTBT device: RGB=(%d,%d,%d), brightness=%d%% -> hue-based color",
+                "IOTBT device: RGB=(%d,%d,%d), brightness=%d%% -> E2 0B packed HSV",
                 rgb[0], rgb[1], rgb[2], brightness_pct
             )
         elif self.uses_color_v2:
@@ -2373,20 +2405,16 @@ class LEDNetWFDevice:
             # Use max(1, ...) to prevent 0% brightness from turning off the light
             brightness_pct = max(1, round(brightness * 100 / 255)) if brightness > 0 else 0
 
-            # Products 9, 28 and 55 have a temp_value_v2 of their own:
-            # `35 B1 <cct> <bright> 00 00 00 01 cks` in place of 0x3B B1.
-            packet = None
-            app_device = self._app_device()
-            if app_device is not None and app_device.supports_function(
-                "temp_value_v2", self.device_version
-            ):
-                packet = self._app_template_packet(
-                    "temp_value_v2", {"cct": temp_pct, "bright": brightness_pct}, prefix="35b1"
-                )
-            if packet is None:
-                packet = protocol.build_cct_command_0x3B(
-                    temp_pct, brightness_pct, delay=self._v2_delay(transition, 0)
-                )
+            # Every product gets 0x3B B1 here, CCT lamps 9, 28 and 55 included.
+            # Their database rows carry a `temp_value_v2` template of their own
+            # (35 B1 <cct> <bright> 00 00 00 01), but the app's CCT pages do not
+            # use it: device_cct and device_cct_lamp send white through
+            # _onSendCCTCommand -> buildCCTHEXCommand (3B B1) with no product or
+            # version test, and no Dart builder emits opcode 0x35. The template
+            # is only read by the timer, device-test and SIG-mesh providers.
+            packet = protocol.build_cct_command_0x3B(
+                temp_pct, brightness_pct, delay=self._v2_delay(transition, 0)
+            )
             _LOGGER.debug("Setting CCT: kelvin=%d, temp_pct=%d%% (0=warm, 100=cool), brightness_pct=%d%%",
                           kelvin, temp_pct, brightness_pct)
 

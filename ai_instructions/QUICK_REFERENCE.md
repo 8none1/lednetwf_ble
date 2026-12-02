@@ -33,7 +33,7 @@
 
 ### Symphony Controllers
 
-"App colour cmd" is the vendor app's template. Since 2.0.1-beta35 the integration sends the app's colour command to 0xA1 and 0xA2, `61` effects to 0xA1 and `42` effects to the rest. Under a `LEDnetWF` name the `symphonyE1` products (0x5B, 0xAA-0xAD) get `3B A1` and `42`, not the app's `E1` commands (see `protocol_docs/INDEX.md`, "Where the code and the app disagree").
+"App colour cmd" is the vendor app's template. Since 2.0.1-beta35 the integration sends the app's colour command to 0xA1 and 0xA2, `61` effects to 0xA1 and `42` effects to the rest. Under a `LEDnetWF` name the `symphonyE1` products (0xAA-0xAD) get `3B A1` and `42`, not the app's `E1` commands (see `protocol_docs/INDEX.md`, "Where the code and the app disagree").
 
 | ID | Hex | Name | App colour cmd | Mic in integration | Notes |
 |----|-----|------|-----|---------|-------|
@@ -42,7 +42,7 @@
 | 163 | 0xA3 | Symphony_new | `3B A1` (`colour_data_v2`) | Yes | |
 | 164 | 0xA4 | Symphony_new | `3B A1` | No | JSON lists `symp_mic_info`; unresolved |
 | 166 | 0xA6 | Symphony_new | `3B A1` | Yes | |
-| 91 | 0x5B | Symphony_Strip | `E1 03` in the app (`symphonyE1`) | No | Same database row as 121 and 170. A SIMPLE strip in the integration before 2.0.1-beta35. No capture |
+| 91 | 0x5B | Strip_Controller | `E1 03` in the app (`symphonyE1`) | No | Same database row as 121 and 170, but no launcher and no panel. The integration treats it as a SIMPLE strip (`31` colour, `38` effects, candle); beta35 alone typed it as Symphony. No capture |
 | 170 | 0xAA | Symphony_Line | `E1 03` in the app (`symphonyE1`) | No | App: device mic via `E1 05`. Named `IOTBT`: segment family |
 | 171 | 0xAB | Symphony_Line | `E1 03` in the app | No | As 170 |
 | 172 | 0xAC | Symphony_Curtain | curtain launcher | No | |
@@ -50,7 +50,7 @@
 
 ### CCT Only
 
-Products 9 and 28 take `35 B1 <cct> <bright> 00 00 00 01 cks` for white (their own `temp_value_v2`); the others take `3B B1`.
+All of these take `3B B1` for white, which is what the app's CCT pages send (`buildCCTHEXCommand`). Products 9 and 28 also have a `35 B1 <cct> <bright> 00 00 00 01 cks` template (`temp_value_v2`) that the pages do not use; beta35 alone sent it.
 
 | ID | Hex | Name |
 |----|-----|------|
@@ -76,7 +76,7 @@ Known families:
 
 | Family | Power | Colour | Effects | Music |
 |--------|-------|--------|---------|-------|
-| "telink" = vendor curtain-light set (product 194: IOTBT812) | `71 23/24` | `E2 0B <hue> <0xE0\|lvl>` | `E0 02`, 12 (17 on 194) | `E1 05`, 8 modes |
+| "telink" = vendor curtain-light set (product 194: IOTBT812) | `71 23/24` | `E2 0B` + 16-bit word: 7-bit hue, 4-bit saturation, 5-bit value | `E0 02`, 12 (17 on 194) | `E1 05`, 8 modes |
 | Segment (products 121, 170, 173 and the `symphonyTabBarsPage` group) | `3B 23/24` | `E1 03` + `A1` entries | `E1 01`, 77 scenes | `E1 05`, 26 modes |
 | v3 (product 62: ZJ-BBLA-RGBWW, PR #101) | `71 23/24` | `E0 01 00 A1 ...` | `E0 02` (unconfirmed) | `E1 05`, 8 modes |
 | E0 01 string lights (products 100, 197, 253 and the voice-control page group) | `E0 01 00 23/24` | `E0 01 00 C1 ...` | `E1 21`, 82 scenes | `EC 03`, 9 modes (not on 87, 88, 100, 195) |

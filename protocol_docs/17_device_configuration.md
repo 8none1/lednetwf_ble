@@ -356,6 +356,7 @@ LED count is returned in the 0x81 state response at bytes 11-12 (big-endian).
 
 - Write: `62 00 <count> <chip> <order> <cks>`, sent with cmdId `0x0A`. Chip numbering is `const.RingLedType` (1 WS2812B, 2 SM16703, 3 WS2811, 4 UCS1903, 5 SK6812, 6 INK1003), which differs from the strip numbering above. Colour order 0-5 as for strips.
 - The write happens only when an LED field is changed in the options form. Before 2.0.1-beta33 any options save wrote the form defaults (60 LEDs, WS2812B, GRB) to the light.
+- Known limit: a ring whose own configuration is not 60 LEDs / WS2812B / GRB cannot be given those values by saving the untouched form, because the form defaults are the baseline the save is compared with and the ring is not asked for its settings. Change one value, save, change it back and save: the second save writes the defaults. Writing on the first save instead would bring back the pre-beta33 behaviour.
 - The count is one byte (1-255). Byte 1 of the command is probably the high byte of a 16-bit count (**inferred** from the 13-byte Symphony form). Not tested.
 - The settings are read with the `63` query during setup only.
 

@@ -24,11 +24,11 @@ Every product in `ble_devices.json` has a list of functions, each with a `device
 | `switch_led_v2` | per product, see below | `3B 23/24 ...` |
 | `colour_data` | 0, products with a template of their own | `31 ...` or `46 ...`, per product |
 | `colour_data_v2` | per product | `3B A1 ...` |
-| `temp_value_v2` | per product | `3B B1 ...`, or `35 B1 ...` on products 9, 28, 55 |
+| `temp_value_v2` | per product | `3B B1 ...`. Products 9, 28 and 55 carry a `35 B1 ...` template of their own, which the control pages do not use (see below) |
 | `warm_value` | 0, RGBW products | `31 00 00 00 <level> 0F 0F cks` |
 | `bright_value_v2` | per product | `3B 01 ...` |
 
-`switch_led_v2` minimum versions **[json]**: 0 for 0x53, 0x56, 0xAA-0xAD; 1 for 0x08, 0x3C, 0x10, 0x1A, 0x1C, 0xA3, 0xA4, 0xA6; 2 for 0x06, 0x48, 0x09; 3 for the CCT family (0x16, 0x37, 0x52, 0x62); 8 for 0x07, 0x0E, 0x1E, 0x29, 0x35 and the dimmers (0x17, 0x21, 0x41); 9 for 0x33. Products 0x44, 0x54, 0xA1, 0xA2, 0xE1 and 0xE2 have no `switch_led_v2` at any version.
+`switch_led_v2` minimum versions **[json]**: 0 for 0x53, 0x56, 0xA3, 0xAA-0xAD (0xA3 from the Dazzle Bright database v43; the older Surplife JSON had 1); 1 for 0x08, 0x3C, 0x10, 0x1A, 0x1C, 0xA4, 0xA6; 2 for 0x06, 0x48, 0x09; 3 for the CCT family (0x16, 0x37, 0x52, 0x62); 8 for 0x07, 0x0E, 0x1E, 0x29, 0x35 and the dimmers (0x17, 0x21, 0x41); 9 for 0x33. Products 0x44, 0x54, 0xA1, 0xA2, 0xE1 and 0xE2 have no `switch_led_v2` at any version.
 
 ---
 
@@ -87,13 +87,17 @@ Product 0x27 stores the colour pre-scaled by the brightness byte: (255, 43, 0) a
 
 `cct` is 0 for the warm end and 100 for the cool end. **[asm]** The state parser computes the same percentage as `CW / (WW + CW)`. On product 0x27, which has one white channel, a `cct` of 0 lights that channel **[device]**.
 
-### White on products 9, 28 and 55: `35 B1`
+### The `35 B1` template of products 9, 28 and 55
 
 ```
 35 B1 <cct> <bright> 00 00 00 01 <cks>
 ```
 
 **[json]** These three products (Ctrl_Ceiling_CCT, TableLamp_CCT, and 55) have a `temp_value_v2` template of their own, `35b1{cct}{bright}00000001`, in place of the shared `3B B1` one. From version 0 on 9 and 28, from 3 on 55.
+
+**[asm]** The control pages do not use that template. Both CCT pages (`magichome2_control_page/src/pages/device_control_page/bulb/color/device_cct/effect.dart` and `.../device_cct_lamp/effect.dart`) send white through `_sendOldCCT`, which dispatches `CCTCommandActionCreator.onSendCCTCmd`. Its handler, `_onSendCCTCommand` (`magichome2_send_command/src/cct/adapter/fish_redux.dart:72-246`), calls `buildCCTHEXCommand` (`3B B1`) for every device that is not private mesh, SIG mesh or Matter, with no product or version test. `_sendNewCCT` leads to the `E0 01` family. No Dart builder emits opcode `35`, and the string `temp_value_v2` is read only by the timer, device-test and SIG-mesh music code. So the live white control of these lamps is `3B B1`, and `35 B1` goes out only where the named function is published, such as a timer.
+
+> **Integration note.** The integration sends `3B B1` to products 9 and 28 (55 is not a supported product). 2.0.1-beta35 alone sent `35 B1`.
 
 ### Brightness: `3B 01`
 
@@ -124,13 +128,17 @@ A capture of fully saturated colours looks exactly like "hue in half-degree unit
 71 24 0F A4    off
 ```
 
-**[json]** `switch_led` = `71{open}0f` with checksum. Every product has it from version 0. The app sends it when the product has no `switch_led_v2` at the device's version (table above).
+There are two forms, from two code paths.
 
-The app's device page sends a shorter form, `71 23` / `71 24` with no terminator and no checksum, as raw `control_data` **[asm]** `_onSendPowerCommand` and `buildPowerHEXCommand`, `magichome2_send_command/src/power/`. **[capture]** issue #114, product 170.
+**[json]** The template: `switch_led` = `71{open}0f` with checksum, four bytes on the wire. Every product has the function from version 0, and below its `switch_led_v2` version (table above) `switch_led` is the product's only power function. The template is what goes out when the named function is published.
+
+**[asm]** The device page: `_onSendPowerCommand` (`magichome2_send_command/src/power/adapter/fish_redux.dart:276-458`) calls `buildPowerHEXCommand` for every device that is not private mesh, SIG mesh or Matter, with no product or version test, and sends the result as raw `control_data`: `71 23` / `71 24`, two bytes, no terminator, no checksum. **[capture]** issue #114, product 170. `buildPowerV2HEXCommand` (`3B`) is called from the scene, quick-control and group code only.
+
+Which of the two a `LEDnetWF` device gets from the current app has not been seen on the wire. The 2024 app sent `3B 23/24` to a product 0x08 at LED version 5 (**[capture]** issue #24), which is the `switch_led_v2` choice the database gives for that version.
 
 CCT and dimmer products also list `switch_led_v1` = `72{open}{delay}{delay}0f{gradient}` **[json]**. When the app prefers it over `71` was not found.
 
-> **Integration note.** The integration follows the table: `71 23/24 0F cks` where the product has no `switch_led_v2` at the LED version, `3B` otherwise. Three products keep `3B` at every version because a user confirmed `3B` on them and the app's `71` has not been seen on the wire for their firmware: 0x33 (issue #86), 0x35 (issue #71) and 0x41 (issue #119, LED version 4, where the database gives `switch_led_v2` from 8). Products not in the database keep `3B`. The two-byte `71` form and `72` are not sent.
+> **Integration note.** The integration follows the table once an LED version has been seen: `71 23/24 0F cks` where the product has no `switch_led_v2` at that version, `3B` otherwise. Until an advert or a state reply has given the LED version, a product whose `switch_led_v2` starts above 0 is sent `3B` (what every release up to 2.0.1-beta34 sent); a product with no `switch_led_v2` at any version is sent `71`. Three products keep `3B` at every version because a user confirmed `3B` on them and the app's `71` has not been seen on the wire for their firmware: 0x33 (issue #86), 0x35 (issue #71) and 0x41 (issue #119, LED version 4, where the database gives `switch_led_v2` from 8). Products not in the database keep `3B`. The two-byte `71` form and `72` are not sent.
 
 ---
 
@@ -190,7 +198,7 @@ The effect command is in [06_effect_commands.md](06_effect_commands.md).
 | Warm white (`warm_value`) | `47 <level> cks` |
 | Effects (`symp_scene_v2`) | `42 <model> <speed> <bright> cks` |
 
-Products 0xA3, 0xA4 and 0xA6 have `switch_led_v2`, `colour_data_v2`, `temp_value_v2` and `bright_value_v2` from version 1 and so use the `3B` family.
+Products 0xA4 and 0xA6 have `switch_led_v2`, `colour_data_v2`, `temp_value_v2` and `bright_value_v2` from version 1 and so use the `3B` family. Product 0xA3 has `switch_led_v2`, `colour_data_v2` and `bright_value_v2` from version 0 and `temp_value_v2` from 1 (**[db]** Dazzle Bright v43; the older Surplife JSON had 1 for all four).
 
 > **Integration note.** For 0xA2 the integration sends `71` and `46`, with the brightness scaled into R, G and B. `45 03` and `47` are not sent (the integration treats 0xA2 as RGB only).
 
