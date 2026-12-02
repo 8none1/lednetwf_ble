@@ -484,18 +484,27 @@ class LEDNetWFDevice:
     def device_version(self) -> int:
         """Return device version for data-driven capability lookup.
 
-        The JSON data uses 'deviceMinVer' (0-4 typically) to indicate which
-        firmware version is required for each function. This maps to the
-        BLE version extracted from the device name suffix or service data.
+        The JSON data uses 'deviceMinVer' to say from which version a product
+        has each function. The vendor app compares it with the LED version
+        (advert identity byte 11, byte 10 of an 0x81 reply, byte 5 of an
+        EA 81 reply), not the BLE version:
+
+        - Binding stores BleSearchDevice.ledVersion as the device's "version"
+          property (magichome2_device/.../bind/ble_bind_help.dart).
+        - The function list drops every DataPoint whose deviceMinVer is above
+          DeviceRespBean.version() (magichome2_home_data_provide/src/home/
+          devices/business.dart, the removeWhere closure in getDps).
+
+        The BLE version is used only until an LED version has been seen
+        (it was the value used for this before 2.0.1-beta35).
 
         Returns:
             Device version number (defaults to 0 if unknown)
         """
-        # BLE version from service data is the most reliable
+        if self._led_version is not None:
+            return self._led_version
         if self._ble_version is not None:
             return self._ble_version
-        # Fall back to parsing device name suffix (e.g., "LEDnetWF07" → 7)
-        # This is handled elsewhere in the codebase
         return 0
 
     @property
@@ -1236,7 +1245,9 @@ class LEDNetWFDevice:
         product_id = (data[3] << 8) | data[4]
         self._adopt_product_id_from_state(product_id, "EA 81")
 
+        # Byte 5 is the app's ledVersion, the same value as service data byte 11
         version = data[5] & 0xFF
+        self._led_version = version
         is_on = data[6] == 0x23
         mode = data[7] & 0xFF if len(data) > 7 else 0
 
@@ -1399,6 +1410,8 @@ class LEDNetWFDevice:
         if len(data) >= 14 and data[0] == 0x81:
             # Byte 1 of a real 0x81 reply is the product ID (8-bit)
             self._adopt_product_id_from_state(data[1], "0x81")
+            # Byte 10 is the LED version (the app takes it from a real reply)
+            self._led_version = data[10]
 
         result = protocol.parse_state_response(
             data,
@@ -2967,6 +2980,11 @@ class LEDNetWFDevice:
                 "[%s] BLE version from manufacturer data: %d",
                 self._name, self._ble_version
             )
+        # LED version (byte 11 of identity-carrying manufacturer data). With
+        # service data present the manufacturer data is state only and the
+        # service data has already supplied the value.
+        if result.get("led_version") is not None and not service_data:
+            self._led_version = result["led_version"]
 
         # Color mode and associated values
         color_mode = result.get("color_mode")

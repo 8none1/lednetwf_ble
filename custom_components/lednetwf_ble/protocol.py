@@ -3004,6 +3004,7 @@ def parse_manufacturer_data(
             "product_id": product_id,
             "power_state": power_state,
             "ble_version": ble_version,
+            "led_version": led_version,
             "fw_version": fw_version,
             "manu_id": manu_id,
             "sta": sta,
