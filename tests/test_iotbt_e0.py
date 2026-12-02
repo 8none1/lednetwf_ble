@@ -850,3 +850,72 @@ def test_music_mode_keeps_the_slider_as_sensitivity():
     asyncio.run(d.set_effect("Music: Breathe"))
     # The slider value in force (80, from the scene) is the sensitivity.
     assert d.sent[-1].startswith("e12401640100" + "01" + "50")
+
+
+# --- Warm white on the temp_warm products (88, 134) --------------------------------
+
+@pytest.mark.parametrize("pct,expected", [
+    (100, "e00100c100000000640000140000"),
+    (50, "e00100c100000000320000140000"),
+    (0, "e00100c100000000010000140000"),      # clamped: 0 would be "off"
+    (150, "e00100c100000000640000140000"),
+])
+def test_warm_white_payload(pct, expected):
+    pkt = protocol.build_iotbt_e0_white_command(pct)
+    # E0 01 00 C1 <hs 00 00> <V 00> <cct 00> <cctV> 00 00 14 00 00
+    assert body(pkt) == expected
+    assert pkt[7] == 0x0A and ((pkt[4] << 8) | pkt[5]) == 14
+
+
+def test_warm_white_shares_the_colour_command_layout():
+    colour = bytes(protocol.build_iotbt_e0_color_command(255, 0, 0, 100)[8:])
+    white = bytes(protocol.build_iotbt_e0_white_command(100)[8:])
+    assert colour[:4] == white[:4] == bytes.fromhex("e00100c1")
+    assert colour[9:] == white[9:]                    # fade and delay
+    assert (colour[6], colour[7], colour[8]) == (100, 0, 0)   # V, cct, cctV
+    assert (white[6], white[7], white[8]) == (0, 0, 100)
+
+
+@pytest.mark.parametrize("pid,has_white", [
+    (88, True), (134, True),
+    (87, False), (100, False), (195, False), (197, False), (253, False), (132, False),
+])
+def test_only_temp_warm_products_have_white(pid, has_white):
+    d = make_product(pid)
+    assert d.has_e0_white is has_white
+    assert not d.has_segment_white and not d.has_fixed_white and not d.has_color_temp
+
+
+def test_product_2456_is_listed_but_not_routed():
+    from lednetwf_ble.const import IOTBT_E0_PRODUCT_IDS, IOTBT_E0_WARM_WHITE_PRODUCT_IDS
+
+    assert IOTBT_E0_WARM_WHITE_PRODUCT_IDS == {88, 134, 2456}
+    assert 2456 not in IOTBT_E0_PRODUCT_IDS
+
+
+def test_set_white_on_product_134():
+    d = capture_sends(make_product(134))
+    assert asyncio.run(d.set_white(128))
+    assert d.sent[-1] == "e00100c100000000320000140000"
+    assert d.white_mode and d.brightness == 128 and d.rgb_color is None
+    # A colour leaves white mode and sends cct / cctV as zero again.
+    asyncio.run(d.set_rgb_color((255, 0, 0), 255))
+    assert d.sent[-1] == "e00100c100646400000000140000"
+    assert not d.white_mode
+    # A scene is not white mode either.
+    asyncio.run(d.set_white(255))
+    asyncio.run(d.set_effect("Christmas 1"))
+    assert not d.white_mode
+
+
+def test_set_white_refused_without_the_channel():
+    d = capture_sends(make_product(197))
+    assert not asyncio.run(d.set_white(255))
+    assert d.sent == []
+
+
+def test_override_away_from_e0_drops_white_mode():
+    d = capture_sends(make_product(134))
+    asyncio.run(d.set_white(255))
+    d.set_iotbt_protocol_override("v3")
+    assert not d.has_e0_white and not d.white_mode

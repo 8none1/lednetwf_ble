@@ -377,6 +377,41 @@ def build_iotbt_e0_color_command(r: int, g: int, b: int, brightness: int = 100) 
     return wrap_command(raw_cmd, cmd_family=0x0A)
 
 
+def build_iotbt_e0_white_command(brightness: int = 100) -> bytearray:
+    """Warm white for the E0 01 products that have a white channel.
+
+        E0 01 00 C1 00 00 00 <cct 00> <cctV> 00 00 14 00 00
+
+    The same C1 command as build_iotbt_e0_color_command, with the colour value
+    V at 0 and the white level in cctV (byte 8), 1-100.
+
+    Byte roles are from the vendor app (Dazzle Bright). Both voice-control
+    colour pages send colour and white in one command: onSendMixColorCommand
+    (not in the blutter dump; libapp.so 0x35af68c for voiceControlPage,
+    0x306d850 for voiceControlIIPage and voiceControlSymphonyPage) logs its
+    arguments as h, s, v, cct, cctV and passes them by name to
+    buildStaticHEXCommon with mode C1 and preview false
+    (command_protocol_lib/wifi&ble/common2.0_E0.dart:321), which writes cct to
+    byte 7 and cctV to byte 8. On voiceControlPage the two levels come from
+    one mix ratio r: V = v * r and cctV = cctV * (1 - r)
+    (voice_control_home_biz_component/effect.dart, _onSendRGBColor), so white
+    alone is V 0 with the level in cctV.
+
+    Assumed, not read from the app: the value of cct. These products are the
+    app's "RGBW" mix type (one warm-white channel, no colour temperature), and
+    which cct the app's white tab holds for that type was not traced. 0 is sent,
+    the warm end, as in the one capture of a fixed warm white
+    (build_iotbt_segment_white_command, issue #114). The fade bytes 00 00 14
+    are those of the colour command.
+
+    Not confirmed against a device or a capture.
+    """
+    level = max(1, min(100, brightness))
+    raw_cmd = bytearray([0xE0, 0x01, 0x00, 0xC1, 0x00, 0x00, 0x00,
+                         0x00, level, 0x00, 0x00, 0x14, 0x00, 0x00])
+    return wrap_command(raw_cmd, cmd_family=0x0A)
+
+
 # Scene payloads (E1 21 ...) for the same family. Keyed like const.IOTBT_E0_EFFECTS.
 #
 #   E1 21 <preview> <bright> <fx> <otherMode> <dir> <density> <speed> <rotate>

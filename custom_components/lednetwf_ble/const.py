@@ -168,6 +168,18 @@ IOTBT_E0_UNSUPPORTED_FX_BY_PRODUCT: Final = {
     224: frozenset({1, 3, 7, 16}),
     195: frozenset({11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 28, 29, 30, 31, 33, 35, 36, 37}),
 }
+# E0 01 family products with a warm-white channel next to the RGB LEDs. The
+# app's database gives the function "temp_warm" to 88, 134 and 2456 and to no
+# other product of the family, and none has "temp_cct"
+# (getDeviceMixType, magichome2_control_page/src/config/voice_control/
+# voice_control_config.dart:259: temp_cct is mix type 1 "RGBWW", temp_warm is
+# 2 "RGBW", anything else 0 "RGB"). White travels in the colour command, see
+# protocol.build_iotbt_e0_white_command. 2456 is listed for completeness: it
+# has a database row and no launcher, so it is not in IOTBT_E0_PRODUCT_IDS and
+# the entry has no effect until it is. Not confirmed on hardware; 134 is the
+# issue #137 tree.
+IOTBT_E0_WARM_WHITE_PRODUCT_IDS: Final = frozenset({88, 134, 2456})
+
 # Which music command a product of this family gets. In the vendor app:
 # - voiceControlIIPage sends EC 03 (voice_control_ii_music_biz_component/
 #   effect.dart). That is every product not listed below.
