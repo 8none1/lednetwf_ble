@@ -127,29 +127,37 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     ) -> None:
         """Handle Bluetooth advertisement updates."""
         if service_info.manufacturer_data or service_info.service_data:
-            # A packet with no manufacturer or service data of its own (the
-            # light's name-only advert) arrives here carrying the scanner's
-            # previous, possibly hours-old data. Skip it: see
-            # protocol.raw_advert_has_state.
-            if not protocol.raw_advert_has_state(getattr(service_info, "raw", None)):
+            # Home Assistant gives the scanner's merged view: this packet's
+            # fields plus the scanner's previous, possibly hours-old copy of
+            # every field the packet did not carry. Apply only what the packet
+            # itself can vouch for: see protocol.fresh_advert_data.
+            raw = getattr(service_info, "raw", None)
+            fresh = protocol.fresh_advert_data(
+                raw, service_info.manufacturer_data, service_info.service_data
+            )
+            if fresh is None:
                 _LOGGER.debug(
                     "[%s] Advert via %s has no state of its own (name-only packet), "
                     "ignoring the stored copy",
                     device.name, service_info.source,
                 )
                 return
+            manufacturer_data, service_data = fresh
+            if service_info.manufacturer_data and not manufacturer_data:
+                _LOGGER.debug(
+                    "[%s] Advert via %s has service data only, ignoring the stored "
+                    "manufacturer data",
+                    device.name, service_info.source,
+                )
             # Source and RSSI show which scanner or proxy relayed the advert,
             # for tracking down stale states (0xA3, 30 Nov 2026).
             _LOGGER.debug(
                 "[%s] Advert via %s (rssi %s): %s raw=%s",
                 device.name, service_info.source, service_info.rssi,
-                {k: v.hex() for k, v in service_info.manufacturer_data.items()},
-                raw.hex() if (raw := getattr(service_info, "raw", None)) else None,
+                {k: v.hex() for k, v in manufacturer_data.items()},
+                raw.hex() if raw else None,
             )
-            device.update_from_advertisement(
-                service_info.manufacturer_data,
-                service_info.service_data,
-            )
+            device.update_from_advertisement(manufacturer_data, service_data)
 
     entry.async_on_unload(
         async_register_callback(

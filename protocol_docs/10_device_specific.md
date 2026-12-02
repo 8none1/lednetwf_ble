@@ -66,7 +66,7 @@ See [06_effect_commands.md](06_effect_commands.md) Format D.
 
 ## CCT-Only Devices (0x52, 0x09, 0x1C)
 
-No effect support. The integration sends `3B B1` to all of them. The app's template for products 9, 28 and 55 is `35 B1 <cct> <bright> 00 00 00 01 cks`, see the open items in [05_basic_commands.md](05_basic_commands.md).
+No effect support. White is `3B B1` on all of them, which is what the app's CCT pages send (**[asm]** `buildCCTHEXCommand`). Products 9, 28 and 55 also have a `35 B1 <cct> <bright> 00 00 00 01 cks` template in the database, which the control pages do not use; see [05_basic_commands.md](05_basic_commands.md).
 
 ---
 
@@ -90,7 +90,7 @@ No effect support. The integration sends `3B B1` to all of them. The app's templ
 
 ### Other
 - 0x54 (84): RGBW downlight. **[json]** `scene_data` (`61`) only, `71` power, `31 R G B 00 F0 0F` colour, no candle function. Integration note: the integration sends `38` effects and offers Candle Mode on 0x54, an entry copied from the v1 integration's `model_0x54.py`. v1 chose its model from manufacturer data byte 0, not from the product ID, and the device behind that model in issue #24 is product 0x08. No product 0x54 capture exists.
-- 0x5B (91): **[db]** `hc3`, `symphonyE1`, `wifibleSymphony`, IC settings, no launcher and no panel in this app build: the same database row as 121 and 170. Typed in the integration as an addressable Symphony product since 2.0.1-beta35 (before that a SIMPLE strip with candle mode, copied from v1's `model_0x5b.py` in the same way as 0x54). No 0x5B capture exists.
+- 0x5B (91): **[db]** `hc3`, `symphonyE1`, `wifibleSymphony`, IC settings, no launcher and no panel in this app build: the same database row as 121 and 170. Integration note: the integration treats 0x5B as a SIMPLE strip with `38` effects and Candle Mode (copied from v1's `model_0x5b.py` in the same way as 0x54). 2.0.1-beta35 alone typed it as a Symphony controller; that was reverted because the database's commands for 91 are the `E1` set, not `42` / `41`, and the app's page for 91 cannot be read. No 0x5B capture exists.
 
 ### CCT / Dimmer
 - 0x52 (82): CCT Bulb

@@ -95,7 +95,7 @@ Look for, in order:
 | SIMPLE | `31` (or `3B A1` on product 0x27, BLE v5+) | `61` / `38` / `E0 02`, IDs 37-56 | 0x08, 0x33, 0x06, 0x07, 0x35, 0x54 |
 | Symphony controllers | `3B A1` | `42` numbered, `41` static with two colours | 0xA1-0xAD, 0x56, 0x80 |
 | Ring / fill light | `3B A1` | 4-byte `38`, no checksum | 0x1D, 0x53 |
-| `IOTBT` curtain-light set ("telink") | `E2 0B <hue> <level>` | `E0 02` | product 194 |
+| `IOTBT` curtain-light set ("telink") | `E2 0B <word_hi> <word_lo>` (7-bit hue, 4-bit saturation, 5-bit value) | `E0 02` | product 194 |
 | `IOTBT` segment | `E1 03` | `E1 01` scenes, `E1 05` music | products 121, 170, 173 |
 | `IOTBT` E0 01 string lights | `E0 01 00 C1 ...` | `E1 21` scenes, `EC 03` music | products 100, 197, 253 |
 | `IOTBT` v3 | `E0 01 00 A1 ...` | `E0 02` | product 62 |

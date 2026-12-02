@@ -103,7 +103,7 @@ Default for an `IOTBT` device with no other match. Product 194 (IOTBT812, IOTBT9
 | Action | Payload | Evidence |
 |---|---|---|
 | Power | `71 23` (on) / `71 24` (off). Two bytes, no terminator, no checksum. | **[asm]** `buildPowerHEXCommand`, `magichome2_send_command/src/power/builder.dart:1173`. **[capture]** |
-| Colour | `E2 0B <hue> <E0 OR level>`. Hue is 1-240 (0 = white), snapped to 24 steps. Level is 0-31 with gamma 2.2. | **[capture]** IOTBT812: `e2 0b 51 ff`, `e2 0b a1 ff`, `e2 0b 01 e0`. **[asm]** `buildHEXColorFulSingleColorCmd`, `magichome2_send_command/src/curtain_light/builder.dart:6952-6979` |
+| Colour | `E2 0B <word_hi> <word_lo>`. The word is `(H7 << 9) OR (S4 << 5) OR V5`: 7-bit hue, 4-bit saturation, 5-bit value. See "The `E2 0B` colour word" below. | **[asm]** `buildHEXColorFulSingleColorCmd`, `magichome2_send_command/src/curtain_light/builder.dart:6952-7210`. **[capture]** IOTBT812: `e2 0b 51 ff`, `e2 0b a1 ff`, `e2 0b 01 e0` to `e2 0b 01 ff` |
 | Effect | `E0 02 <preview> <id> <speed> <bright>`. id 1-12 (1-17 on product 194), speed 1-100, brightness 1-100. | **[json]** `scene_data_v3`. **[asm]** `buildPresetHEXCommand`, `command_protocol_lib/wifi&ble/common2.0_E0.dart:219-319`. **[capture]** |
 | Music | `E1 05`, modes 1, 2, 3, 4, 7, 8, 12, 13 offered | See doc 20 |
 | State query | `EA 81 8A 8B` | **[json]** `state_upload_v2` |
@@ -116,13 +116,41 @@ Notes:
 - **[asm]** The app also has a full-RGB private-mesh colour command, `E2 <preview> 01 R G B <LE16> <LE16> 00`. Whether a curtain-light device accepts that form is untested.
 - The state reply has byte 7 = `0x67` while an effect runs and `0x66` for a static colour, with the effect id in byte 8 and the speed in byte 9 **[capture]**.
 
+### The `E2 0B` colour word
+
+**[asm]** The app takes `HSVColor.fromColor(colour)` and scales each part linearly with `UtilsTools.countValueFromRangeMin`, then truncates with `toInt()`:
+
+| Field | Bits | From | Range on the wire |
+|---|---|---|---|
+| H7 | 15-9 | hue 0-360, times 120 / 360 | 0-120, one step is 3 degrees |
+| S4 | 8-5 | saturation 0-100, times 15 / 100 | 0-15 |
+| V5 | 4-0 | value 0-100, times 31 / 100 | 0-31, linear |
+
+```
+word = ((H7 AND 0x7F) << 9) OR ((S4 AND 0x0F) << 5) OR (V5 AND 0x1F)
+payload = E2 0B <word >> 8> <word AND 0xFF>
+```
+
+| Colour | H7 | S4 | V5 | Payload |
+|---|---|---|---|---|
+| Red, full | 0 | 15 | 31 | `E2 0B 01 FF` **[capture]** |
+| Green, full | 40 | 15 | 31 | `E2 0B 51 FF` **[capture]** |
+| Blue, full | 80 | 15 | 31 | `E2 0B A1 FF` **[capture]** |
+| Red, dimmest | 0 | 15 | 0 | `E2 0B 01 E0` **[capture]** |
+| White, full | 0 | 0 | 31 | `E2 0B 00 1F` |
+| Pale red (255, 200, 200) | 0 | 3 | 31 | `E2 0B 00 7F` |
+
+White is saturation 0; there is no separate white command. That the truncation is `toInt()` was read from the dispatch slot the call uses, which is `toInt()` in the open-source `image` package compiled into the same binary (`PixelUint8.setRgba`).
+
+> **Integration note.** `protocol.iotbt_pack_hsv` takes hue and saturation from the colour and the value from the brightness. A brightness above 0 never gives V5 = 0. Before this was fixed (after 2.0.1-beta35) the integration sent `E2 0B <hue 1-240> <E0 OR level>`: the `E0` is the three low saturation bits, so every colour went out fully saturated, white went out as hue 0 at saturation 7 of 15 (a pink), the hue had 24 steps, and the level followed a gamma 2.2 curve that sent 0 below about 15%.
+
 ## Family 2: segment
 
 Lamps and addressable strips. Confirmed on products 121, 170 and 173.
 
 | Action | Payload | Evidence |
 |---|---|---|
-| Power | `3B 23/24 00 00 00 00 00 <fade 24-bit> 00 00 <cks>` (the standard `3B` power command) | **[capture]** issue #83. **[json]** `switch_led_v2` from firmware 0 |
+| Power | `3B 23/24 00 00 00 00 00 <fade 24-bit> 00 00 <cks>` (the standard `3B` power command), or the two-byte `71 23` / `71 24` from the current app's device page | `3B`: **[capture]** issue #83; **[json]** `switch_led_v2` from version 0. `71`: **[asm]** `_onSendPowerCommand`; **[capture]** issue #114 (product 170). The integration sends `3B`, which works on #83 and #114 |
 | Colour | `E1 03 00 <n> 00 00 <n> n x (A1 hs_hi hs_lo V)` | **[capture]** issue #83. **[asm]** `buildColorfulHEXCommand`, `command_protocol_lib/wifi&ble/symphony2.0_E1.dart:918-963` |
 | White (product 170 only) | `E0 01 00 B1 00 00 00 00 <bright> 00 00 14 00 00` | **[capture]** issue #114. Same layout as the `E0 01` command below with mode `B1` |
 | Scene | `E1 01 ...` | See doc 20 |
@@ -134,7 +162,7 @@ Lamps and addressable strips. Confirmed on products 121, 170 and 173.
 Notes:
 
 - The integration sends `n` = 20 identical entries. The app allows up to 20 distinct entries **[asm]**, which would give per-section colour. Not implemented.
-- Each entry is `A1` + packed hue and saturation + value. The app packs `(hue << 7) | sat` **[asm]**. The integration's `build_iotbt_segment_color_command` writes `hue // 2` and `sat` as separate bytes, which loses bit 0 of an odd hue (one degree). See "Code and docs disagree" in [INDEX.md](INDEX.md).
+- Each entry is `A1` + packed hue and saturation + value. The app packs `(hue << 7) | sat` **[asm]**, and so does the integration since 2.0.1-beta35.
 - A palette entry can also be white: `B1 <cct> 64 <bright>` **[asm]** (`toColorTypeProtocol`, `symphony2.0_E1.dart:1087-1210`). Not used by the integration.
 - The white channel on product 170 is one fixed warm white. The database gives a `white` tab to 83, 86, 101, 103-107, 110, 118, 122, 133, 170, 171, 174, 175, 179, 181, 183, 184, 188, 220, 227 **[db]**. Only 170 is enabled, from its capture.
 

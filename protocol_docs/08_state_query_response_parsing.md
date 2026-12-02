@@ -44,7 +44,9 @@ Evidence labels: **[asm]** blutter disassembly of the Dazzle Bright app (`state_
 
 The advertisement of a BLE v5 or v6 device carries bytes 2-12 of this frame ([02_manufacturer_data.md](02_manufacturer_data.md)). **[asm]** `convertCompleteWifiBleV1StateData` rebuilds a frame from an advert as `81 <product> <11 state bytes> 00`.
 
-The integration uses byte 1 to learn the product ID when no advert has been seen (`_adopt_product_id_from_state`).
+The integration uses byte 1 to learn the product ID when no advert has been seen (`_adopt_product_id_from_state`). Byte 1 is 8 bits. An `IOTBT` device can have a 16-bit product ID (the app's launchers list 257 to 641), and then byte 1 is the low byte: 595 (`0x0253`) reads as 83. For an `IOTBT` name the integration does not take the values 83, 86, 87, 88, 100, 104, 105 and 107 from this byte, because each is the low byte of a launcher-listed 16-bit ID (595, 598, 599, 600, 612, 616, 617, 619) and would select a command family. Those wait for the advert or an `EA 81` reply.
+
+**Effect mode on Symphony controllers.** Product 0xA1 runs effects by 16-bit number (100-399), which the one effect byte of this frame cannot name, so the integration keeps the effect that was set. For the `42` products (0xA2 and later), byte 5 in effect mode echoes the 0-100 speed exactly as sent and byte 6 the brightness **[device: 0xA3, 2 Dec 2026, `42 05 5A 4E` drew `81 A3 23 25 05 5A 4E ...`]**. 0xA1's scale is not captured.
 
 ### Mode type (byte 3)
 

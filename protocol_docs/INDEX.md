@@ -1,7 +1,7 @@
 # LEDnetWF BLE Protocol Documentation
 
-**Version**: 4.1
-**Updated**: 2 December 2026 (integration 2.0.1-beta34)
+**Version**: 4.2
+**Updated**: 2 December 2026 (integration 2.0.1-beta35 plus the final-audit fixes that follow it)
 
 These documents describe the Bluetooth protocol of Zengge-platform LED lights as used by the `lednetwf_ble` integration. The protocol was worked out from captures of the vendor apps, from the decompiled apps (the old Zengge Java app, and the Flutter apps Surplife and Dazzle Bright), and from tests on real lights.
 
@@ -94,6 +94,7 @@ Each item is described in the document named.
 | Full V2 state from adverts; state for the E0 01 family | [02](02_manufacturer_data.md), [08](08_state_query_response_parsing.md) |
 | Microphone on 0xA4, 0xAA, 0xAB; `E0 10` on newer mini controllers | [18](18_sound_reactive_music_mode.md) |
 | Colour temperature on v3 and E0 01 products | [19](19_iotbt_families_and_routing.md) |
+| Ring and fill lights (0x53, 0x1D) are not asked for their LED settings, so form defaults left untouched are not written | [17](17_device_configuration.md) |
 | Places where the integration does not send what the app sends | below |
 
 ### Where the code and the app disagree
@@ -102,23 +103,28 @@ The protocol documents describe the protocol as the vendor app implements it. Th
 
 **Kept on field evidence**
 
-1. **Power on products 0x33, 0x35 and 0x41 is `3B 23/24` at every LED version.** The app sends `71 23/24 0F` below the version its database gives for `switch_led_v2` (9, 8 and 8). Kept: issue #86 (two 0x33 strips working on 2.0.1-beta8), issue #71 (0x35 bulbs), issue #119 (0x41 at LED version 4, power and brightness confirmed). `const.POWER_3B_FIELD_CONFIRMED_PRODUCT_IDS`. [05](05_basic_commands.md)
+1. **Power on products 0x33, 0x35 and 0x41 is `3B 23/24` at every LED version.** Below the version the database gives for `switch_led_v2` (9, 8 and 8) the product's only power function is `switch_led`, template `71 23/24 0F cks` (**[json]**); the app's device page sends the two-byte `71 23/24` at every version (**[asm]** `_onSendPowerCommand`). Kept: issue #86 (two 0x33 strips working on 2.0.1-beta8), issue #71 (0x35 bulbs), issue #119 (0x41 at LED version 4, power and brightness confirmed). `const.POWER_3B_FIELD_CONFIRMED_PRODUCT_IDS`. [05](05_basic_commands.md)
 2. **Colour on product 0x33 is the 9-byte `31 R G B 00 00 F0 0F cks`.** The app's form is `31 R G B 00 00 0F cks` (**[json]**, **[asm]**). Kept: issue #86. `const.COLOUR_0x31_9BYTE_FIELD_CONFIRMED_PRODUCT_IDS`. [05](05_basic_commands.md)
 3. **SIMPLE products stay on `31` colour at every version.** The app moves to `3B A1` once the product has `colour_data_v2` (0x08 / 0x3C from 1, 0x06 / 0x07 / 0x48 from 2, 0x33 from 9, RGBCW bulbs from 8). Kept: `31` is confirmed on product 0x08 at LED version 3 (issue #99) and is what the app sent a product 0x08 at LED version 5 in the issue #24 capture; on 0x35, issue #106 asks to stay on `31` until the state decode is settled. The same holds for white on 0x06, 0x07, 0x48 and the RGBCW bulbs (`31` white, where the app has `temp_value_v2`). [05](05_basic_commands.md)
 4. **Segment family `E1 01`, `E1 03`, `E1 08`, `E0 14` and `3B` go out with cmdId `0x0B`.** The current app sends `0x0A` (**[asm]**; **[capture]** issue #114). Kept: `0x0B` works on IOTBT6BA (#83) and IOTBTC68 (#114), and on IOTBT4B0 (#97) an `E1 01` with `0x0A` did nothing. `E1 05` music is sent with `0x0A`, as the app does. [19](19_iotbt_families_and_routing.md)
-5. **`E0 01` power on the E0 01 family has `00` in byte 2** where the app's scene-module builder has `01`. Kept: issue #126 capture. [19](19_iotbt_families_and_routing.md)
+5. **`E0 01 ... C1` colour on the E0 01 family has `00` in byte 2 and `14` in byte 11.** The app's builder has `01` and `02`: `E0 01 01 C1 <hs_hi> <hs_lo> <V> <cct> <cctV> 00 00 02 00 00` (**[asm]** `buildStaticColorHEXCommon`, `magichome2_send_command/src/voice_control/builder.dart:1862`). Kept: issue #126 capture. The family's power command, `E0 01 00 23/24`, is not a difference: the voice-control pages call `buildStaticHEXCommon` with preview false (**[asm]** libapp `0x2eb7228`, `0x30bd1c4`); only the scene module's `buildPowerV3HEXCommand` has `01`. [19](19_iotbt_families_and_routing.md)
 6. **`E1 05` bytes 5, 6 and 24 are zero**; the app sends per-preset values and a direction of 1-4. Kept: the template came from a capture that works on the curtain-light family; no capture shows the app's values. [20](20_scene_and_music_commands.md)
 7. **Ring light and fill light (0x53, 0x1D) use the 4-byte `38` effect command and the `62` / `63` LED settings.** The app drives product 83 with `E1` / `E0 14` and has no entry for 29. Kept: long-standing v1 behaviour on real ring lights. [06](06_effect_commands.md), [17](17_device_configuration.md)
+8. **Segment family power is `3B 23/24`.** The current app's device page sends the two-byte `71 23` / `71 24` to these products (**[asm]** `_onSendPowerCommand` calls `buildPowerHEXCommand`; **[capture]** issue #114, product 170). Kept: `3B` is what the earlier app sent in the issue #83 capture, and it works on IOTBT6BA (#83) and IOTBTC68 (#114). [19](19_iotbt_families_and_routing.md)
 
 **Not changed, no evidence either way**
 
-8. **`symphonyE1` products under a `LEDnetWF` name** (0x56, 0x5B, 0xAA-0xAD) get `3B A1` colour (the app's `colour_data_v2`, so that part matches) and `42` / `41` effects with `62` / `63` LED settings, where the app uses `E1 01` scenes and `E1 08` / `E0 14`. The `E1` set is only sent to `IOTBT`-named devices. [06](06_effect_commands.md)
-9. **Product 0x54** is sent `38` effects with brightness and offered Candle Mode. The database gives it `scene_data` (`61`) only and no candle function. The entry was copied from the v1 integration's `model_0x54.py`, which v1 chose from manufacturer data byte 0; the device behind it in issue #24 is product 0x08. No product 0x54 capture exists. [10](10_device_specific.md)
-10. **Product 0xA1 settled effects** are offered with `41`; the database gives 0xA1 no `symp_fixed_data`. **Product 0xA2**: `45 03` brightness and `47` warm white are not sent. [05](05_basic_commands.md), [06](06_effect_commands.md)
-11. **Product 0xD1** (not in the database) gets `38` effects with inverted speed. [06](06_effect_commands.md)
-12. **CCT-only and dimmer products below their `temp_value_v2` / `bright_value_v2` version** are sent `3B B1` / `3B 01`; the app's legacy forms are `31 <warm> <cool> 00 03 01 0F` and `31 <level> 00 00 03 00 0F`. Their power below the `switch_led_v2` version is `71`; whether the app prefers `72` (`switch_led_v1`) there was not found. [05](05_basic_commands.md)
-13. **Products 0x10 and 0x1A** are offered effects 37-56; the database declares 1-100. [06](06_effect_commands.md)
-14. **Fades.** The app's default fade is 200 ms on `3B A1` and 300 ms on `3B B1`; the integration sends 0 unless a transition is asked for, and only offers transitions on product 0x27. [05](05_basic_commands.md)
+9. **`symphonyE1` products under a `LEDnetWF` name** (0x56, 0xAA-0xAD) get `3B A1` colour (the app's `colour_data_v2`, so that part matches) and `42` / `41` effects with `62` / `63` LED settings, where the app uses `E1 01` scenes and `E1 08` / `E0 14`. The `E1` set is only sent to `IOTBT`-named devices. [06](06_effect_commands.md)
+10. **Product 0x54** is sent `38` effects with brightness and offered Candle Mode. The database gives it `scene_data` (`61`) only and no candle function. The entry was copied from the v1 integration's `model_0x54.py`, which v1 chose from manufacturer data byte 0; the device behind it in issue #24 is product 0x08. No product 0x54 capture exists. [10](10_device_specific.md)
+11. **Product 0x5B (91)** is a SIMPLE strip: 9-byte `31` colour, `38` effects with inverted speed, Candle Mode. The database gives 91 the `hc3` row of 121 and 170 (`E1 01` scenes, `E1 03` colour, `E0 14` LED settings), and no launcher and no panel opens product 91 in this app build, so what the app sends cannot be read. 2.0.1-beta35 re-typed 91 as a Symphony controller (`3B A1`, `42` / `41`, `62` / `63`); those are not the database's commands for 91 either, and the change was reverted. The typing came from the v1 integration's `model_0x5b.py` in the same way as 0x54. No product 0x5B capture exists. [06](06_effect_commands.md), [10](10_device_specific.md)
+12. **Product 0xA1 settled effects** are offered with `41`; the database gives 0xA1 no `symp_fixed_data`. **Product 0xA2**: `45 03` brightness and `47` warm white are not sent. [05](05_basic_commands.md), [06](06_effect_commands.md)
+13. **Product 0xD1** (not in the database) gets `38` effects with inverted speed. [06](06_effect_commands.md)
+14. **CCT-only and dimmer products below their `temp_value_v2` / `bright_value_v2` version** are sent `3B B1` / `3B 01`; the app's legacy forms are `31 <warm> <cool> 00 03 01 0F` and `31 <level> 00 00 03 00 0F`. Their power below the `switch_led_v2` version is `71`; whether the app prefers `72` (`switch_led_v1`) there was not found. [05](05_basic_commands.md)
+15. **Products 0x10 and 0x1A** are offered effects 37-56; the database declares 1-100. [06](06_effect_commands.md)
+16. **Fades.** The app's default fade is 200 ms on `3B A1` and 300 ms on `3B B1`; the integration sends 0 unless a transition is asked for, and only offers transitions on product 0x27. [05](05_basic_commands.md)
+17. **Power before an LED version has been seen.** The app always has the version (stored when the device is bound). The integration sends `3B` to a product whose `switch_led_v2` starts above version 0 until an advert or a state reply has given the LED version, then follows the database. `3B` is what every release up to 2.0.1-beta34 sent these products. [05](05_basic_commands.md)
+18. **Curtain-light `E2 0B` never carries value 0 for a brightness above 0.** The app sends value 0 at the bottom of its slider (**[capture]** `e2 0b 01 e0`), which leaves the light dark. [19](19_iotbt_families_and_routing.md)
+19. **Symphony effect speed read-back** (0xA2-0xAD, 0x56): fixed. Byte 5 of the `81` effect-mode reply echoes the 0-100 speed as sent (0xA3 replies, 2 Dec 2026). Only 0xA1 keeps the old 1-31 decode, unconfirmed. [08](08_state_query_response_parsing.md)
 
 **Fixed in 2.0.1-beta35** (found in the December 2026 audit against the app)
 
@@ -135,10 +141,22 @@ The protocol documents describe the protocol as the vendor app implements it. Th
 | `build_cct_command_0x3B` and `parse_state_response` docstrings | Corrected | code |
 | 0xA1 sent `3B` power, `3B A1` colour, `42` effects, `63 12 21 F0` query | `71`, `31 R G B 00 00 0F`, `61 <hi> <lo> <speed> 0F`, `63 12 23 36` | **[json]** |
 | 0xA2 sent `3B` power and `3B A1` colour | `71`, `46 R G B 00 00` | **[json]** |
-| CCT lamps 9 and 28 sent `3B B1` | `35 B1 <cct> <bright> 00 00 00 01` | **[json]** |
-| `3B` power to products with no `switch_led_v2` at their version | `71 23/24 0F` (except item 1 above) | **[json]** |
+| `3B` power to products with no `switch_led_v2` at their version | `71 23/24 0F` (except items 1 and 17 above) | **[json]** |
 | 9-byte `31` to RGB-only and RGBW products | The product's 8-byte form (except item 2 above) | **[json]**; **[capture]** issue #24 for 0x08 |
-| Product 0x5B typed as a SIMPLE strip | Typed as an addressable Symphony product | **[db]** |
+
+**Fixed after 2.0.1-beta35** (final audit against the app, December 2026)
+
+| Was | Now | Evidence |
+|---|---|---|
+| beta35 sent CCT lamps 9 and 28 `35 B1 <cct> <bright> 00 00 00 01` | `3B B1` again | **[asm]** the CCT pages send white through `_onSendCCTCommand` and `buildCCTHEXCommand`; no builder emits `35`. `35 B1` is a **[json]** template the pages do not use |
+| beta35 typed product 0x5B as a Symphony controller | SIMPLE strip again (item 11) | **[db]** functions are `hc3`; no launcher, no panel, no capture |
+| beta35 sent `71` power when no LED version had been seen | `3B` until an LED version is seen (item 17) | every release up to beta34 |
+| Bundled data: 0xA3 `switch_led_v2`, `colour_data_v2`, `bright_value_v2` from version 1 | From 0. At LED version 0 an 0xA3 gets `3B` power, not `71` | **[db]** Dazzle Bright v43 |
+| Curtain-light colour `E2 0B <hue 1-240> <E0 OR level>`: white sent as hue 0 at saturation 7/15, hue in 24 steps, gamma 2.2 level | 16-bit word: 7-bit hue, 4-bit saturation, 5-bit value, linear | **[asm]** `buildHEXColorFulSingleColorCmd`; **[capture]** `e2 0b 51 ff`, `e2 0b a1 ff`, `e2 0b 01 e0..ff` |
+| An advert packet with service data only re-applied the scanner's stored manufacturer data | Manufacturer data is used only when the raw packet carries it | code; packet sizes |
+| 0xA1 effect-mode reply renamed the effect through the 1-100 table | The effect that was set is kept | code |
+| An `IOTBT` device took its product ID from `81` byte 1 (8 bits): 595 became 83 | Not for the eight low bytes that match a listed product | code; **[asm]** launcher lists |
+| This list gave `E0 01 00 23/24` power as differing from the app | Not a difference (item 5) | **[asm]** libapp `0x2eb7228`, `0x30bd1c4` |
 
 ## Source references
 
@@ -155,6 +173,7 @@ How to repeat the decompile: [SNIFFING_BLE_TRAFFIC.md](../SNIFFING_BLE_TRAFFIC.m
 
 | Date | Changes |
 |------|---------|
+| 2 Dec 2026 | v4.2 - Final audit against the app. `E2 0B` described as the packed word; `35 B1` labelled a template; page and template forms of `71` power told apart; product 0x5B back to a SIMPLE strip; segment power and the `C1` colour bytes added to the kept list. |
 | 2 Dec 2026 | v4.1 - Documents 05 and 06 state the app's per-product, per-version command choice, with integration notes where the code differs. The disagreement list is split into kept, not changed and fixed. |
 | 2 Dec 2026 | v4.0 - Vendor app decompile findings. New docs 19 and 20. Docs 02, 05 and 08 rewritten. Effect counts brought in line with the code. "IOTBT = 0x80" and "IOTBT is Telink mesh" corrected throughout. Session notes moved to `archive/`. |
 | 31 Aug 2026 | v3.9 - `E0` v3 wrapper, product ID in service data |
