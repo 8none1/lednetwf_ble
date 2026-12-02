@@ -814,6 +814,20 @@ def iotbt_e0_hidden_scenes(
     return frozenset(hidden)
 
 
+def iotbt_e0_scene_speed(effect_id: int, product_id: int | None = None) -> int | None:
+    """Return the speed a scene's own preset carries (byte 8), or None.
+
+    None for an ID that is not an E1 21 scene of the product's table (music
+    modes, unknown IDs). The app stores a speed with every preset (80 in most,
+    75 on products 231 / 232, 60 on 87 / 88, other values on a few scenes) and
+    sends that value when a preset is tapped.
+    """
+    template = iotbt_e0_scene_table(product_id).get(effect_id)
+    if template is None:
+        return None
+    return int(template[16:18], 16)
+
+
 def build_iotbt_e0_effect_command(
     effect_id: int, brightness: int = 100, speed: int | None = None,
     product_id: int | None = None,

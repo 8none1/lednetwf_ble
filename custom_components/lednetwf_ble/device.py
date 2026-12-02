@@ -2477,7 +2477,22 @@ class LEDNetWFDevice:
             await self.set_sound_reactive(enable=False)
 
         if speed is None:
-            speed = self._effect_speed if self._effect_speed > 0 else 50
+            # E0 01 family: a scene that is being selected starts at the speed
+            # its own preset carries, as it does in the vendor app, not at
+            # whatever the slider was left on. Re-sending the scene that is
+            # already running (same name) keeps the slider's speed, and so does
+            # any call that passes a speed (the Effect Speed entity, a
+            # brightness change). Music modes are not scenes: the slider is the
+            # mic sensitivity there and is left alone.
+            preset_speed = None
+            if eff_type == EffectType.IOTBT_E0 and effect_name != self._effect:
+                preset_speed = protocol.iotbt_e0_scene_speed(
+                    effect_id, self._advertised_product_id
+                )
+            if preset_speed is not None:
+                speed = max(1, min(100, preset_speed))
+            else:
+                speed = self._effect_speed if self._effect_speed > 0 else 50
 
         if brightness is None:
             brightness = self._brightness

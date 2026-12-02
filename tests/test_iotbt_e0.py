@@ -1,6 +1,7 @@
 """E0 01 string-light family, product 197 (issue #126). Hex is from the issue capture."""
 from __future__ import annotations
 
+import asyncio
 from unittest.mock import MagicMock
 
 import pytest
@@ -768,3 +769,84 @@ def test_product_195_effect_list():
         "Tunnel", EffectType.IOTBT_E0,
         iotbt_e0_hidden_scenes=make_product(195).iotbt_e0_hidden_scenes,
     ) is None
+
+
+# --- A scene starts at its preset's own speed ---------------------------------------
+
+def capture_sends(d: LEDNetWFDevice) -> LEDNetWFDevice:
+    d.sent = []
+
+    async def fake_send(packet, *args, **kwargs):
+        d.sent.append(bytes(packet[8:]).hex())
+        return True
+
+    d._send_command = fake_send
+    return d
+
+
+def test_scene_speed_helper():
+    assert protocol.iotbt_e0_scene_speed(1) == 80            # 0x50, most presets
+    assert protocol.iotbt_e0_scene_speed(3) == 100           # Christmas 3
+    assert protocol.iotbt_e0_scene_speed(7) == 78            # Valentine's Day, 0x4e
+    assert protocol.iotbt_e0_scene_speed(1, 231) == 75       # products 231 / 232
+    assert protocol.iotbt_e0_scene_speed(84, 100) == 80      # Christmas, product 100
+    assert protocol.iotbt_e0_scene_speed(84, 88) == 60       # the same scene on 88
+    assert protocol.iotbt_e0_scene_speed(84) is None         # not in the default table
+    assert protocol.iotbt_e0_scene_speed(0x900) is None      # a music mode
+    assert protocol.iotbt_e0_scene_speed(0x2401, 100) is None
+
+
+def test_selecting_a_scene_sends_the_preset_speed_not_50():
+    d = capture_sends(make_device())      # product 197
+    assert d.effect_speed == 50
+    assert asyncio.run(d.set_effect("Christmas 1"))
+    # The captured template, speed byte 0x50 included.
+    assert d.sent[-1] == protocol.IOTBT_E0_SCENES[1]
+    assert d.effect_speed == 80           # the slider follows the preset
+    asyncio.run(d.set_effect("Valentine's Day"))
+    assert d.sent[-1] == protocol.IOTBT_E0_SCENES[7] and d.effect_speed == 78
+
+
+def test_explicit_speed_is_still_sent():
+    d = capture_sends(make_device())
+    asyncio.run(d.set_effect("Christmas 1", speed=33))
+    assert bytes.fromhex(d.sent[-1])[8] == 33 and d.effect_speed == 33
+    # The Effect Speed entity re-sends the running scene with the new speed.
+    asyncio.run(d.set_effect_speed(61))
+    assert bytes.fromhex(d.sent[-1])[8] == 61 and d.effect_speed == 61
+    # A brightness change passes the current speed (light.py), which is kept.
+    asyncio.run(d.set_effect(d.effect, speed=d.effect_speed, brightness=128))
+    p = bytes.fromhex(d.sent[-1])
+    assert (p[3], p[8]) == (50, 61)
+
+
+def test_reselecting_the_running_scene_keeps_the_slider_speed():
+    d = capture_sends(make_device())
+    asyncio.run(d.set_effect("Christmas 1"))
+    asyncio.run(d.set_effect_speed(20))
+    asyncio.run(d.set_effect("Christmas 1"))
+    assert bytes.fromhex(d.sent[-1])[8] == 20
+    # A different scene starts at its own preset speed again.
+    asyncio.run(d.set_effect("Christmas 3"))
+    assert bytes.fromhex(d.sent[-1])[8] == 100 and d.effect_speed == 100
+
+
+def test_scene_preset_speed_per_product_table():
+    d = capture_sends(make_product(231))
+    asyncio.run(d.set_effect("Christmas 1"))
+    assert d.sent[-1] == protocol.IOTBT_E0_SCENES_JUNXIN[1] and d.effect_speed == 75
+    d = capture_sends(make_product(88))
+    asyncio.run(d.set_effect("Christmas"))
+    assert d.sent[-1] == protocol.IOTBT_E0_SCENES_VOICE_CONTROL_87_88[84]
+    assert d.effect_speed == 60
+
+
+def test_music_mode_keeps_the_slider_as_sensitivity():
+    d = capture_sends(make_device())
+    asyncio.run(d.set_effect("Music: Spectrum"))
+    assert bytes.fromhex(d.sent[-1])[6] == 50 and d.effect_speed == 50
+    d = capture_sends(make_product(100))
+    asyncio.run(d.set_effect("Christmas"))
+    asyncio.run(d.set_effect("Music: Breathe"))
+    # The slider value in force (80, from the scene) is the sensitivity.
+    assert d.sent[-1].startswith("e12401640100" + "01" + "50")
