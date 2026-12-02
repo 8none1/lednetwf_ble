@@ -2502,6 +2502,34 @@ _AD_TYPE_MANUFACTURER = 0xFF
 _AD_TYPES_SERVICE_DATA = frozenset({0x16, 0x20, 0x21})  # 16-, 32-, 128-bit UUID
 
 
+def raw_advert_ad_fields(raw: bytes | None) -> tuple[bool, bool] | None:
+    """Say which data fields a raw advert packet itself carries.
+
+    Returns (has_manufacturer_data, has_service_data): True for the first if
+    the packet holds an AD structure of type 0xFF, True for the second if it
+    holds one of type 0x16 / 0x20 / 0x21. Returns None when raw is None (local
+    adapters through BlueZ give no raw packet), so nothing can be checked.
+    """
+    if raw is None:
+        return None
+    has_manufacturer = False
+    has_service = False
+    i = 0
+    n = len(raw)
+    while i < n:
+        length = raw[i]
+        if length == 0:
+            break
+        if i + 1 < n:
+            ad_type = raw[i + 1]
+            if ad_type == _AD_TYPE_MANUFACTURER:
+                has_manufacturer = True
+            elif ad_type in _AD_TYPES_SERVICE_DATA:
+                has_service = True
+        i += 1 + length
+    return has_manufacturer, has_service
+
+
 def raw_advert_has_state(raw: bytes | None) -> bool:
     """Return False if a raw advert packet carries no manufacturer or service data.
 
@@ -2520,21 +2548,56 @@ def raw_advert_has_state(raw: bytes | None) -> bool:
 
     raw is None when the scanner gives no raw packet (local adapters through
     BlueZ); then nothing can be checked and the advert is treated as real.
+
+    A True here does not mean the manufacturer data is fresh: a packet with
+    service data only passes. Use fresh_advert_data to pick what to apply.
     """
-    if raw is None:
+    fields = raw_advert_ad_fields(raw)
+    if fields is None:
         return True
-    i = 0
-    n = len(raw)
-    while i < n:
-        length = raw[i]
-        if length == 0:
-            break
-        if i + 1 < n:
-            ad_type = raw[i + 1]
-            if ad_type == _AD_TYPE_MANUFACTURER or ad_type in _AD_TYPES_SERVICE_DATA:
-                return True
-        i += 1 + length
-    return False
+    return fields[0] or fields[1]
+
+
+def fresh_advert_data(
+    raw: bytes | None,
+    manufacturer_data: dict[int, bytes],
+    service_data: dict[str, bytes] | None,
+) -> tuple[dict[int, bytes], dict[str, bytes] | None] | None:
+    """Pick the advert data that may be applied for one received packet.
+
+    Home Assistant hands over the scanner's merged view: the fields of the
+    packet just received plus that scanner's stored copy of every field the
+    packet did not carry. The stored copy can be hours old (see
+    raw_advert_has_state).
+
+    - raw is None: no check is possible, both dicts are returned as they are.
+    - The packet has neither manufacturer nor service data (name-only): None,
+      apply nothing.
+    - The packet has no manufacturer data (type 0xFF): the manufacturer data
+      is the stored copy and is dropped. This is the BLE v7 case: flags plus a
+      14-byte service data value (21 bytes) and the 27 to 29-byte state
+      manufacturer data (29 to 31 bytes) cannot share one 31-byte packet, so
+      identity and state arrive in separate packets, and the identity packet
+      used to re-apply the stored state.
+    - The packet has manufacturer data: it is fresh and is returned.
+
+    Service data is returned whenever the merged view has it, also when this
+    packet did not carry it. It holds identity only (product ID, versions,
+    flags), which does not go out of date the way state does, and
+    parse_manufacturer_data needs to know that the device advertises service
+    data to read BLE v7 manufacturer data as state. Dropping it for a
+    state-only packet would make that packet parse as the older identity
+    layout.
+    """
+    fields = raw_advert_ad_fields(raw)
+    if fields is None:
+        return manufacturer_data, service_data
+    has_manufacturer, has_service = fields
+    if not has_manufacturer and not has_service:
+        return None
+    if not has_manufacturer:
+        return {}, service_data
+    return manufacturer_data, service_data
 
 
 def parse_manufacturer_data(
