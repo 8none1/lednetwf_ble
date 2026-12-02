@@ -1463,16 +1463,16 @@ def build_cct_command_0x35(temp_percent: int, brightness_percent: int) -> bytear
     """
     Build CCT temperature command using 0x35 format.
 
-    Source: protocol_docs/07_control_commands.md - "CCT Temperature Command (0x35)"
-
     Format (9 bytes): [0x35, 0xB1, temp%, brightness%, 0x00, 0x00, 0x00, 0x01, checksum]
 
-    Source: the app's product-specific `temp_value_v2` template for products
+    Source: the `temp_value_v2` template in the database rows of products
     9 (Ctrl_Ceiling_CCT), 28 (TableLamp_CCT) and 55:
     35b1{cct}{bright}00000001 with checksum (ble_devices.json hexCmdForms).
-    The last four bytes are constants in the template. LEDNetWFDevice builds
-    the command from that template (set_color_temp); this function gives the
-    same bytes and documents the layout.
+
+    NOT SENT by the integration. The app's CCT control pages send 0x3B B1
+    (buildCCTHEXCommand) to these products; no Dart builder emits 0x35, and
+    the template is only read by the timer, device-test and SIG-mesh code.
+    Kept to document the layout.
 
     Args:
         temp_percent: 0-100 (0 = warm / 2700 K, 100 = cool / 6500 K, the same

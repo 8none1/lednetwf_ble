@@ -2347,20 +2347,16 @@ class LEDNetWFDevice:
             # Use max(1, ...) to prevent 0% brightness from turning off the light
             brightness_pct = max(1, round(brightness * 100 / 255)) if brightness > 0 else 0
 
-            # Products 9, 28 and 55 have a temp_value_v2 of their own:
-            # `35 B1 <cct> <bright> 00 00 00 01 cks` in place of 0x3B B1.
-            packet = None
-            app_device = self._app_device()
-            if app_device is not None and app_device.supports_function(
-                "temp_value_v2", self.device_version
-            ):
-                packet = self._app_template_packet(
-                    "temp_value_v2", {"cct": temp_pct, "bright": brightness_pct}, prefix="35b1"
-                )
-            if packet is None:
-                packet = protocol.build_cct_command_0x3B(
-                    temp_pct, brightness_pct, delay=self._v2_delay(transition, 0)
-                )
+            # Every product gets 0x3B B1 here, CCT lamps 9, 28 and 55 included.
+            # Their database rows carry a `temp_value_v2` template of their own
+            # (35 B1 <cct> <bright> 00 00 00 01), but the app's CCT pages do not
+            # use it: device_cct and device_cct_lamp send white through
+            # _onSendCCTCommand -> buildCCTHEXCommand (3B B1) with no product or
+            # version test, and no Dart builder emits opcode 0x35. The template
+            # is only read by the timer, device-test and SIG-mesh providers.
+            packet = protocol.build_cct_command_0x3B(
+                temp_pct, brightness_pct, delay=self._v2_delay(transition, 0)
+            )
             _LOGGER.debug("Setting CCT: kelvin=%d, temp_pct=%d%% (0=warm, 100=cool), brightness_pct=%d%%",
                           kelvin, temp_pct, brightness_pct)
 

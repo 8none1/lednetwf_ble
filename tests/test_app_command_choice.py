@@ -173,16 +173,29 @@ def test_rgbcw_white_keeps_two_white_bytes():
     assert payload[:4] == bytes.fromhex("31 00 00 00") and payload[6:8] == bytes.fromhex("0f 0f")
 
 
-# ----- CCT lamps 9 and 28: 35 B1 -----
+# ----- CCT lamps 9 and 28: 3B B1, as the app's CCT pages send -----
 
-@pytest.mark.parametrize("product_id", [9, 28])
-def test_cct_lamps_use_0x35(product_id):
-    d = make_device(product_id, 0)
+@pytest.mark.parametrize(
+    ("product_id", "led_version"),
+    [(9, None), (9, 0), (9, 5), (28, None), (28, 0), (28, 5)],
+)
+def test_cct_lamps_use_0x3b_b1(product_id, led_version):
+    """device_cct / device_cct_lamp -> _onSendCCTCommand -> buildCCTHEXCommand.
+
+    The products' own temp_value_v2 template (35 B1) is not what the control
+    page sends, and no Dart builder emits opcode 0x35.
+    """
+    d = make_device(product_id, led_version)
     asyncio.run(d.set_color_temp(2700, 255))
-    assert last_payload(d) == cks("35 b1 00 64 00 00 00 01")
+    assert last_payload(d) == cks("3b b1 00 00 00 00 64 00 00 00 00 00")
     asyncio.run(d.set_color_temp(6500, 128))
-    assert last_payload(d) == cks("35 b1 64 32 00 00 00 01")
-    # The standalone builder documents the same layout
+    assert last_payload(d) == cks("3b b1 00 00 00 64 32 00 00 00 00 00")
+    # 2.0.1-beta32 bytes for 3000 K at brightness 128
+    asyncio.run(d.set_color_temp(3000, 128))
+    assert last_payload(d) == bytes.fromhex("3b b1 00 00 00 07 32 00 00 00 00 00 25")
+
+
+def test_0x35_builder_documents_the_template_only():
     assert bytes(protocol.build_cct_command_0x35(100, 50))[8:] == cks("35 b1 64 32 00 00 00 01")
 
 
