@@ -2178,14 +2178,14 @@ class LEDNetWFDevice:
                 rgb[0], rgb[1], rgb[2], brightness_pct
             )
         elif self.is_iotbt:
-            # Standard IOTBT devices use 0xE2 command with hue-based color (not RGB)
-            # Source: protocol_docs/17_device_configuration.md - Color Command (0xE2)
+            # Default (curtain-light) family: E2 0B with a packed 7-bit hue,
+            # 4-bit saturation, 5-bit value word (protocol.iotbt_pack_hsv)
             brightness_pct = max(1, round(brightness * 100 / 255)) if brightness > 0 else 0
             packet = protocol.build_iotbt_color_command(
                 rgb[0], rgb[1], rgb[2], brightness_pct
             )
             _LOGGER.debug(
-                "IOTBT device: RGB=(%d,%d,%d), brightness=%d%% -> hue-based color",
+                "IOTBT device: RGB=(%d,%d,%d), brightness=%d%% -> E2 0B packed HSV",
                 rgb[0], rgb[1], rgb[2], brightness_pct
             )
         elif self.uses_color_v2:

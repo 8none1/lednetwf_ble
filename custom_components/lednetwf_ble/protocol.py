@@ -236,106 +236,79 @@ def build_iotbt_power_command(turn_on: bool) -> bytearray:
     return wrap_command(raw_cmd, cmd_family=0x0a)
 
 
-def rgb_to_iotbt_hue(r: int, g: int, b: int) -> int:
+def iotbt_pack_hsv(r: int, g: int, b: int, brightness: int = 100) -> int:
     """
-    Convert RGB (0-255) to IOTBT quantized hue (1-240, 0=white).
+    Pack a colour into the 16-bit word of the curtain-light E2 0B command.
 
-    Source: model_iotbt_0x80.py - hue_to_cc_240() function
+    Source: buildHEXColorFulSingleColorCmd, blutter asm
+    magichome2_send_command/src/curtain_light/builder.dart:6952-7210. The app
+    takes HSVColor.fromColor(colour) and scales each part with
+    UtilsTools.countValueFromRangeMin, then num.toInt() (truncation; the same
+    dispatch slot is `toInt()` in the open-source `image` package's
+    PixelUint8.setRgba):
 
-    IOTBT uses a 240-step hue wheel with 24-bin QUANTIZATION to avoid
-    washed-out colors. Colors are snapped to 24 discrete hue bins.
+        H7 = toInt(hue        * 120 / 360)    hue 0-360  -> 0-120, 3 degree steps
+        S4 = toInt(saturation *  15 / 100)    sat 0-100  -> 0-15
+        V5 = toInt(value      *  31 / 100)    value 0-100 -> 0-31, linear
+        word = ((H7 & 0x7F) << 9) | ((S4 & 0x0F) << 5) | (V5 & 0x1F)
 
-    - 0 = white (special case for low saturation)
-    - 1-240 = quantized hue values
+    The hue and saturation come from r, g, b (Flutter's HSVColor formulas, done
+    here in integers so that 120 degrees is exactly 40). The value comes from
+    `brightness` (0-100), because the integration keeps brightness apart from
+    the colour.
 
-    The quantization helps produce more vivid, saturated colors on the device.
+    One difference from the app: a brightness above 0 never gives V5 = 0. The
+    app sends V5 = 0 at the bottom of its slider (capture: e2 0b 01 e0), which
+    is a dark light; Home Assistant would show it as on.
+
+    Captures (pcap/surplife.pcapng, the app driving IOTBT812, product 194):
+    e2 0b 51 ff = green (H7 40, S4 15, V5 31), e2 0b a1 ff = blue (H7 80),
+    e2 0b 01 e0..ff = red at V5 0-31.
     """
-    if r == g == b:
-        # Pure grayscale (white/gray/black) - return white mode
-        return 0
+    r, g, b = (max(0, min(255, int(c))) for c in (r, g, b))
+    high = max(r, g, b)
+    delta = high - min(r, g, b)
 
-    # Convert RGB to HSV
-    h, s, v = rgb_to_hsv(r, g, b)
+    if delta == 0:
+        hue7 = 0          # Flutter: NaN hue becomes 0
+    elif high == r:
+        hue7 = ((20 * (g - b)) % (120 * delta)) // delta
+    elif high == g:
+        hue7 = (20 * (b - r) + 40 * delta) // delta
+    else:
+        hue7 = (20 * (r - g) + 80 * delta) // delta
+    sat4 = 0 if high == 0 else (15 * delta) // high
 
-    # If saturation is too low (< 5%), treat as white
-    # This threshold matches the old integration: sat < 0.05
-    if s < 5:
-        return 0
+    brightness = max(0, min(100, int(brightness)))
+    val5 = (31 * brightness) // 100
+    if brightness > 0:
+        val5 = max(1, val5)
 
-    # Quantize to 24 hue bins then map to 240-step ring
-    # Source: model_iotbt_0x80.py hue_to_cc_240()
-    N_HUES = 24
-    bin_idx = int(round((h % 360) / 360 * N_HUES)) % N_HUES
-    step = 240 / N_HUES  # = 10
-    ring_pos = int(round(bin_idx * step)) % 240
-    cc = ring_pos + 1  # 1..240
-
-    # Ensure we never return 0 for colored values
-    return max(1, min(240, cc))
-
-
-def iotbt_hue_to_rgb(hue: int, brightness: int = 100) -> Tuple[int, int, int]:
-    """
-    Convert IOTBT hue (1-240, 0=white) to RGB (0-255).
-
-    Args:
-        hue: IOTBT hue value (0=white, 1-240=colors)
-        brightness: Brightness percentage (0-100)
-
-    Returns:
-        RGB tuple (0-255)
-    """
-    if hue == 0:
-        # White mode
-        level = int(brightness * 255 / 100)
-        return (level, level, level)
-
-    # Map IOTBT hue (1-240) back to standard hue (0-360)
-    std_hue = int((hue - 1) * 360 / 239)
-    std_hue = max(0, min(360, std_hue))
-
-    # Convert HSV to RGB
-    return hsv_to_rgb(std_hue, 100, brightness)
-
-
-def iotbt_brightness_to_level(brightness_0_255: int, gamma: float = 2.2, max_level: int = 31) -> int:
-    """
-    Convert brightness (0-255) to IOTBT level (0-31) with gamma correction.
-
-    Source: model_iotbt_0x80.py - brightness_to_level() function
-
-    Gamma correction makes brightness perception more linear on the device.
-    """
-    x = max(0.0, min(1.0, brightness_0_255 / 255.0))
-    x_gamma = x ** gamma
-    return int(round(x_gamma * max_level))
+    return ((hue7 & 0x7F) << 9) | ((sat4 & 0x0F) << 5) | (val5 & 0x1F)
 
 
 def build_iotbt_color_command(r: int, g: int, b: int, brightness: int = 100) -> bytearray:
     """
-    Build IOTBT color command (0xE2 format).
+    Build the curtain-light colour command (E2 0B), the default IOTBT family.
 
-    Source: protocol_docs/17_device_configuration.md - Color Command (0xE2)
-    Source: model_iotbt_0x80.py - set_color() method
+    Format: [0xE2, 0x0B, word_hi, word_lo], no checksum. The word is 7-bit
+    hue, 4-bit saturation and 5-bit value, see iotbt_pack_hsv.
 
-    Format: [0xE2, 0x0B, hue, brightness_byte]
-    - hue: Quantized hue (1-240, 0=white) using 24-bin quantization
-    - brightness_byte: 0xE0 | level (level = 0-31, gamma corrected)
+    Until 2.0.1-beta35 this sent `E2 0B <hue 1-240> <0xE0 | level>`: byte 3's
+    0xE0 is the low three saturation bits, so colours were always fully
+    saturated (pastels were not possible), white went out as hue 0 at
+    saturation 7/15 (a pink), the hue was snapped to 15 degree steps and the
+    level followed a gamma 2.2 curve the app does not use. The six primary and
+    secondary colours give the same two bytes as before at full brightness.
+
+    Args:
+        r, g, b: colour 0-255 (hue and saturation are taken from it)
+        brightness: 0-100
 
     Uses cmd_family=0x0a (expects response)
     """
-    # Convert RGB to IOTBT quantized hue
-    hue = rgb_to_iotbt_hue(r, g, b)
-
-    # Convert brightness from 0-100 to 0-255 for gamma calculation
-    brightness_255 = int(brightness * 255 / 100)
-
-    # Apply gamma correction (2.2) for proper brightness perception
-    level = iotbt_brightness_to_level(brightness_255)
-    level = max(0, min(31, level))
-    brightness_byte = 0xE0 | level
-
-    raw_cmd = bytearray([0xE2, 0x0B, hue & 0xFF, brightness_byte])
+    word = iotbt_pack_hsv(r, g, b, brightness)
+    raw_cmd = bytearray([0xE2, 0x0B, (word >> 8) & 0xFF, word & 0xFF])
     return wrap_command(raw_cmd, cmd_family=0x0a)
 
 
@@ -766,23 +739,18 @@ def build_iotbt_v3_color_command(r: int, g: int, b: int, brightness: int = 100) 
 
 def build_iotbt_white_command(brightness: int = 100) -> bytearray:
     """
-    Build IOTBT white color command (0xE2 with hue=0).
+    Build the curtain-light white command: E2 0B with saturation 0.
+
+    The app has no separate white command for this family; white is the
+    colour command with saturation 0 (`E2 0B 00 <V5>`), see iotbt_pack_hsv.
 
     Args:
         brightness: Brightness percentage (0-100)
 
     Returns:
-        Command packet for white mode
+        Command packet for white
     """
-    # Hue 0 = white mode
-    # Convert brightness to 0-255 for gamma calculation
-    brightness_255 = int(brightness * 255 / 100)
-    level = iotbt_brightness_to_level(brightness_255)
-    level = max(0, min(31, level))
-    brightness_byte = 0xE0 | level
-
-    raw_cmd = bytearray([0xE2, 0x0B, 0x00, brightness_byte])
-    return wrap_command(raw_cmd, cmd_family=0x0a)
+    return build_iotbt_color_command(255, 255, 255, brightness)
 
 
 def build_iotbt_segment_white_command(brightness: int = 100) -> bytearray:
