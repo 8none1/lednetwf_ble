@@ -154,8 +154,19 @@ IOTBT_E0_MAX_FX_BY_PRODUCT: Final = {
 # Product 224: the vendor app (Dazzle Bright, SymphonyControl._noSupportE0TypeList)
 # drops the scenes using fx 1 syncBreathe, 3 syncJump, 7 syncStrobe and
 # 16 buildingBlocks. Not confirmed on hardware, like the routing of 224 itself.
+# Product 195: the app's database gives it the function "p3_no_order" (as it
+# does 223, which is not routed to this family). For such a product the scene
+# page drops every scene whose engine is in SymphonyControl.removeTypeList:
+# voice_control_scene_biz_component/effect.dart:6273 calls isP3NoOrder() and
+# then removeTypeModel() (symphony_control.dart:9410, list at :9489). The 18
+# engines: 11 marquee, 12 fireworks, 13 meteor, 14 runningWater, 15 cover,
+# 16 buildingBlocks, 23 fallingSnow, 24 sublimation, 25 collision, 26 interval,
+# 28 segmentationAsyncBreathe, 29 segmentationAsyncJump,
+# 30 segmentationAsyncStrobe, 31 colorfulMarquee, 33 squirm, 35 accumulation,
+# 36 shuttle, 37 shuttle2. Not confirmed on hardware.
 IOTBT_E0_UNSUPPORTED_FX_BY_PRODUCT: Final = {
     224: frozenset({1, 3, 7, 16}),
+    195: frozenset({11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 28, 29, 30, 31, 33, 35, 36, 37}),
 }
 # Which music command a product of this family gets. In the vendor app:
 # - voiceControlIIPage sends EC 03 (voice_control_ii_music_biz_component/

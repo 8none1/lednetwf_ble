@@ -703,10 +703,14 @@ def test_voice_control_versioned_scenes_follow_led_version(led_version, offered)
     # Streamer (kept as 37 Science), Shine, Flow, Spark: only from version 2.
     versioned = {37, 116, 117, 118}
     assert protocol.IOTBT_E0_VOICE_CONTROL_VERSIONED_SCENES == versioned
-    for pid in (87, 88, 100, 195):
+    for pid in (87, 88, 100):
         hidden = protocol.iotbt_e0_hidden_scenes(pid, led_version)
         assert bool(versioned & hidden) != offered
         assert (versioned <= hidden) != offered
+    # 195 loses Streamer (fx 31) and Flow (33) to its own rule at any version.
+    hidden = protocol.iotbt_e0_hidden_scenes(195, led_version)
+    assert {37, 117} <= hidden
+    assert ({116, 118} <= hidden) != offered and bool({116, 118} & hidden) != offered
     # The version changes nothing for a product on another table.
     assert protocol.iotbt_e0_hidden_scenes(197, led_version) == protocol.iotbt_e0_hidden_scenes(197)
 
@@ -715,3 +719,52 @@ def test_product_100_versioned_scenes_on_device():
     assert "Science" not in make_product(100, led_version=1).effect_list
     assert len(make_product(100, led_version=1).effect_list) == 36 + 8
     assert "Science" in make_product(100, led_version=5).effect_list
+
+
+# --- Product 195 (p3_no_order): the app removes 18 engines -------------------------
+
+P3_NO_ORDER_FX = {11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 28, 29, 30, 31, 33, 35, 36, 37}
+
+
+def test_product_195_hides_the_p3_no_order_engines():
+    from lednetwf_ble.const import IOTBT_E0_UNSUPPORTED_FX_BY_PRODUCT
+
+    assert IOTBT_E0_UNSUPPORTED_FX_BY_PRODUCT[195] == P3_NO_ORDER_FX
+    table = protocol.iotbt_e0_scene_table(195)
+    assert table is protocol.IOTBT_E0_SCENES_VOICE_CONTROL
+    hidden = protocol.iotbt_e0_hidden_scenes(195, 5)
+    removed = {eid for eid in table if eid in hidden}
+    assert {bytes.fromhex(table[eid])[4] for eid in removed} <= P3_NO_ORDER_FX
+    assert not {bytes.fromhex(table[eid])[4] for eid in table if eid not in hidden} & P3_NO_ORDER_FX
+    assert {IOTBT_E0_EFFECTS[eid] for eid in removed} == {
+        "Quality Stroke",           # app: Marquee (11)
+        "Colorful shooting stars",  # 13
+        "Rainbow Water",            # app: Rainbow (14)
+        "Trend",                    # app: Cover (15)
+        "Building Blocks",          # 16
+        "Collision",                # 25
+        "Segmentation",             # 26
+        "Halloween 3 (Interval)",   # 26
+        "Warmth (Cozy)",            # 28
+        "Halloween",                # 29
+        "Frightened",               # 30
+        "Science",                  # app: Streamer (31)
+        "Flow",                     # 33
+        "Accumulation",             # 35
+        "Time Travel",              # 36
+        "Tunnel",                   # 37
+    }
+
+
+def test_product_195_effect_list():
+    effects = make_product(195).effect_list
+    scenes = effects[:-8]
+    assert len(scenes) == 24
+    assert "Christmas" in scenes and "Christmas tree" in scenes and "Shine" in scenes
+    assert "Tunnel" not in scenes and "Rainbow Water" not in scenes
+    # Product 100 has the same table and no such rule.
+    assert len(make_product(100).effect_list) - 8 == 40
+    assert get_effect_id(
+        "Tunnel", EffectType.IOTBT_E0,
+        iotbt_e0_hidden_scenes=make_product(195).iotbt_e0_hidden_scenes,
+    ) is None
