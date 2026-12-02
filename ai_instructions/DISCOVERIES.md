@@ -4,6 +4,87 @@ This document tracks significant findings and corrections made during the revers
 
 ## Documentation Errors Found and Fixed
 
+### Final audit after beta35: two beta35 changes reverted, `E2 0B` packing, stale adverts
+
+**Date**: 2 December 2026 (branch `fix/final-audit`)
+
+**Rule added to the one below.** When the app's executed Dart builder and a JSON template
+disagree, the executed builder wins. A template only goes out when the named function is
+published (timers, scenes); the control pages build their commands in code.
+
+**beta35 changes that were wrong and are reverted**
+
+- **CCT lamps 9 and 28 are back on `3B B1`.** beta35 sent their `temp_value_v2` template,
+  `35 B1 <cct> <bright> 00 00 00 01`. The CCT pages (`device_cct`, `device_cct_lamp`) send white
+  through `_sendOldCCT` -> `_onSendCCTCommand` -> `buildCCTHEXCommand` with no product or
+  version test, no Dart builder emits opcode `35`, and `temp_value_v2` is read only by the
+  timer, device-test and SIG-mesh music code.
+- **Product 0x5B (91) is a SIMPLE strip again.** beta35 typed it as a Symphony controller from
+  its database row. The row's functions are `custom_data_hc3` (`E1 01`),
+  `static_colorful_hc3` (`E1 03`) and `set_wiring_v2` (`E0 14`), so `42` / `41` / `62` / `63`
+  were not the app's commands either. No launcher matches product 91 and it has no panel, so
+  the app's page cannot be read. With no capture, the bytes every release up to beta34 sent
+  were restored (the candle command keeps the captured `39 D1` form).
+- **Power is `3B` until an LED version has been seen.** beta35 fell back to the BLE version, or
+  to 0, and so sent `71` to products whose `switch_led_v2` starts above 0. Products with no
+  `switch_led_v2` at any version still get `71`.
+
+**New findings**
+
+- **`E2 0B` is one packed word**: `(H7 << 9) | (S4 << 5) | V5`, hue 0-360 to 0-120, saturation
+  0-100 to 0-15, value 0-100 to 0-31, linear, truncated (`buildHEXColorFulSingleColorCmd`,
+  `curtain_light/builder.dart:6952-7210`). The old `<hue 1-240> <E0 | level>` reading only
+  worked for fully saturated colours: `E0` is the low three saturation bits. Every `E2 0B` in
+  `pcap/surplife.pcapng` decodes cleanly (`51 ff`, `a1 ff`, `01 e0..ff`).
+- **How to tell `toInt()` from `round()` in blutter output.** A `num` method on a value of
+  unknown class is a dispatch-table call (`GDT[cid_x0 + -0x1000]`). Dispatch rows are packed,
+  so the same offset is a different method on other classes, but on `num` receivers it can be
+  matched against open-source code in the same binary: `PixelUint8.setRgba` in the `image`
+  package calls `r.toInt()` four times through the same offset.
+- **A service-data-only advert packet re-applied the stored manufacturer data.** BLE v7
+  identity (18 bytes with flags: 21) and state (29 to 31 bytes) cannot share a 31-byte packet.
+  The stored service data is still passed with a state packet, because the parser needs it to
+  pick the v7 state layout.
+- **`81` byte 1 is only 8 bits of the product ID.** Eight launcher-listed 16-bit IDs have a low
+  byte that is a listed 8-bit product: 595 / 83, 598 / 86, 616 / 104, 617 / 105, 619 / 107
+  (segment) and 599 / 87, 600 / 88, 612 / 100 (E0 01).
+- **`E0 01 00 23/24` power on the E0 01 family is what the app's pages send**
+  (`buildStaticHEXCommon` with preview false, libapp `0x2eb7228` and `0x30bd1c4`). The `C1`
+  colour builder is `buildStaticColorHEXCommon` (`voice_control/builder.dart:1862`):
+  `E0 01 01 C1 ... 00 00 02 00 00`. The integration keeps byte 2 = `00` and byte 11 = `14`
+  from the issue #126 capture.
+
+**Bundled `ble_devices.json` against the Dazzle Bright database (v43)**, supported products
+only. The database holds a function code and a minimum version, nothing else, so a function
+was added only where another bundled row already defines it.
+
+- 163 (0xA3): `switch_led_v2`, `colour_data_v2`, `bright_value_v2` from 0 (was 1);
+  `function_setting` from 9 (was 0); added `switch_led_v3`, `colour_data_v3`,
+  `state_upload_v2`, `timer_data`, `timer_data_v2`, `get_timer_list_v2`, `wake_up`,
+  `wake_up_inquire`, `fall_asleep`, `fall_asleep_inquire`, `countdown`, `music_data_hc3`,
+  `custom_data_hc3`, `linkage_hc3`, `static_colorful_hc3`, `smear_hc3`, `set_wiring_preview`
+  (0) and `multiple_screen_data` (2). The one byte change: an 0xA3 at LED version 0 gets `3B`
+  power.
+- 83 (0x53) and 170 (0xAA): `smear_hc3_v2` from 3 (was 6); added `game`.
+- 86 (0x56): added `horizontal_screen_mode`. 98 (0x62): added `set_wiring_preview` and
+  `set_wiring_v2` from 4.
+- In the database, with no definition to copy, not added: `short_time_list`,
+  `symphony_scene_hc3`, `ic_2811FIC`, `ic_ASLI4040`, `ic_RGBW_TM1814`, `light_up_music_pop`,
+  `symphony_music_mode_v2`, `symphony_scene_alexa`, `symphony_scene_custom_music`,
+  `external_flash`, `low_optimize`, `dazhong_game`, `switch_energize`.
+- Products 91 and 147 are in the database and have no bundled row. A row for 91 would change
+  its commands (see above), so none was added.
+
+**Left as they are**
+
+- **Symphony effect speed read-back (0xA2-0xAD, 0x56).** Sent as 0-100, read from `81` byte 5
+  as a 1-31 value times 3. No effect-mode reply has been captured and the app has no state
+  parser for 162-166. One reply from an 0xA3 after `42 05 3C 64` settles it: `3C` in byte 5
+  means the byte is returned as sent and the decode should read 0-100.
+- **Ring / FillLight form defaults.** The options form cannot tell untouched defaults from
+  wanted defaults, and writing on the first save would bring back the pre-beta33 bug. The
+  workaround (change a value, save, change it back, save) is pinned by a test.
+
 ### The app audit fixes: what changed, what was kept, and why
 
 **Date**: 2 December 2026 (branch `fix/app-disagreements`, for 2.0.1-beta35)
@@ -53,8 +134,9 @@ now describe the app's protocol; the list of remaining differences is in
 **Changed to the app's form**: segment colour packing; candle bytes; `deviceMinVer` against the
 LED version; `71` power where the product has no `switch_led_v2` at its version; 8-byte `31`
 colour for 0x08, 0x3C (RGB) and 0x06, 0x44, 0x48, 0x54 (RGBW); 8-byte `31` white for those RGBW
-products; `35 B1` for CCT lamps 9 and 28; 0xA1 (`71`, `31`, `61 <hi> <lo> <speed> 0F`,
-`63 12 23 36`); 0xA2 (`71`, `46`); product 0x5B typed as Symphony; advert sensitivity read raw;
+products; `35 B1` for CCT lamps 9 and 28 (reverted, see the entry above); 0xA1 (`71`, `31`, `61 <hi> <lo> <speed> 0F`,
+`63 12 23 36`); 0xA2 (`71`, `46`); product 0x5B typed as Symphony (reverted, see the entry
+above); advert sensitivity read raw;
 27-byte service data parsed.
 
 **Kept, with the evidence**: `3B` power on 0x33 (#86), 0x35 (#71), 0x41 (#119); 9-byte colour on

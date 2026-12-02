@@ -693,7 +693,8 @@ class LEDNetWFDevice:
         and no `colour_data_v2` (the 0x3B A1 command) at this device's version.
         In the database that is product 0xA1 (31 R G B 00 00 0F cks) and
         product 0xA2 (46 R G B 00 00 cks). 0xA3 and later have colour_data_v2
-        from version 1 and no colour_data, so they keep 0x3B.
+        (0xA3 from version 0, 0xA4 and 0xA6 from 1) and no colour_data, so they
+        keep 0x3B.
         """
         app_device = self._app_device()
         if app_device is None or "colour_data" not in app_device.hex_cmd_forms:

@@ -19,7 +19,9 @@ A light alternates two advert packets **[capture]** (product 0xA3, nine ESPHome 
 
 When a scanner receives a name-only packet, Home Assistant's Bluetooth layer (habluetooth `base_scanner`) keeps the manufacturer and service data that scanner saw last, and dispatches that stored copy with a fresh time and RSSI. The stored copy can be hours old and survives a restart through `.storage/bluetooth.remote_scanners`. Each proxy holds its own copy, so Home Assistant used to jump between old states as different proxies reported.
 
-Since 2.0.1-beta34 the advert callback calls `protocol.raw_advert_has_state(service_info.raw)` and skips any advert whose raw packet has no manufacturer data (AD type `0xFF`) and no service data (AD types `0x16`, `0x20`, `0x21`). `raw` is `None` for local BlueZ adapters. Those adverts are applied as before.
+Since 2.0.1-beta34 the advert callback skips any advert whose raw packet has no manufacturer data (AD type `0xFF`) and no service data (AD types `0x16`, `0x20`, `0x21`). `raw` is `None` for local BlueZ adapters. Those adverts are applied as before.
+
+A BLE v7 device has a third kind of packet: **service data only**. Flags (3 bytes), a 14-byte service data value (18 bytes) and the 27 to 29-byte state manufacturer data (29 to 31 bytes) do not fit in one 31-byte packet, so identity and state travel in separate packets. Home Assistant delivers the identity packet with the scanner's stored manufacturer data, which is the same old-state path. The callback therefore uses the manufacturer data only when the raw packet itself has an `0xFF` structure, and takes identity alone from a service-data-only packet (`protocol.fresh_advert_data`, after 2.0.1-beta35). The stored service data is still passed along with a manufacturer-data packet: it is identity, and the parser needs to know the device advertises service data to read the manufacturer data as state.
 
 One case is still unexplained: a proxy once relayed a full packet with an old state. Check the `Advert via ... raw=` debug lines before assuming a light never sends old data itself.
 
@@ -165,7 +167,7 @@ The Telink company ID says nothing about the command set. The command family thi
 2. With service data present, manufacturer data is state only.
 3. Power: `23` on, `24` off.
 4. The first byte of either value is a manufacturer code byte. Do not use that byte to identify a device.
-5. An advert without manufacturer or service data in its raw packet carries no state of its own.
+5. An advert without manufacturer or service data in its raw packet carries no state of its own. An advert without manufacturer data in its raw packet carries identity only.
 
 ## Open items
 
