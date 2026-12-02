@@ -922,13 +922,17 @@ def build_iotbt_segment_color_command(
     Build IOTBT segment-based color command (0xE1 0x03 format).
 
     Source: User protocol capture (Dec 2025) - IOTBT devices with addressable segments.
+    Source: issue #114 capture (IOTBTC68) and the vendor app's toColorTypeProtocol
+        (command_protocol_lib/wifi&ble/symphony2.0_E1.dart).
 
     Format: [0xE1, 0x03, 0x00, segment_count, 0x00, 0x00, segment_count, ...segment_data...]
 
-    Each segment (4 bytes): [0xA1, hue, saturation, brightness]
-    - 0xA1: Segment marker
-    - hue: 0-255 (0=red, 85=green, 170=blue, wrapping)
-    - saturation: 0-100 (0=white, 100=full color)
+    Each segment (4 bytes): [0xA1, hs_hi, hs_lo, brightness]
+    - 0xA1: colour entry marker
+    - hs_hi, hs_lo: hue (0-360) and saturation (0-100) packed as
+      (hue << 7) | sat, big-endian, see pack_hue_saturation. hs_hi equals
+      hue // 2; hs_lo is the saturation, plus 128 when the hue is odd. The
+      #114 capture has the app sending `a1 4b e4 64` (hue 151, sat 100).
     - brightness: 0-100 (0=off, 100=full)
 
     This sets all segments to the same color. For individual segment control,
@@ -945,13 +949,9 @@ def build_iotbt_segment_color_command(
     # Convert RGB to HSV
     h, s, v = rgb_to_hsv(r, g, b)
 
-    # This device accepts angles 0-180 for hue
-    # 0=red, ~60=green, ~120=blue
-    # CHANGE THIS TO THE FOLLOWING
-    hue_180 = int(h / 2) & 0xFF
-
-    # Saturation stays 0-100
-    sat = max(0, min(100, s))
+    # Hue and saturation share two bytes: (hue << 7) | sat. The high byte is
+    # hue // 2; the odd-hue bit lands in bit 7 of the low byte.
+    hs_hi, hs_lo = pack_hue_saturation(h, max(0, min(100, s)))
 
     # Combine brightness from both sources
     # RGB value gives us "color intensity", brightness param is overall
@@ -969,9 +969,9 @@ def build_iotbt_segment_color_command(
     # Add segment data - all segments get same color
     for _ in range(segment_count):
         raw_cmd.extend([
-            0xA1,                    # Segment marker
-            hue_180 & 0xFF,          # Hue (0-180 deg)
-            sat & 0xFF,              # Saturation (0-100)
+            0xA1,                    # Colour entry marker
+            hs_hi,                   # Packed hue+sat, high byte (hue // 2)
+            hs_lo,                   # Packed hue+sat, low byte (sat, +128 on odd hue)
             combined_bright & 0xFF   # Brightness (0-100)
         ])
 
