@@ -33,7 +33,8 @@ def _load_integration_init():
     for mod_name, attrs in (
         ("homeassistant.components.bluetooth", (
             "BluetoothCallbackMatcher", "BluetoothChange",
-            "BluetoothServiceInfoBleak", "async_register_callback",
+            "BluetoothServiceInfoBleak", "async_last_service_info",
+            "async_register_callback",
         )),
         ("homeassistant.config_entries", ("ConfigEntry",)),
         ("homeassistant.const", ("CONF_MAC", "CONF_NAME", "Platform")),

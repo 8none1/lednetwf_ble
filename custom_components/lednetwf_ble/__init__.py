@@ -7,6 +7,7 @@ from homeassistant.components.bluetooth import (
     BluetoothCallbackMatcher,
     BluetoothChange,
     BluetoothServiceInfoBleak,
+    async_last_service_info,
     async_register_callback,
 )
 from homeassistant.config_entries import ConfigEntry
@@ -96,6 +97,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     device.set_iotbt_protocol_override(
         entry.options.get(CONF_IOTBT_PROTOCOL, IOTBT_PROTOCOL_AUTO)
     )
+
+    # Learn the device's identity (product ID, firmware, IOTBT flags) from the
+    # last advert HA has stored, before the entities are created. Product-0x00
+    # (IOTBT) devices are saved without their real product, and the light
+    # entity fixes its colour modes and effect support when it is created. On a
+    # first setup the advert callback below has not run yet, so without this a
+    # product 134 string light came up with on/off and brightness only (issue
+    # #155). Service data only: it carries identity, not state, so an old
+    # stored copy cannot set a stale power state or colour.
+    last_info = async_last_service_info(hass, address, connectable=False)
+    if last_info is not None and last_info.service_data:
+        device.update_from_advertisement({}, dict(last_info.service_data))
 
     # Default fade for native-transition devices (unset keeps the device default)
     device.default_transition = entry.options.get(CONF_DEFAULT_TRANSITION)

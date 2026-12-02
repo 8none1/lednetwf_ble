@@ -189,3 +189,28 @@ def test_action_effect_lists_agree():
         assert set(strings["services"]["set_zones"]["fields"]) == set(
             services["set_zones"]["fields"]
         )
+
+
+def test_service_data_alone_sets_identity_not_state():
+    # __init__.py applies HA's last stored advert, service data only, before the
+    # light entity is created (issue #155: a re-added 134 came up with on/off
+    # and brightness only). Identity must be learnt; power state must not be.
+    d = LEDNetWFDevice(MagicMock(), "08:65:F0:61:42:26", "IOTBT226", product_id=0x00)
+    assert d.advertised_product_id is None
+    d.update_from_advertisement({}, {SERVICE_UUID_5A00: ADV_IOTBT226})
+    assert d.advertised_product_id == 134
+    assert d.is_iotbt_e0 and d.has_effects and d.has_e0_white
+    assert d.is_on is None
+
+
+def test_setup_seeds_identity_before_platforms():
+    # The seeding call must come before the platforms are set up.
+    from pathlib import Path
+
+    src = (
+        Path(__file__).resolve().parent.parent
+        / "custom_components" / "lednetwf_ble" / "__init__.py"
+    ).read_text()
+    seed = src.index("async_last_service_info(hass, address")
+    assert seed < src.index("async_forward_entry_setups(entry, PLATFORMS)")
+    assert seed < src.index("query_state_and_wait")
