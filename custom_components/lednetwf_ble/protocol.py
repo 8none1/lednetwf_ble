@@ -1405,19 +1405,23 @@ def build_cct_command_0x3B(temp_percent: int, brightness_percent: int,
     """
     Build CCT temperature command using 0x3B format with mode 0xB1.
 
-    Source: protocol_docs/07_control_commands.md - "CCT Temperature Mode (0xB1)"
+    Source: vendor app buildCCTHEXCommand (magichome2_send_command/src/cct/
+    builder.dart) and the `temp_value_v2` template
+    3bb1000000{cct}{bright}00001e0000.
 
     This format is used by Ring Lights (model_0x53) and Symphony devices.
     Alternative to the 0x35 CCT command used by some ceiling lights.
 
     Format (13 bytes):
-    [0x3B, 0xB1, 0x00, 0x00, 0x00, temp%, bright%, 0x00, 0x00, 0x00, time_hi, time_lo, checksum]
+    [0x3B, 0xB1, 0x00, 0x00, 0x00, temp%, bright%, fade x3, time_hi, time_lo, checksum]
 
     Args:
-        temp_percent: 0-100 (0=cool/6500K, 100=warm/2700K)
+        temp_percent: 0-100 (0 = warm / 2700 K, 100 = cool / 6500 K). This is
+            what set_color_temp sends and what the v1 integration sent. The
+            state reply agrees: the app computes cct% as CW / (WW + CW).
         brightness_percent: 0-100
-        duration: Transition time (default 0 = instant, matches working old code)
-        delay: Unified-protocol (uses_color_v2) transition in 10 ms units, bytes 7-9
+        duration: Bytes 10-11 (default 0 = instant, matches working old code)
+        delay: Fade time in 10 ms units, bytes 7-9 (the app's default is 0x1E)
 
     Returns:
         13-byte command packet wrapped in transport layer
@@ -1449,7 +1453,8 @@ def build_cct_command_0x35(temp_percent: int, brightness_percent: int, duration_
     Format (9 bytes): [0x35, 0xB1, temp%, brightness%, 0x00, 0x00, duration_hi, duration_lo, checksum]
 
     Args:
-        temp_percent: 0-100 (0=cool/6500K, 100=warm/2700K)
+        temp_percent: 0-100 (0 = warm / 2700 K, 100 = cool / 6500 K, the same
+            direction as build_cct_command_0x3B)
         brightness_percent: 0-100
         duration_ms: Transition duration in milliseconds (default 300ms)
 
@@ -2155,10 +2160,17 @@ def parse_state_response(
         Byte 12: Reserved (f23870p)
         Byte 13: Checksum
 
+    Byte 1 is the product ID, not a mode: the app reads it as the product ID
+    from a real reply (parserWifiBleV1LightStandardState) and writes the
+    advertised product ID there when it rebuilds a frame from an advert.
+    LEDNetWFDevice._parse_state_response uses it as such.
+
     Brightness derivation (mode-dependent per Java source):
         - RGB mode: derive from RGB via HSV (V component)
         - White mode: from value1 (byte 5), scaled 0-100 → 0-255
         - Effect mode: from byte 6 (R position), scaled 0-100 → 0-255
+          (not on SIMPLE devices: there byte 5 is the speed and brightness
+          is not reported, issue #99)
 
     Returns dict with:
         - is_on: bool
