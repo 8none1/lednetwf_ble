@@ -24,7 +24,7 @@ New devices on this platform are released all the time. If your light is not sup
 - White and colour temperature, on lights with white LEDs
 - Effects, with an **Effect Speed** slider. The effect list depends on the device family:
   - 20 classic effects on simple RGB controllers
-  - numbered effects plus static two-colour effects on Symphony strip controllers, with a second light entity for the background colour
+  - numbered effects plus static two-colour effects on Symphony strip controllers, with a second light entity, **Background**, for the background colour. Background is available only while one of Static Effect 2 to 10 is running and shows as unavailable otherwise
   - 113 named effects on ring lights
   - 77 named scenes and 26 music modes on IOTBT segment lamps and strips
   - 82 named scenes and 9 music modes on IOTBT string lights, plus 9 warm-white scenes on strings with a warm-white LED (some products are shown a shorter list, matching what the vendor app offers)
