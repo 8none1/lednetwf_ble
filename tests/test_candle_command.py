@@ -1,6 +1,8 @@
 """Candle mode (0x39) bytes, from the vendor app capture in issue #24.
 
-Product 0x54, payload after the 8-byte transport header (cmdId 0x0B):
+The device is product 0x08 (its info reply gives lver 62_0008_25_05; the v1
+integration called it "model 0x54" after manufacturer data byte 0). Payload
+after the 8-byte transport header (cmdId 0x0B):
 
     39 d1 ff 00 00 01 64 01 6f   candle "low", fastest, 100%
     39 d1 ff 00 00 01 64 03 71   candle "high", fastest, 100%

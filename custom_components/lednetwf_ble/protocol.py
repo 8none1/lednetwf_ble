@@ -1653,12 +1653,14 @@ def build_candle_command(
     """
     Build candle flicker effect command (0x39).
 
-    Used for products with has_candle_mode (0x08, 0x3C, 0x54, 0x5B).
+    Used for products with has_candle_mode (0x08, 0x3C, 0x54).
 
     Format (9 bytes): [0x39, 0xD1, R, G, B, speed, brightness, extent, checksum]
 
     Sources:
-    - Vendor app capture in issue #24 (product 0x54):
+    - Vendor app capture in issue #24. The device is product 0x08 (its
+      info reply gives lver 62_0008_25_05; the v1 integration called it
+      "model 0x54" after manufacturer data byte 0):
         39 d1 ff 00 00 01 64 01 6f   candle "low", full speed, 100%
         39 d1 ff 00 00 01 64 03 71   candle "high"
         39 d1 ff 00 00 18 2e 03 52   candle "high", slower, 46%
@@ -1666,7 +1668,8 @@ def build_candle_command(
       speed 1-31, bright 1-100, extent 1-3.
     - App asm (magichome2_send_command/src/candle/builder.dart): exeType is
       0xD1 for a colour and 0xB1 for white.
-    - The v1 integration (models/model_0x54.py) sent the same `39 d1 .. 03`.
+    - The v1 integration (models/model_0x54.py) sent the same `39 d1 .. 03`
+      to that device.
 
     Args:
         r, g, b: Candle color (0-255)
