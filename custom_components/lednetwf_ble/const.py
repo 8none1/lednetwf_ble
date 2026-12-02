@@ -49,11 +49,7 @@ IOTBT_PROTOCOL_V3: Final = "v3"
 # colour_data_v3 / switch_led_v3 / protocol common2_0 in the vendor app's
 # ble_devices.json, and confirmed on hardware to ignore the Telink 0xE2 colour
 # command while accepting 0xE0 0x01. Source: PR #101.
-#
-# Product 134 (0x86): IOTBT549 Dazzle Bright Christmas tree (448 LEDs). Not in
-# the Surplife ble_devices.json. flags2 0x2C says segment, but the segment 0xE1
-# 0x03 colour does nothing while the v3 0xE0 0x01 colour works. Source: issue #137.
-IOTBT_V3_PRODUCT_IDS: Final = frozenset({62, 134})
+IOTBT_V3_PRODUCT_IDS: Final = frozenset({62})
 
 # Real product IDs (advertisement bytes 8-9) known to need the segment command
 # family (0xE1 0x03 colour, 0xE1 0x01 scenes). When the protocol override is
@@ -124,13 +120,17 @@ IOTBT_SEGMENT_WHITE_PRODUCT_IDS: Final = frozenset({170})
 #     :108-111): 514 (launcher only), alongside 253.
 # The eight database-backed products declare symphonyE4 + custom_68code with
 # state protocol wifibleCarrierWaveSymphony, the same as 100 and 197.
-# Left out on purpose: 134 (same launcher as 197, but listed as v3 above from
-# issue #137 until its retest settles which family it needs), and 223, 2456,
-# 594, 595, 624, 636, whose membership is inferred rather than read from one of
-# these three launchers.
+# Product 134 (0x86): IOTBT549 Dazzle Bright Christmas tree (448 LEDs), issue #137,
+# same launcher as 197. Was listed as v3: power and E0 01 00 A1 colour worked, but
+# E0 02 effects were ignored on beta32, the same pattern as product 253. Moved
+# here provisionally, on test.
+# Left out on purpose: 223, 2456, 594, 595, 624, 636, whose membership is
+# inferred rather than read from one of these three launchers.
 IOTBT_E0_PRODUCT_IDS: Final = frozenset({
     # Confirmed on hardware
     100, 197, 253,
+    # On test (issue #137)
+    134,
     # voiceControlPage
     87, 88, 195,
     # voiceControlIIPage, in the app database

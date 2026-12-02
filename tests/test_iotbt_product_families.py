@@ -30,6 +30,7 @@ ADV_TEMPLATE = bytes.fromhex("80070865F0065C6800AA210A0107")
 
 # voiceControlPage / voiceControlIIPage / voiceControlSymphonyPage
 E0_CONFIRMED = (100, 197, 253)
+E0_ON_TEST = (134,)  # issue #137, moved from v3 provisionally
 E0_FROM_LAUNCHER = (
     87, 88, 132, 195, 203, 224, 231, 232,
     245, 252, 257, 514, 519, 527, 528, 541, 552, 553, 554, 557, 576, 577, 579,
@@ -122,7 +123,7 @@ def test_manual_override_beats_the_new_ids(product_id, override):
 
 
 def test_family_sets_hold_exactly_the_expected_ids():
-    assert IOTBT_E0_PRODUCT_IDS == frozenset(E0_CONFIRMED + E0_FROM_LAUNCHER)
+    assert IOTBT_E0_PRODUCT_IDS == frozenset(E0_CONFIRMED + E0_ON_TEST + E0_FROM_LAUNCHER)
     assert IOTBT_SEGMENT_PRODUCT_IDS == frozenset(SEGMENT_CONFIRMED + SEGMENT_FROM_LAUNCHER)
 
 
