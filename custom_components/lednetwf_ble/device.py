@@ -1211,14 +1211,19 @@ class LEDNetWFDevice:
 
         Source: protocol_docs/17_device_configuration.md
         Source: com/zengge/wifi/Device/DeviceState2.java
+        Source: Dazzle Bright app, parserWifiBleV2DeviceInfoStateData and
+            parserWifiBleV2ModeState (blutter asm)
 
         Format:
         - Bytes 0-1: 0xEA 0x81 (magic header)
-        - Byte 2: Reserved/unknown
-        - Bytes 3-4: Device mesh address (big-endian, & 0x7FFF)
-        - Byte 5: Mode
+        - Byte 2: Not read by the app (00 and 01 seen in captures)
+        - Bytes 3-4: Product ID (big-endian). Not a mesh address: the mask in
+          DeviceState2.java is 0xFFFF (jadx printed it as a MeshAddress
+          constant), and product IDs above 0x7FFF exist.
+        - Byte 5: Version (the app's ledVersion, service data byte 11)
         - Byte 6: Power (0x23 = ON, others = OFF)
-        - Bytes 7+: Additional state data (RGB, brightness, etc.)
+        - Byte 7: Mode, byte 8: mode value, byte 9: speed (family-specific)
+        - Bytes 10+: Colour type, hue/sat, value, CCT, then a per-family tail
         """
         if len(data) < 7:
             _LOGGER.debug("DeviceState2 response too short: %d bytes", len(data))
@@ -1228,15 +1233,16 @@ class LEDNetWFDevice:
         # Bytes 3-4 are the product ID. Fill it in if no advert has been seen,
         # before the family checks below, so this frame is read with the right
         # layout. No 0x7FFF mask: product IDs above 0x7FFF exist.
-        self._adopt_product_id_from_state((data[3] << 8) | data[4], "EA 81")
+        product_id = (data[3] << 8) | data[4]
+        self._adopt_product_id_from_state(product_id, "EA 81")
 
-        address = ((data[3] << 8) | data[4]) & 0x7FFF
-        mode = data[5] & 0xFF
+        version = data[5] & 0xFF
         is_on = data[6] == 0x23
+        mode = data[7] & 0xFF if len(data) > 7 else 0
 
         _LOGGER.debug(
-            "DeviceState2: address=0x%04X, mode=0x%02X, power=%s",
-            address, mode, "ON" if is_on else "OFF"
+            "DeviceState2: product_id=0x%04X, version=0x%02X, mode=0x%02X, power=%s",
+            product_id, version, mode, "ON" if is_on else "OFF"
         )
 
         self._is_on = is_on
@@ -1303,10 +1309,16 @@ class LEDNetWFDevice:
 
         # Store result for probing - DeviceState2 format provides limited info
         # but we need to populate _last_state_response for probe_capabilities() to work
+        # Nothing reads the mode fields of this dict for EA 81 frames
+        # (probe_capabilities only uses r/g/b/ww/cw); they are kept for
+        # compatibility with the 0x81 result shape.
         self._last_state_response = {
             "is_on": is_on,
+            "product_id": product_id,
+            "version": version,
             "mode": mode,
-            "mesh_address": address,
+            # Old name for bytes 3-4, kept in case anything still reads it
+            "mesh_address": product_id,
             # IOTBT doesn't provide RGB values in a usable format
             # Set to 0 so probing doesn't think colors changed
             "r": 0,
@@ -1317,7 +1329,10 @@ class LEDNetWFDevice:
             # Mode flags for compatibility with standard state response parsing
             "is_rgb_mode": False,
             "is_white_mode": False,
-            "is_effect_mode": mode not in (0x23, 0x24),  # Anything besides power states
+            # Byte 7 means different things per family (0x24 / 0x25 on segment
+            # and E0 01, 0xA3 / 0x71 on product 100), so no effect flag is
+            # derived here. This used to be computed from byte 5, the version.
+            "is_effect_mode": False,
             "mode_type": mode,
             "sub_mode": 0,
         }

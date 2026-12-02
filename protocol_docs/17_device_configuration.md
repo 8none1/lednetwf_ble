@@ -329,7 +329,8 @@ def detect_iotbt_response_type(data: bytes) -> str:
 | 6 | Power | 0x23 = ON, others = OFF |
 
 **Correction, 31 August 2026**: bytes 3-4 are the **product ID**, not a mesh address.
-`DeviceState2.java`'s `& 0x7FFF` mask suggests its author was unsure too. Confirmed from a
+The mask in `DeviceState2.java` is `MeshAddress.ALL_NODES_ADDRESS`, which is 0xFFFF (a jadx
+constant substitution, not a mesh address and not 0x7FFF). Confirmed from a
 device (PR #101) whose service data and state frame both carry `0x003E` = 62 in the field we
 had labelled "mesh address" in both places, where product 62 in `ble_devices.json` declares
 exactly the capabilities the device demonstrably has. Byte 5 matches service-data byte 11 on

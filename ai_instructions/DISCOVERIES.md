@@ -1120,3 +1120,18 @@ service data are unchanged.
 
 Also settled by the app layout: in the v7 frame `data[9]` is colour temperature % and
 `data[10]` is white brightness %, so the dimmer brightness read from `data[10]` is right.
+
+### `EA 81` header: byte 5 is the version, not the mode
+
+**Date**: 2 December 2026
+
+`_parse_device_state2_response` stored bytes 3-4 as a mesh address masked with 0x7FFF and
+byte 5 as the mode, and derived `is_effect_mode` from byte 5. Per the app
+(`parserWifiBleV2DeviceInfoStateData`, `parserWifiBleV2ModeState`): bytes 3-4 are the
+product ID, byte 5 is the version (`ledVersion`), byte 7 is the mode, byte 8 the mode
+value and byte 9 the speed.
+
+No behaviour depended on the wrong labels: nothing reads the mode fields of
+`_last_state_response` for `EA 81` frames. Names, comments and the stored values were
+corrected, and the mask was dropped. `is_effect_mode` is now always False for these
+frames, because byte 7 means different things per family.

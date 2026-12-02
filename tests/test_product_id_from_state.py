@@ -106,3 +106,20 @@ def test_0x81_reply_does_not_override():
     d._advertised_product_id = 0xA6
     d._parse_state_response(bytes.fromhex("81A323610B32572B000003005AC4"))
     assert d.advertised_product_id == 0xA6
+
+
+def test_ea81_header_fields_are_labelled_correctly():
+    # Bytes 3-4 product ID, byte 5 version, byte 7 mode. Byte 5 used to be
+    # stored as "mode" and bytes 3-4 as a 0x7FFF-masked "mesh address".
+    d = make_iotbt()
+    d._parse_device_state2_response(SEGMENT_STATE)
+    state = d._last_state_response
+    assert state["product_id"] == 0x00AA
+    assert state["version"] == 0x0A
+    assert state["mode"] == 0x25
+    assert state["mode_type"] == 0x25
+
+    frame = bytearray(SEGMENT_STATE)
+    frame[3:5] = b"\xf0\x01"
+    d._parse_device_state2_response(bytes(frame))
+    assert d._last_state_response["product_id"] == 0xF001

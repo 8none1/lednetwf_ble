@@ -2156,7 +2156,7 @@ def parse_state_response(
 
     Response format (14 bytes):
         Byte 0: Header (0x81)
-        Byte 1: Mode (f23859c)
+        Byte 1: Product ID, 8-bit (the old Java field f23859c was labelled "Mode")
         Byte 2: Power State (0x23 = ON) (f23858b)
         Byte 3: Mode Type (0x61=static, 0x25=effect) (f23862f)
         Byte 4: Sub-mode (0xF0/0x0B=RGB, 0x0F=white, or effect ID) (f23863g)
