@@ -115,7 +115,7 @@ Look for, in order:
 9. **Sound Reactive sensitivity is not a speed** and is never inverted.
 10. **`0x25` means two things** in the `81` reply: effect 37 on a SIMPLE device, or the effect-mode marker on a Symphony device.
 11. **The cmdId byte (`0x0A` / `0x0B`) depends on the family.** Take the byte from a capture.
-12. **The BLE version only comes from adverts.** `LEDNetWFDevice._ble_version` is set by `update_from_advertisement()`, so anything that depends on the firmware version is unknown until the first advert. Home Assistant replays the last advert when the callback registers, so this only matters on a cold start.
+12. **`deviceMinVer` is compared with the LED version, not the BLE version.** `LEDNetWFDevice.device_version` returns the LED version (advert identity byte 11, `81` reply byte 10, `EA 81` reply byte 5) and falls back to the BLE version until one has been seen. The app does the same (`ble_bind_help.dart`, `getDps`). Anything chosen by version (power `71` or `3B`, SIMPLE effect command) can therefore differ between the first command after a cold start and later ones.
 13. **Packed hue and saturation looks like "hue / 2, then saturation"** for saturated colours. Test an odd hue with low saturation before writing down a new encoding.
 14. **"Does not exist" in an old comment often means "was not in the list that was copied".** Check the app.
 15. **Never give a Home Assistant menu path from memory** in a reply to a user.

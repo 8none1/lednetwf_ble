@@ -209,7 +209,7 @@ Modes **[asm]**: 1 syncBreath, 2 asyncBreath, 3 gradient, 4 jump, 5 strobe, 6 bg
 ## Open items
 
 - `E1 05` bytes 5, 6 and 24: the app sends per-preset values and a direction of 1-4. No capture shows the app's values.
-- `E1 05` is sent with cmdId `0x0A` on every family. The other segment commands use `0x0B`.
+- `E1 05` goes out with cmdId `0x0A` on every family, which is the app's default for a raw command (**[asm]**, and **[capture]** issue #114 for the segment family's other `E1` writes). The integration's other segment commands use `0x0B`, see [19](19_iotbt_families_and_routing.md). No capture of `E1 05` from a segment device exists.
 - `E1 21` byte 3 (brightness) on the E0 01 family needs a test by eye.
 - Product 100's own scene list (`SymphonyControl.defaultList`, 43 scenes) and `defaultListII` (40 scenes): names and types are known, payloads were not extracted.
 - The app may replace the `E1 21` preset tabs from a remote config (`PresetSceneConfig`, `PresetScene1314Tabs`): keys **[asm]**, effect **[inferred]**.

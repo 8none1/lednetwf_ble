@@ -65,7 +65,7 @@ State bytes, with the matching byte of the `0x81` reply ([08_state_query_respons
 
 **[asm]** The app turns this 11-byte state into a reply-shaped frame `81 <product> <state> 00` and runs the ordinary V1 parser on the result.
 
-Known gap: for a SIMPLE device running an effect, the integration's advert path takes speed from byte 16 and brightness from byte 17. Per the issue #99 capture, byte 17 is the speed and brightness is not reported. Needs an advert capture from a SIMPLE device running an effect.
+For a SIMPLE device running an effect (mode byte 37-56), byte 16 echoes the power state, byte 17 is the effect speed (inverted 1-31) and brightness is not reported. **[capture]** issue #99, product 0x08: `23 38 23 10 FF 00 00 00 03 00 F0`, unchanged when the brightness went from 100% to 15%. In Sound Reactive mode (mode byte `5D` or `62`) byte 17 is the microphone sensitivity, 1-100, read as it is.
 
 ## Service data plus manufacturer data (BLE v6 / v7 and above)
 
@@ -97,7 +97,7 @@ Captures:
 
 `protocol.parse_service_data` handles the 14-byte form. For a device named `IOTBT*` the parser returns `product_id: 0` (the capability lookup key) and the real value as `advertised_product_id`.
 
-**The 16-byte and 29-byte "service data" layouts in older notes are the raw AD structure including the 2-byte UUID.** Bleak never delivers those. `parse_service_data` still has a 16-byte branch that expects the manufacturer prefix at byte 1; a 27-byte value would not parse. No capture of a 27-byte value exists. Open item.
+**The 16-byte and 29-byte "service data" layouts in older notes are the raw AD structure including the 2-byte UUID.** Bleak never delivers those. `parse_service_data` reads a 14-byte or a 27-byte value with the offsets above (identity is in the first 14 bytes; the app reads no state from service data), and keeps a branch for raw AD input, recognised by `5A` / `5B` in byte 1. No capture of a 27-byte value exists.
 
 ### Manufacturer data: the 25-byte V2 state
 
@@ -170,7 +170,6 @@ The Telink company ID says nothing about the command set. The command family thi
 ## Open items
 
 - Decode the full V2 state from adverts for BLE v6+ devices.
-- 27-byte service data, and manufacturer data under `0x5Bxx` / `0x5Cxx`.
+- Manufacturer data under `0x5Bxx` / `0x5Cxx`.
 - The high bits of the firmware version in the 14-byte service data.
-- SIMPLE effect speed and brightness on the advert path.
-- Advert sensitivities of 1-31 are rescaled by 100/31 in Sound Reactive mode. Nothing in the app supports that scale.
+- Which advert byte carries the Sound Reactive sensitivity is not confirmed from the app (its state mixins were not dumped). Byte 17 is what the integration reads.

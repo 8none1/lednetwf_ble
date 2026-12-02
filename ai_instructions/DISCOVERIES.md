@@ -4,6 +4,72 @@ This document tracks significant findings and corrections made during the revers
 
 ## Documentation Errors Found and Fixed
 
+### The app audit fixes: what changed, what was kept, and why
+
+**Date**: 2 December 2026 (branch `fix/app-disagreements`, for 2.0.1-beta35)
+
+**Rule used.** The decompiled vendor app is the reference: a device has to accept what its own
+app sends. The code was changed to the app's form, and to the app's own choice of form per
+product and version, unless a capture or a user report confirms what the integration already
+sent on a firmware for which the app's form has not been seen on the wire. The protocol documents
+now describe the app's protocol; the list of remaining differences is in
+`protocol_docs/INDEX.md` ("Where the code and the app disagree").
+
+**Findings that were new**
+
+- **`deviceMinVer` is compared with the LED version.** Read from the asm, no longer inferred:
+  `ble_bind_help.dart` stores `BleSearchDevice.ledVersion` (field 0x33) as the bound device's
+  `version`, and the `removeWhere` closure in `getDps` (`home/devices/business.dart`) drops each
+  `DataPoint` whose `deviceMinVer` is above `DeviceRespBean.version()`. `device_version` now
+  returns the LED version (service data byte 11, identity manufacturer data byte 11, `81` reply
+  byte 10, `EA 81` reply byte 5) and the BLE version only until one is seen. The issue #99
+  device (product 0x08, BLE 5, LED version 3) gets the same commands as before.
+- **The v1 "models" were not product IDs.** v1 chose `model_0x53.py`, `model_0x54.py`,
+  `model_0x56.py`, `model_0x5b.py` by manufacturer data byte 0 (`fw_major = manu_data[0]`), which
+  is the low byte of the manufacturer code. Proof: v1's "0x55" lamp is product 0x27 (issue #75),
+  and v1's "0x54" strip in issue #24 answers `81 08 ...` with `lver 62_0008_25_05`, so it is
+  product 0x08. `PRODUCT_CAPABILITIES` entries 84 (0x54) and 91 (0x5B), and
+  `INVERTED_SPEED_PRODUCT_IDS` 0x54 / 0x55 / 0x62 / 0x5B, were copied from those models as if
+  the numbers were product IDs. Consequence: the candle, `38` and inverted-speed behaviour
+  credited to "0x54 / 0x5B" is product 0x08 behaviour. Product 91 was re-typed from the app
+  database. Product 84 still carries the copied flags (no capture; listed in INDEX).
+- **The issue #24 capture is of the app driving a product 0x08 at LED version 5**: `3B 23/24`
+  power with fade `00 00 32`, `31 R G B 00 00 0F cks` colour (8 bytes), `38` effects, and
+  `39 D1 R G B <speed> <bright> <01 low / 02 medium / 03 high>` candle. It is the capture behind
+  the candle fix and the 8-byte colour form.
+- **The cmdId byte changed between app versions.** The issue #114 capture (product 170,
+  Surplife 1.6.4, November 2026) has `0x0A` on every write, `E1 01` and `E1 03` included, which
+  is what the asm says the current app does. The #83 and #97 captures have `0x0B`. The
+  integration keeps `0x0B` for the segment scene and colour commands because IOTBT4B0 (#97)
+  ignored `E1 01` with `0x0A`, and `E1 05` stays on `0x0A`.
+- **The app's device page sends a bare `71 23` / `71 24`** (two bytes, no `0F`, no checksum) as
+  raw `control_data` (`_onSendPowerCommand`, and the #114 capture). The template form
+  `71 23/24 0F cks` (`switch_led`) is what the integration sends.
+- **`buildColorHEXCommand` and the JSON disagree on two products.** The asm hard-codes 9 bytes
+  for 0x35, 0x07, 0x1E, 0x0E, 0x25, `31 R G B 00 00 0F` for 0x33, 0x08, 0x04, 0xA1 and
+  `31 R G B 00 F0 0F` for everything else; the JSON gives 0x29 the 9-byte form and 0x3C the
+  RGB-only form. The integration takes the product's JSON template.
+
+**Changed to the app's form**: segment colour packing; candle bytes; `deviceMinVer` against the
+LED version; `71` power where the product has no `switch_led_v2` at its version; 8-byte `31`
+colour for 0x08, 0x3C (RGB) and 0x06, 0x44, 0x48, 0x54 (RGBW); 8-byte `31` white for those RGBW
+products; `35 B1` for CCT lamps 9 and 28; 0xA1 (`71`, `31`, `61 <hi> <lo> <speed> 0F`,
+`63 12 23 36`); 0xA2 (`71`, `46`); product 0x5B typed as Symphony; advert sensitivity read raw;
+27-byte service data parsed.
+
+**Kept, with the evidence**: `3B` power on 0x33 (#86), 0x35 (#71), 0x41 (#119); 9-byte colour on
+0x33 (#86); cmdId `0x0B` on segment scene and colour commands (#83, #97, #114); `31` colour on
+SIMPLE products that have `colour_data_v2` (#99, #24, #106).
+
+**Plain code bugs**: the shadowed `build_effect_command_0x38`; the unused `async_step_options`
+and its strings (unreachable since `dd790b8`, December 2025); the advert branch that read a
+SIMPLE effect's speed from byte 16 and brightness from byte 17 when the caller did not pass
+`simple_effects` (issue #99 layout); two docstrings.
+
+**Bytes now sent to products with no capture of that product**: 0xA1, 0xA2, 9, 28, 0x44, 0x54,
+0x3C, 0x06, 0x48, 0x5B, and `71` power on any database product below its `switch_led_v2`
+version. All are from the product's own JSON template or function list.
+
 ### Symphony `3B A1` colour no longer carries RGB in bytes 7-9
 
 **Date**: 2 December 2026
@@ -589,9 +655,9 @@ Checked against all 166 palette entries from the issue #83 capture:
 
 `build_iotbt_segment_color_command` computes `hue_180 = int(h / 2)` and a
 separate `sat` byte, which happens to produce the correct packed bytes for even
-hues and is a half-degree out on odd ones. Harmless in practice, but it means
-the builder silently quantises hue to even degrees when the wire format has full
-0-360 resolution. Worth tidying when someone next touches that function.
+hues and is a half-degree out on odd ones. Fixed on 2 December 2026: the builder
+calls `pack_hue_saturation`. The issue #114 capture has the app sending
+`a1 4b e4 64` (hue 151, saturation 100) and `a1 28 d5 64` (hue 81, saturation 85).
 
 **Rule**: when decoding a colour command from a capture, test a **desaturated**
 colour on an **odd** hue before writing down the encoding. Saturated primaries
@@ -1020,9 +1086,10 @@ the data-driven builder picks `scene_data_v3`) and the 0x81 SIMPLE-effect decode
 answer. The sent bytes are unchanged. `scene_data_v3` firmware is still read as a
 percentage; what such firmware reports is unknown (the app's state mixins were not dumped).
 
-Not fixed: the advert path (`parse_manufacturer_data`, SIMPLE effect branch) takes speed
-from `data[16]` (0x81 byte 4, which echoes 0x23) and brightness from `data[17]` (0x81 byte
-5, the speed byte). Needs an advert capture from a SIMPLE device running an effect.
+The advert path had the same fault in the branch used when the caller does not pass
+`simple_effects`: speed from `data[16]` (0x81 byte 4, which echoes 0x23) and brightness from
+`data[17]` (0x81 byte 5, the speed byte). Fixed on 2 December 2026 with the issue #99 state
+blocks as test vectors (`tests/test_simple_effect_advert.py`).
 
 ### Ring / FillLight: any options save wrote default LED settings
 
@@ -1069,9 +1136,10 @@ Fix: `_mic_sensitivity` holds the sensitivity. `effect_speed` returns it while S
 Reactive is running, so the one slider still drives both. With no known sensitivity the
 default is 50. Sent bytes are unchanged.
 
-Not changed: `parse_manufacturer_data` still rescales advert sensitivities of 1-31 by
-100/31 ("IR remote scale"). Nothing in the app supports that, but the app's state mixins
-were not dumped, so which advert byte holds sensitivity is unconfirmed. Needs a capture.
+`parse_manufacturer_data` also rescaled advert sensitivities of 1-31 by 100/31 ("IR remote
+scale"). The rule came in with `ad94841` (December 2025) with no capture behind it, and
+nothing in the app supports it. Removed on 2 December 2026: the value is read as it is. Which
+advert byte holds the sensitivity is still unconfirmed from the app (state mixins not dumped).
 
 ### `E1 08` / `E0 14` LED count is 16-bit, not one byte
 

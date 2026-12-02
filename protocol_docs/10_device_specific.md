@@ -89,7 +89,8 @@ No effect support. The integration sends `3B B1` to all of them. The app's templ
 - 0x56 (86), 0x80 (128): Music strips. Product 0x80 is a strip controller and has nothing to do with `IOTBT` devices.
 
 ### Other
-- 0x54 (84): RGBW downlight, 0x5B (91): strip controller. Both use SIMPLE effects sent with `38`, and have candle mode. The app's database lists 0x5B as a `symphonyE1` product with IC settings, which conflicts with this. No 0x5B capture exists.
+- 0x54 (84): RGBW downlight. **[json]** `scene_data` (`61`) only, `71` power, `31 R G B 00 F0 0F` colour, no candle function. Integration note: the integration sends `38` effects and offers Candle Mode on 0x54, an entry copied from the v1 integration's `model_0x54.py`. v1 chose its model from manufacturer data byte 0, not from the product ID, and the device behind that model in issue #24 is product 0x08. No product 0x54 capture exists.
+- 0x5B (91): **[db]** `hc3`, `symphonyE1`, `wifibleSymphony`, IC settings, no launcher and no panel in this app build: the same database row as 121 and 170. Typed in the integration as an addressable Symphony product since 2.0.1-beta35 (before that a SIMPLE strip with candle mode, copied from v1's `model_0x5b.py` in the same way as 0x54). No 0x5B capture exists.
 
 ### CCT / Dimmer
 - 0x52 (82): CCT Bulb

@@ -4,18 +4,31 @@
 
 Power, colour, white and brightness commands for devices that are not in an `IOTBT` family. The `IOTBT` families are in [19_iotbt_families_and_routing.md](19_iotbt_families_and_routing.md).
 
+This document describes the protocol as the vendor app (Dazzle Bright, a white-label Surplife) implements it. Where the integration sends something else, an **Integration note** says what and why. The full list of remaining differences is in [INDEX.md](INDEX.md#where-the-code-and-the-app-disagree).
+
 Unless stated, a command ends with a checksum byte: `checksum = sum(bytes) AND 0xFF`. Every command is wrapped in the transport header ([04_connection_transport.md](04_connection_transport.md)).
 
-Evidence labels: **[asm]** blutter disassembly of the Dazzle Bright app (paths relative to `blutter-out/asm/`), **[json]** the app's `ble_devices.json` / `wifi_dp_cmd.json` templates, **[device]** confirmed on hardware, **[inferred]** reasoned.
+Evidence labels: **[asm]** blutter disassembly of the app (paths relative to `blutter-out/asm/`), **[json]** the app's `ble_devices.json` / `wifi_dp_cmd.json` templates, **[capture]** vendor app traffic, **[device]** confirmed on hardware, **[inferred]** reasoned.
 
-## Which commands the integration sends
+## How the app chooses a command
 
-| Device type | Power | Colour | White | Brightness only |
-|---|---|---|---|---|
-| SIMPLE (`31` family) | `3B 23/24` | `31`, brightness scaled into RGB | `31` with white levels | `3B 01` on products flagged `has_brightness_cmd`, otherwise the colour is re-sent |
-| Product 0x27 on BLE v5+ (`uses_color_v2`) | `3B 23/24` with fade | `3B A1` with fade | `3B B1` | `3B 01` with fade |
-| Symphony, ring lights, strips | `3B 23/24` | `3B A1` | `3B B1` | colour re-sent |
-| `IOTBT` families | see doc 19 | | | |
+Every product in `ble_devices.json` has a list of functions, each with a `deviceMinVer`, and may have command templates of its own (`hexCmdForms`). Shared templates are in `wifi_dp_cmd.json` and `ble_dp_cmd.json`.
+
+1. **The version compared with `deviceMinVer` is the LED version**, not the BLE version. **[asm]** Binding stores `BleSearchDevice.ledVersion` as the device's `version` property (`magichome2_device/src/pages/device_bind/bind/ble_bind_help.dart`), and the function list drops every function whose `deviceMinVer` is above `DeviceRespBean.version()` (the `removeWhere` closure in `getDps`, `magichome2_home_data_provide/src/home/devices/business.dart`). The LED version is byte 11 of the advert identity block, byte 10 of an `81` reply and byte 5 of an `EA 81` reply.
+2. A named function is sent from its template: the product's own template first, then the shared one **[asm]** `CommandBuilder.buildBleCommand`, `magichome2_home_data_provide/src/device/send_command/command_generated.dart:2615`.
+3. Control pages may build a command in code and send it as raw `control_data` with no template **[asm]** `SendCommandHelp.sendCommand`.
+
+| Function | From which version | Command |
+|---|---|---|
+| `switch_led` | 0, every product | `71 23/24 0F cks` |
+| `switch_led_v2` | per product, see below | `3B 23/24 ...` |
+| `colour_data` | 0, products with a template of their own | `31 ...` or `46 ...`, per product |
+| `colour_data_v2` | per product | `3B A1 ...` |
+| `temp_value_v2` | per product | `3B B1 ...`, or `35 B1 ...` on products 9, 28, 55 |
+| `warm_value` | 0, RGBW products | `31 00 00 00 <level> 0F 0F cks` |
+| `bright_value_v2` | per product | `3B 01 ...` |
+
+`switch_led_v2` minimum versions **[json]**: 0 for 0x53, 0x56, 0xAA-0xAD; 1 for 0x08, 0x3C, 0x10, 0x1A, 0x1C, 0xA3, 0xA4, 0xA6; 2 for 0x06, 0x48, 0x09; 3 for the CCT family (0x16, 0x37, 0x52, 0x62); 8 for 0x07, 0x0E, 0x1E, 0x29, 0x35 and the dimmers (0x17, 0x21, 0x41); 9 for 0x33. Products 0x44, 0x54, 0xA1, 0xA2, 0xE1 and 0xE2 have no `switch_led_v2` at any version.
 
 ---
 
@@ -48,7 +61,7 @@ The app's JSON templates name bytes 7-9 and 10-11 inconsistently (`delay` then `
 3B 24 00 00 00 00 00 00 00 32 00 00 91    off
 ```
 
-**[asm]** `buildPowerV2HEXCommand`, `magichome2_send_command/src/power/builder.dart:551`, byte for byte. **[json]** `switch_led_v2`. The `00 00 32` is a 0.5 s soft on/off (older notes said "50 ms").
+**[asm]** `buildPowerV2HEXCommand`, `magichome2_send_command/src/power/builder.dart:551`, byte for byte. **[json]** `switch_led_v2`. **[capture]** issue #24, product 0x08 at LED version 5. The `00 00 32` is a 0.5 s soft on/off.
 
 ### Colour: `3B A1`
 
@@ -56,15 +69,13 @@ The app's JSON templates name bytes 7-9 and 10-11 inconsistently (`delay` then `
 3B A1 <hs_hi> <hs_lo> <V> 00 00 <fade x3> 00 00 <cks>
 ```
 
-**[asm]** `buildColorV2HEXCommand`, `magichome2_send_command/src/color/builder.dart:1053`. The app's default fade is `00 00 14` (200 ms).
+**[asm]** `buildColorV2HEXCommand`, `magichome2_send_command/src/color/builder.dart:1053`. The app's default fade is `00 00 14` (200 ms). The app uses this command when the product has `colour_data_v2` at the device's version, and `colour_data` otherwise **[asm]** `_onSetColorAuto`, `magichome2_send_command/src/color/adapter/fish_redux.dart:2295`.
 
-**Bytes 7-9 are the fade time, not RGB.** Earlier versions of the integration, and of this document, put a redundant copy of R, G, B in bytes 7-9 for Symphony products. The app has no such form **[asm]**. Firmware that honours the field read the RGB as a fade time of `(R << 16 OR G << 8 OR B) x 10 ms`: on product 0x27 blue arrived after a couple of seconds, green took minutes, and any colour with red took hours **[device]**.
-
-The integration no longer sends RGB there. `build_color_command_0x3B` now sends `3B A1 <hs_hi> <hs_lo> <V> 00 00 00 00 00 00 00 <cks>`, byte for byte the app's command with no fade. Checked on product 0xA3 on 2 December 2026: red, green, blue and orange each reached the light within 200-300 ms, as before, per the light's own `0x81` replies. (The fix is on branch `fix/3b-colour-fade-bytes` and ships in the same beta as this document.)
-
-Native fades are offered only where `uses_color_v2` is set (product 0x27 on BLE v5+). Symphony products accept the same field in the app, but `supports_transition` is not enabled for them yet.
+Bytes 7-9 are the fade time, not RGB. Firmware that honours the field reads RGB there as a fade of `(R << 16 OR G << 8 OR B) x 10 ms` **[device]** product 0x27.
 
 Product 0x27 stores the colour pre-scaled by the brightness byte: (255, 43, 0) at 30% is reported as (77, 13, 0).
+
+> **Integration note.** The integration sends `3B A1` with a fade of 0 unless a transition is asked for, and offers native fades only where `uses_color_v2` is set (product 0x27 on BLE v5+). On SIMPLE products the integration keeps the `31` command at every version, where the app moves to `3B A1` once the product has `colour_data_v2` (0x08 / 0x3C from 1, 0x06 / 0x07 / 0x48 from 2, 0x33 from 9, RGBCW bulbs from 8). `31` is confirmed on product 0x08 at LED version 3 (issue #99) and was what the app itself sent a product 0x08 at LED version 5 in 2024 (**[capture]** issue #24).
 
 ### White: `3B B1`
 
@@ -74,7 +85,15 @@ Product 0x27 stores the colour pre-scaled by the brightness byte: (255, 43, 0) a
 
 **[asm]** `buildCCTHEXCommand`, `magichome2_send_command/src/cct/builder.dart:6`, byte for byte. **[json]** `temp_value_v2` = `3bb1000000{cct}{bright}00001e0000`: the app's default fade is `0x1E` (300 ms).
 
-The integration sends colour temperature as 0 for 2700 K and 100 for 6500 K. The direction on the app side was not found, so the direction is unverified against the app. On product 0x27, which has one white channel, a `cct` of 0 lights that channel.
+`cct` is 0 for the warm end and 100 for the cool end. **[asm]** The state parser computes the same percentage as `CW / (WW + CW)`. On product 0x27, which has one white channel, a `cct` of 0 lights that channel **[device]**.
+
+### White on products 9, 28 and 55: `35 B1`
+
+```
+35 B1 <cct> <bright> 00 00 00 01 <cks>
+```
+
+**[json]** These three products (Ctrl_Ceiling_CCT, TableLamp_CCT, and 55) have a `temp_value_v2` template of their own, `35b1{cct}{bright}00000001`, in place of the shared `3B B1` one. From version 0 on 9 and 28, from 3 on 55.
 
 ### Brightness: `3B 01`
 
@@ -84,7 +103,7 @@ The integration sends colour temperature as 0 for 2700 K and 100 for 6500 K. The
 
 **[json]** `bright_value_v2` = `3b010000{value}00{value}...`. Brightness is 0-100. This is the only command the app sends with cmdId `0x0B` by template **[json]**.
 
-Changes brightness without re-sending the colour and without restarting a running effect. **Do not send this straight after a `31` colour command**: commands are written without response, the two land about 1 ms apart, and `3B 01` rescales the colour the device still holds, which cancels the colour change (issue #99).
+Changes brightness without re-sending the colour and without restarting a running effect. Do not send this straight after a `31` colour command: commands are written without response, the two land about 1 ms apart, and `3B 01` rescales the colour the device still holds, which cancels the colour change (issue #99).
 
 ### Hue and saturation packing
 
@@ -94,62 +113,96 @@ hs_hi = (packed >> 8) & 0xFF        # equals hue // 2 for any saturation <= 100
 hs_lo = packed & 0xFF               # saturation, plus 128 when the hue is odd
 ```
 
-A capture of fully saturated colours looks exactly like "hue in half-degree units, then a saturation byte". The two readings differ only on odd hues. When decoding a new device, test a desaturated colour on an odd hue first. This packing is used by `3B A1`, `E0 01`, `E1 03`, and every scene palette entry.
+A capture of fully saturated colours looks exactly like "hue in half-degree units, then a saturation byte". The two readings differ only on odd hues. When decoding a new device, test a desaturated colour on an odd hue first. This packing is used by `3B A1`, `E0 01`, `E1 03`, and every scene palette entry. **[asm]** `toColorTypeProtocol`, `command_protocol_lib/wifi&ble/symphony2.0_E1.dart`. **[capture]** issue #114: `a1 4b e4 64` is hue 151, saturation 100.
+
+---
+
+## Power: `71`
+
+```
+71 23 0F A3    on
+71 24 0F A4    off
+```
+
+**[json]** `switch_led` = `71{open}0f` with checksum. Every product has it from version 0. The app sends it when the product has no `switch_led_v2` at the device's version (table above).
+
+The app's device page sends a shorter form, `71 23` / `71 24` with no terminator and no checksum, as raw `control_data` **[asm]** `_onSendPowerCommand` and `buildPowerHEXCommand`, `magichome2_send_command/src/power/`. **[capture]** issue #114, product 170.
+
+CCT and dimmer products also list `switch_led_v1` = `72{open}{delay}{delay}0f{gradient}` **[json]**. When the app prefers it over `71` was not found.
+
+> **Integration note.** The integration follows the table: `71 23/24 0F cks` where the product has no `switch_led_v2` at the LED version, `3B` otherwise. Three products keep `3B` at every version because a user confirmed `3B` on them and the app's `71` has not been seen on the wire for their firmware: 0x33 (issue #86), 0x35 (issue #71) and 0x41 (issue #119, LED version 4, where the database gives `switch_led_v2` from 8). Products not in the database keep `3B`. The two-byte `71` form and `72` are not sent.
 
 ---
 
 ## The `31` colour command
 
-Used by SIMPLE devices (non-addressable RGB, RGBW and RGBCW controllers and bulbs).
+`colour_data`, for non-addressable RGB, RGBW and RGBCW controllers and bulbs, and for product 0xA1. There is no brightness field; a dimmer colour is a smaller RGB value, and the device reports the scaled RGB back.
 
-What the integration sends, for every SIMPLE product (9 bytes):
-
-```
-31 <R> <G> <B> <WW> <CW> <mode> 0F <cks>
-```
-
-Mode: `F0` RGB, `0F` white, `5A` both. Brightness is scaled into the RGB values. The device stores the scaled RGB, so brightness read back from the state is the HSV value of the reported colour.
-
-What the app sends differs by product **[asm]** `buildColorHEXCommand`, `magichome2_send_command/src/color/builder.dart:2653`, and **[json]** `colour_data`:
-
-| Products | App form |
+| Products | Form |
 |---|---|
-| RGBCW: 0x07, 0x0E, 0x1E, 0x25, 0x35 | 9 bytes: `31 R G B 00 00 F0 0F cks` |
-| RGB only: 0x04, 0x08, 0x33, 0x3C, 0xA1 | 8 bytes: `31 R G B 00 00 0F cks` |
-| RGBW and everything else: 0x06, 0x44, 0x48, 0x54 | 8 bytes: `31 R G B 00 F0 0F cks` |
-| RGBCW white | `31 00 00 00 WW CW 0F 0F cks` (matches) |
-| RGBW white | 8 bytes: `31 00 00 00 W 0F 0F cks` |
+| RGBCW: 0x07, 0x0E, 0x1E, 0x29, 0x35 | 9 bytes: `31 R G B 00 00 F0 0F cks` |
+| RGB only: 0x08, 0x33, 0x3C, 0xA1 | 8 bytes: `31 R G B 00 00 0F cks` |
+| RGBW: 0x06, 0x44, 0x48, 0x54 | 8 bytes: `31 R G B 00 F0 0F cks` |
 
-Devices in the field accept the 9-byte form, so the difference has not caused a known fault. Open item.
+**[json]** the product's own `colour_data` template. **[capture]** issue #24, the app to a product 0x08: `31 ff 00 00 00 00 0f 3f`.
 
-On product 0x27 with BLE v5 firmware, `31` commands are accepted over BLE and do nothing **[device]**. That firmware needs the `3B` forms above.
+**[asm]** `buildColorHEXCommand` (`magichome2_send_command/src/color/builder.dart:2653`) hard-codes a slightly different split: 9 bytes for 0x35, 0x07, 0x1E, 0x0E and 0x25; `31 R G B 00 00 0F` for 0x33, 0x08, 0x04 and 0xA1; `31 R G B 00 F0 0F` for every other product. Where the two disagree (0x29 and 0x3C) the product's template is taken as right, because the template matches the product's channels.
+
+White:
+
+| Products | Form |
+|---|---|
+| RGBCW (`temp_value`) | `31 00 00 00 <warm> <cool> 0F 0F cks` |
+| RGBW (`warm_value`): 0x06, 0x44, 0x48, 0x54 | 8 bytes: `31 00 00 00 <level> 0F 0F cks` |
+| CCT only, below the `temp_value_v2` version (`temp_value`) | `31 <warm> <cool> 00 03 01 0F cks` |
+| Dimmer, below the `bright_value_v2` version (`bright_value`) | `31 <level> 00 00 03 00 0F cks` |
+
+**[json]** for all four.
+
+On product 0x27 with BLE v5 firmware, `31` commands are accepted over BLE and do nothing **[device]**. That firmware needs the `3B` forms.
+
+> **Integration note.** The integration builds colour and RGBW white from the product's own template. Product 0x33 keeps the 9-byte `31 R G B 00 00 F0 0F cks`: a user confirmed the integration on two 0x33 strips (issue #86) and the app's 8-byte form has not been seen on the wire for 0x33. SIMPLE products that are not in the database (0x1B, 0x20, 0x25, 0x26, 0x27 below BLE v5, 0x3B) keep the 9-byte form. The CCT-only and dimmer `31` forms are not sent; those products are sent `3B B1` and `3B 01` at every version.
 
 ---
 
-## Legacy commands
+## Product 0xA1 (old Symphony)
+
+**[json]** product 161: protocols `common` and `symphony_wifi`.
+
+| Function | Command |
+|---|---|
+| Power (`switch_led`) | `71 23/24 0F cks` |
+| Colour (`colour_data`) | `31 R G B 00 00 0F cks` |
+| Built-in effects (`symp_scene`) | `61 <model_hi> <model_lo> <speed> 0F cks`, model 100-400, speed 1-100 |
+| LED settings query (`get_symp_config`) | `63 12 23 36`, no added checksum |
+
+The effect command is in [06_effect_commands.md](06_effect_commands.md).
+
+## Product 0xA2
+
+**[json]** product 162: protocols `common` and `symphony_wifi_new`.
+
+| Function | Command |
+|---|---|
+| Power (`switch_led`) | `71 23/24 0F cks` |
+| Colour (`colour_data`) | `46 R G B 00 00 cks` |
+| Brightness (`bright_value`) | `45 03 <bright> cks` |
+| Warm white (`warm_value`) | `47 <level> cks` |
+| Effects (`symp_scene_v2`) | `42 <model> <speed> <bright> cks` |
+
+Products 0xA3, 0xA4 and 0xA6 have `switch_led_v2`, `colour_data_v2`, `temp_value_v2` and `bright_value_v2` from version 1 and so use the `3B` family.
+
+> **Integration note.** For 0xA2 the integration sends `71` and `46`, with the brightness scaled into R, G and B. `45 03` and `47` are not sent (the integration treats 0xA2 as RGB only).
+
+---
+
+## Other legacy commands
 
 | Command | Layout | Notes |
 |---|---|---|
-| Power | `71 23/24 0F cks` | **[json]** `switch_led`. The app's form for products with no `switch_led_v2` (0x44, 0x54, 0xA1, 0xA2, 0xE1, 0xE2) and for firmware below the per-product minimum. The integration never sends this form (`build_power_command_0x71` has no caller) and always sends `3B 23/24`. Product 0x54 is known to work. |
-| CCT | `35 B1 <cct> <bright> 00 00 00 01 cks` | **[json]** the app's `temp_value_v2` for products 9, 28 and 55. See open items. |
 | Very old power | `11 1A 1B <F0 on, 0F off> cks` | From the old Java app |
 
----
-
-## Open items
-
-These are places where the integration sends something the app does not send to that product. None has a bug report against it.
-
-| Product | Integration sends | App sends | Evidence |
-|---|---|---|---|
-| **0xA1** (161, old Symphony) | `3B` power, `3B A1` colour, `42` effects, `63 12 21 F0` query | `71 23/24 0F`, `31 R G B 00 00 0F`, `61 <model_hi> <model_lo> <speed> 0F` with effect numbers 100-400, query `63 12 23 36` with no checksum | **[json]** |
-| **0xA2** (162) | `3B` power, `3B A1` colour | `71 23/24 0F`, `46 R G B 00 00 cks`, brightness `45 03 <bright> cks`, warm white `47 <warm> cks` | **[json]** |
-| **CCT lamps 9, 28, 55** | `3B B1` | `35 B1 <cct> <bright> 00 00 00 01 cks`. `build_cct_command_0x35` exists, has no caller, and ends `00 00 <duration>` instead of the template's `00 00 00 01`. | **[json]** |
-| 0x44, 0x54, 0xE1, 0xE2 | `3B 23/24` power | `71 23/24 0F` | **[json]** |
-| RGB-only and RGBW SIMPLE products | 9-byte `31` | 8-byte `31` forms above | **[asm]**, **[json]** |
-| SIMPLE products on new firmware | `31` colour | `3B A1` when the product has `colour_data_v2` at that firmware (0x08/0x3C from 1, 0x06/0x07/0x48 from 2, 0x33 from 9, RGBCW bulbs from 8) | **[asm]**, **[json]** |
-
-Not implemented: power-on behaviour (`E0 0B`), countdown, timers and clock sync (`10 14 ...`), twinkle (`3A`), colour calibration (`E0 13` / `E0 15`).
+Not implemented in the integration: power-on behaviour (`E0 0B`), countdown, timers and clock sync (`10 14 ...`), twinkle (`3A`), colour calibration (`E0 13` / `E0 15`).
 
 ---
 

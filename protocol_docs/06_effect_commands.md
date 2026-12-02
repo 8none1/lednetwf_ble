@@ -13,13 +13,16 @@ The `IOTBT` families (`E0 02`, `E1 01`, `E1 21`, `E1 05`, `EC 03`) are in [19_io
 
 ---
 
-## Quick Reference: what the integration sends
+## Quick Reference
+
+The app picks an effect command from the product's function list in `ble_devices.json`: the newest of `scene_data` (`61`), `scene_data_v2` (`38`) and `scene_data_v3` (`E0 02`) whose `deviceMinVer` is not above the device's **LED version** (see [05_basic_commands.md](05_basic_commands.md#how-the-app-chooses-a-command) for the **[asm]** evidence), `symp_scene` (`61`, 16-bit effect number) on product 0xA1, `symp_scene_v2` (`42`) on 0xA2 and later, and the `E1` commands on `symphonyE1` products. The table is by the integration's effect type. Where the integration differs from the app, a note below the table says so.
 
 | Effect type (`const.EffectType`) | Products | Command | Speed byte | Effects offered |
 |---|---|---|---|---|
-| `SIMPLE` | Non-addressable RGB / RGBW / RGBCW controllers and bulbs (0x04, 0x06, 0x07, 0x0E, 0x10, 0x1A, 0x1B, 0x1E, 0x20, 0x25, 0x26, 0x27 below BLE v5, 0x29, 0x35, 0x3B, 0x44, 0x48) | `61 <id> <speed> 0F cks`, or `38 <id> <speed> <bright> cks`, or `E0 02 00 <id> <speed> <bright>`, chosen from `ble_devices.json` by firmware | Inverted 1-31 for `61` and `38`. Percent for `E0 02`. | 20 (IDs 37-56) |
-| `SIMPLE` with `uses_0x38_effects` | 0x08, 0x3C, 0x33, 0x54, 0x5B, and 0x27 on BLE v5+ | `38 <id> <speed> <bright> cks` | Inverted 1-31 | 20 (IDs 37-56), plus Sound Reactive and Candle Mode where the product has them |
-| `SYMPHONY` with `has_ic_config` | 0xA1-0xA4, 0xA6, 0xA7, 0xA9, 0xAA-0xAD (when not named `IOTBT`) | `42 <id> <speed> <bright> cks` for effects 1-100. `41 ...` for the 10 settled effects with foreground and background colour ([doc 15](15_static_effects_with_bg_color.md)). | Percent 0-100 | 10 settled + 100 numbered |
+| `SIMPLE` | Non-addressable RGB / RGBW / RGBCW controllers and bulbs (0x04, 0x06, 0x07, 0x0E, 0x10, 0x1A, 0x1B, 0x1E, 0x20, 0x25, 0x26, 0x27 below BLE v5, 0x29, 0x35, 0x3B, 0x44, 0x48) | `61 <id> <speed> 0F cks`, or `38 <id> <speed> <bright> cks`, or `E0 02 00 <id> <speed> <bright>`, chosen from `ble_devices.json` by LED version | Inverted 1-31 for `61` and `38`. Percent for `E0 02`. | 20 (IDs 37-56) |
+| `SIMPLE` with `uses_0x38_effects` | 0x08, 0x3C, 0x33, 0x54, and 0x27 on BLE v5+ | `38 <id> <speed> <bright> cks` | Inverted 1-31 | 20 (IDs 37-56), plus Sound Reactive and Candle Mode where the product has them |
+| `SYMPHONY` with `has_ic_config`, product 0xA1 | 0xA1 | `61 <model_hi> <model_lo> <speed> 0F cks` (`symp_scene`), effect numbers 100-399. `41 ...` for the 10 settled effects. | Percent 1-100 | 10 settled + 300 numbered ("Effect 1" is effect number 100) |
+| `SYMPHONY` with `has_ic_config` | 0xA2-0xA4, 0xA6, 0xA7, 0xA9, 0xAA-0xAD and 0x5B (when not named `IOTBT`) | `42 <id> <speed> <bright> cks` for effects 1-100. `41 ...` for the 10 settled effects with foreground and background colour ([doc 15](15_static_effects_with_bg_color.md)). | Percent 0-100 | 10 settled + 100 numbered |
 | `SYMPHONY` with `has_bg_color` only | 0x56, 0x80 | `42 <id> <speed> <bright> cks`, `41 ...` for static effects 2-10 | Percent 0-100 | 9 static + 99 numbered + "Cycle Modes". The 15 "Sound Reactive N" entries are listed but have no command yet. |
 | `SYMPHONY`, neither flag | 0xD1 | `38 <id> <speed> <bright> cks` | Inverted 1-31 (see the note below) | 100 numbered |
 | `ADDRESSABLE_0x53` | 0x1D, 0x53 (ring light, fill light) | `38 <id> <speed> <bright>`, 4 bytes, **no checksum** | Percent 0-100 | 113 named + "Cycle Through All Modes" |
@@ -29,10 +32,13 @@ The `IOTBT` families (`E0 02`, `E1 01`, `E1 21`, `E1 05`, `EC 03`) are in [19_io
 
 Notes:
 
-- `protocol.py` defines `build_effect_command_0x38` twice. The second definition (inverted speed, for SIMPLE effects) replaces the first (direct 1-31 speed, IDs limited to 1-44), so the 0xD1 fallback gets inverted speed. Product 0xD1 is not in the app's JSON, so which scale that product wants is unknown.
-- The app's JSON gives product 0x54 only `scene_data` (`61`, no brightness). The integration sends `38` with brightness, which a user confirmed working.
-- Products 0x10 and 0x1A declare effect IDs 1-100 for `scene_data_v2` in the JSON. The integration offers 37-56.
-- Product 0xA1 is sent `42` effects. The app's template for 0xA1 is `61 <model_hi> <model_lo> <speed> 0F` with effect numbers 100-400. Open item, see [05_basic_commands.md](05_basic_commands.md).
+- **Product 0xA1.** **[json]** Product 161 has `symp_scene` = `61{model}{model}{speed}0f` with checksum, model 100-400 (16-bit, big-endian), speed 1-100, and no `symp_scene_v2`. The old Zengge app shows the same effects as numbers 100-399 (its "Build" effects 1-300, [doc 07](07_effect_names.md)). The integration sends this command since 2.0.1-beta35; before that 0xA1 was sent `42`.
+- **Integration note, settled effects on 0xA1.** The database gives 0xA1 `symp_custom_data` (no template) and no `symp_fixed_data`. The integration still offers the 10 settled effects with `41` on 0xA1, as on 0xA2 and later. Not confirmed on a device.
+- **Integration note, `symphonyE1` products under a `LEDnetWF` name** (0x53, 0x56, 0x5B, 0xAA-0xAD). The app drives these with `E1 01` scenes. The integration sends `E1` commands only to `IOTBT`-named devices; under another name these products get `42` / `41` (0x1D and 0x53 the 4-byte `38`). The 0x53 and 0x56 forms come from the v1 integration and are long-standing; for the others there is no capture.
+- **Integration note, product 0x54.** The database gives product 0x54 only `scene_data` (`61`, no brightness) and no candle function. The integration sends `38` with brightness and offers Candle Mode. That entry was copied from the v1 integration's `model_0x54.py`, which v1 chose by manufacturer data byte 0 and not by product ID: the device behind it in issue #24 is product 0x08. No product 0x54 capture exists.
+- **Integration note, product 0xD1.** Not in the app's database. The integration sends `38 <id> <speed> <bright> cks` with inverted speed. `protocol.py` once held a second function of the same name (direct 1-31 speed, IDs 1-44) that never ran; it was removed in 2.0.1-beta35 with no change to the bytes. Which scale 0xD1 wants is unknown.
+- **Integration note, products 0x10 and 0x1A.** The database declares effect IDs 1-100 for `scene_data_v2`. The integration offers 37-56.
+- **Product 0x5B.** Typed as an addressable Symphony product since 2.0.1-beta35, as the database has it (`hc3`, `symphonyE1`, `wifibleSymphony`, IC settings: the same row as 121 and 170). Before that it was a SIMPLE strip with candle mode, an entry that came from the v1 integration's `model_0x5b.py` (chosen by manufacturer data byte 0, not by product ID).
 
 ## Speed scales
 
@@ -263,6 +269,7 @@ public class FillLight0x1D extends BaseDeviceInfo {
   - Ctrl_Mini_RGB_Symphony_new_0xa2 through 0xAD (162-173)
 - **Common Names**: Symphony LED Strip Controllers, LED Curtain Lights
 - **Effects**: 100 numbered effects (Function Mode) - effects are NOT named in the app
+- **Product 0xA1 is the exception**: **[json]** it has `symp_scene`, `61 <model_hi> <model_lo> <speed> 0F cks` with effect numbers 100-400, and no `42` command. See the Quick Reference notes above.
 
 ### Effect Command Format (0x42) - 5 bytes WITH checksum
 
@@ -523,9 +530,9 @@ def build_effect_standard(effect_id: int, speed: int, brightness: int) -> bytes:
     return bytes(cmd)
 ```
 
-### Special Commands for 0x54/0x5B Devices
+### Candle mode (products 0x08, 0x3C; offered on 0x54 too)
 
-**Candle Mode (0x39)**: `39 D1 R G B <speed> <bright> <extent> cks`. Byte 1 is the app's exeType (`D1` colour, `B1` white). Speed is inverted 1-31, brightness 1-100, extent is the flicker amplitude (1 low, 2 medium, 3 high). **[capture]** issue #24, product 0x54: `39 d1 ff 00 00 01 64 03 71`. **[json]** `candle_data`.
+**Candle Mode (0x39)**: `39 D1 R G B <speed> <bright> <extent> cks`. Byte 1 is the app's exeType (`D1` colour, `B1` white). Speed is inverted 1-31, brightness 1-100, extent is the flicker amplitude (1 low, 2 medium, 3 high). **[capture]** issue #24, the app to a product 0x08: `39 d1 ff 00 00 01 64 03 71` (high), `... 01 6f` (low). **[asm]** exeType `D1`, `magichome2_send_command/src/candle/builder.dart`. The newer `candle_data_v2` form is `E0 03 <preview> <D1 or B1> <v1> <v2> <v3> <speed> <bright> <extent>`; the integration sends the `39` form only. **[json]** `candle_data`.
 ```python
 def build_candle_mode(r: int, g: int, b: int, speed: int, brightness: int, extent: int = 3) -> bytes:
     """Build candle flicker effect command."""
