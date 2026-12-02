@@ -3069,7 +3069,16 @@ def parse_service_data(service_data: bytes) -> dict | None:
     Returns:
         Dict with device identification and version info, or None if invalid
 
-    Format (16-byte minimum):
+    Two layouts are accepted:
+
+    - 14 or 27 bytes, as Bleak delivers service data (UUID stripped):
+      [sta][ble_ver][MAC x6][product_id x2][fw_ver][led_ver][flags][flags2].
+      Only the first 14 bytes are read.
+    - 16 bytes or more with 0x5A / 0x5B in byte 1: the raw AD structure with
+      the 2-byte UUID still in front (layout below). Bleak never delivers
+      this; the branch is kept for callers that pass a raw AD.
+
+    Format (raw AD, 16-byte minimum):
         Byte 0: sta - Status byte (255 = OTA mode)
         Byte 1: mfr_hi - Manufacturer prefix (0x5A or 0x5B)
         Byte 2: mfr_lo - Manufacturer low byte
@@ -3102,7 +3111,18 @@ def parse_service_data(service_data: bytes) -> dict | None:
     # Format: [sta][ble_ver][MAC 6 bytes][product_id 2 bytes][fw_ver][led_ver][flags][flags2]
     # Status byte can be 0x80 (standard), 0x56 (segment variant) or 0x5B, among others.
     # The 14-byte length with UUID 0x5A00 is the distinctive marker.
-    if len(service_data) == 14:
+    #
+    # Lengths: the app's Dart scanner takes a value of exactly 14 bytes
+    # (ble_stack.dart _isZGBleDevice); its Java scanner takes a raw AD of 16 or
+    # 29 bytes including the 2-byte UUID (ZGHBDevice.java), which is 14 or 27
+    # bytes here. Both read identity from the first 14 bytes, and neither reads
+    # state from service data. A 27-byte value is therefore parsed the same way
+    # (it used to fall through to the raw-AD branch below and return None).
+    # The raw-AD layout cannot be mistaken for it: there byte 1 is 0x5A / 0x5B,
+    # which is never a BLE version.
+    if len(service_data) == 14 or (
+        len(service_data) == 27 and (service_data[1] & 0xFF) not in (0x5A, 0x5B)
+    ):
         sta = service_data[0] & 0xFF
         ble_version = service_data[1] & 0xFF
         mac_bytes = service_data[2:8]
