@@ -261,7 +261,7 @@ Or with 0x0F terminator:
 
 ### IOTBT Protocol Overview
 
-IOTBT devices use a different protocol based on **Telink BLE Mesh** opcodes. The Android app distinguishes between older firmware (< 11) which uses the legacy 0x81 query, and newer firmware (>= 11) which uses the 0xEA query wrapped in a special transport layer.
+IOTBT devices use a different protocol. It was first described here as based on **Telink BLE Mesh** opcodes; the decompiled vendor app shows the default family (power `71`, colour `E2 0B`, effects `E0 02`) is its curtain-light command set (`curtainLightE2` + `common2_0`), see `ai_instructions/DISCOVERIES.md`. The Android app distinguishes between older firmware (< 11) which uses the legacy 0x81 query, and newer firmware (>= 11) which uses the 0xEA query wrapped in a special transport layer.
 
 ### Transport Layer (zk/f.java)
 

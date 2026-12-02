@@ -194,8 +194,10 @@ def test_v3_override_drives_effect_type():
 def test_non_iotbt_device_never_gets_iotbt_family():
     # Symphony_Line (0xAA) shares product ID 170 with IOTBT_SEGMENT_PRODUCT_IDS.
     # Without an is_iotbt check it got segment colour while its effects stayed
-    # Symphony. Same for the v3 and E0 tables.
-    for pid in (170, 62, 100):
+    # Symphony. Same for the v3 and E0 tables. 83, 86 and 87 joined the tables
+    # with the vendor launcher groups; every listed ID is covered in
+    # test_iotbt_product_families.py.
+    for pid in (170, 62, 100, 83, 86, 87):
         device = LEDNetWFDevice(MagicMock(), "AA:BB:CC:DD:EE:FF", "LEDnetWF02AA", product_id=pid)
         advertise(device, with_product_and_flags2(ADV_IOTBTC68, pid, 0x0D))
         assert device.is_iotbt is False

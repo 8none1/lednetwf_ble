@@ -205,7 +205,9 @@ def build_power_command_0x71(turn_on: bool) -> bytearray:
 
 
 # =============================================================================
-# IOTBT COMMANDS (product_id=0x00, Telink BLE Mesh based)
+# IOTBT COMMANDS (product_id=0x00). The vendor app's curtain-light command set
+# (curtainLightE2 + common2_0), called "telink" in this integration. It is not a
+# Telink mesh protocol; see the naming note at const.IOTBT_PROTOCOL_AUTO.
 # =============================================================================
 
 def build_iotbt_power_command(turn_on: bool) -> bytearray:
@@ -2900,11 +2902,12 @@ def is_iotbt_segment_variant(service_data_dict: dict[str, bytes]) -> bool:
     - Service UUID 0x5A00 (ZengGe manufacturer-specific)
     - Status byte (byte 0) is 0x56
 
-    Standard IOTBT devices (status byte 0x80) use Telink mesh protocol.
-    Unknown status bytes default to standard Telink protocol for safety.
+    Standard IOTBT devices (status byte 0x80) use the "telink" command set (the
+    vendor curtain-light set, not a Telink mesh protocol).
+    Unknown status bytes default to that set for safety.
 
     Segment-based variants (status 0x56) use different commands:
-    - Power: 0x3B (standard LEDnetWF, not 0x71 Telink)
+    - Power: 0x3B (standard LEDnetWF, not the curtain-light 0x71)
     - Color: 0xE1 0x03 (segment-based HSB, not 0xE2 hue)
     - Effects: 0xE1 0x01 (palette-based, not 0xE0 0x02)
 
@@ -2922,9 +2925,9 @@ def is_iotbt_segment_variant(service_data_dict: dict[str, bytes]) -> bool:
     if len(data) < 1:
         return False
 
-    # Status byte 0x80 = standard IOTBT (Telink mesh protocol) - DEFAULT
+    # Status byte 0x80 = standard IOTBT ("telink" = vendor curtain-light set) - DEFAULT
     # Status byte 0x56 = segment-based variant
-    # Unknown values default to standard Telink for safety
+    # Unknown values default to that set for safety
     status_byte = data[0] & 0xFF
     return status_byte == 0x56
 

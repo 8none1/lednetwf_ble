@@ -863,3 +863,49 @@ Byte 3 of `E1 01` is scene brightness (1-100). Every one of the 46 captures has 
 but the #139 reporter tested by eye: Iceland Blue at 20 is clearly dimmer, and 100 restores
 full brightness. The builder now puts HA's brightness there (beta30), and a brightness
 change on a running scene re-sends the scene with the new byte 3.
+
+### "Telink" is the vendor's curtain-light command set; families follow the app's launcher pages
+
+**Date**: 2 December 2026 (decompile of the Dazzle Bright build, blutter asm)
+
+The family this integration calls "Telink" (power `71`, colour `E2 0B <hue> <bri>`,
+effects `E0 02`) is not a Telink mesh protocol. In the vendor app it is the curtain-light
+command set: protocol `curtainLightE2` for colour
+(`magichome2_send_command/src/curtain_light/builder.dart:6952-6979`,
+`buildHEXColorFulSingleColorCmd`, bytes `E2 0B`) plus `common2_0` for the `E0 02` scenes
+(`scene_data_v3`). Product 194 (IOTBT812) is a curtain-launcher product, which fits. The
+`telink` override value, the `IOTBT_PROTOCOL_TELINK` constant and the user-visible strings
+keep the old name; only comments and docs were corrected. Company ID `0x1102` in
+manufacturer data is still Telink's, so the advert-parsing references to Telink stand.
+
+The app picks a control page, and with it a command family, from a launcher table:
+`findLauncher` walks `_allLauncherList` and takes the first launcher whose match list holds
+the device's (transport, product ID) pair
+(`magichome2_control_page/framework/launcher/launcher_all.dart:104-162`, order at
+`:174-882`). The product database alone under-counts, because the launchers name many IDs
+with no database row.
+
+| Integration family | Vendor page | Launcher file |
+|---|---|---|
+| E0 01 (`IOTBT_E0_PRODUCT_IDS`) | `voiceControlPage`, `voiceControlIIPage`, `voiceControlSymphonyPage` | `launcher_voice_control.dart`, `launcher_voice_control_ii.dart`, `launcher_voice_control_symphony.dart` |
+| segment (`IOTBT_SEGMENT_PRODUCT_IDS`) | `symphonyTabBarsPage` | `launcher_light_strip.dart` |
+| "telink" (default) | curtain page | `launcher_curtain_light.dart` |
+
+Both sets were extended to the whole page group on this evidence (25 E0 01 IDs, 34 segment
+IDs). Those additions are not confirmed on hardware.
+
+Pitfalls:
+
+- The curtain launcher is not one family. 173 (segment, issue #83) and 194 (curtain set)
+  are both in it, so curtain-launcher IDs are not added to either set without a capture.
+- First match wins and `CurtainLightLauncher` comes before `LightStripLauncher`, so 605,
+  which both match, is a curtain product. 604 is also matched by
+  `SblProjectorLightLauncher` and 101, 104-107, 530 by `SBLTimerLauncher`, but both come
+  later in the list than `LightStripLauncher`.
+- 174 is in `LightStripLauncher` but declares `curtainLightE2`, so it is not listed.
+- 134 is in `VoiceControlIILauncher` with 197, yet sits in `IOTBT_V3_PRODUCT_IDS` from
+  issue #137. Left alone here; a retest is in progress on a separate branch.
+- Held back as inferred only: 223, 2456 (database only, no launcher), 594, 595
+  (`symphonyCarrierPage`), 624, 636 (`voiceControlSymphonyIIPage`).
+- Advertised product IDs above 255 exist (514-609 here). `parse_service_data` reads bytes
+  8-9 as a 16-bit big-endian value, so they need no special handling.
