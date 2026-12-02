@@ -18,7 +18,11 @@ from .const import (
     IOTBT_DEFAULT_EFFECT_COUNT,
     IOTBT_E0_MAX_FX_BY_PRODUCT,
     IOTBT_E0_MUSIC_EFFECTS,
-    IOTBT_E0_NO_EC03_MUSIC_PRODUCT_IDS,
+    IOTBT_E0_MUSIC_V2_EFFECTS,
+    IOTBT_E0_MUSIC_V2_SYMPHONY_EFFECTS,
+    IOTBT_E0_MUSIC_V2_SYMPHONY_PRODUCT_IDS,
+    IOTBT_E0_MUSIC_V2_VOICE_CONTROL_EFFECTS,
+    IOTBT_E0_MUSIC_V2_VOICE_CONTROL_PRODUCT_IDS,
     IOTBT_E0_UNSUPPORTED_FX_BY_PRODUCT,
     MIN_KELVIN,
     MAX_KELVIN,
@@ -613,21 +617,38 @@ def iotbt_e0_scene_table(product_id: int | None) -> dict[int, str]:
     return IOTBT_E0_SCENES_BY_PRODUCT.get(product_id, IOTBT_E0_SCENES)
 
 
+def iotbt_e0_music_effects(product_id: int | None) -> dict[int, str]:
+    """Return the music effects (ID -> name) a product of the E0 01 family is offered.
+
+    The vendor app has one music page per control page, and each sends its own
+    command: E1 24 with the voiceControlPage list, E1 24 with the
+    voiceControlSymphonyPage list, or EC 03 (voiceControlIIPage, and any
+    product not known to be on one of the other two pages).
+    """
+    if product_id in IOTBT_E0_MUSIC_V2_VOICE_CONTROL_PRODUCT_IDS:
+        return IOTBT_E0_MUSIC_V2_VOICE_CONTROL_EFFECTS
+    if product_id in IOTBT_E0_MUSIC_V2_SYMPHONY_PRODUCT_IDS:
+        return IOTBT_E0_MUSIC_V2_SYMPHONY_EFFECTS
+    return IOTBT_E0_MUSIC_EFFECTS
+
+
 def iotbt_e0_hidden_scenes(product_id: int | None) -> frozenset[int]:
     """Return the effect IDs a product is not offered, worked out from fx.
 
     A scene is hidden when the product's table has no template for it, when its
     fx byte is above const.IOTBT_E0_MAX_FX_BY_PRODUCT, or when its fx byte is in
     const.IOTBT_E0_UNSUPPORTED_FX_BY_PRODUCT. Working from the fx byte means
-    scenes added later are covered without listing IDs by hand. The EC 03 music
-    IDs are included for const.IOTBT_E0_NO_EC03_MUSIC_PRODUCT_IDS.
+    scenes added later are covered without listing IDs by hand.
+
+    Music: a product is offered one of three lists (EC 03, or one of the two
+    E1 24 lists, see iotbt_e0_music_effects), and the IDs of the other two are
+    hidden.
     """
     table = iotbt_e0_scene_table(product_id)
     max_fx = IOTBT_E0_MAX_FX_BY_PRODUCT.get(product_id)
     bad_fx = IOTBT_E0_UNSUPPORTED_FX_BY_PRODUCT.get(product_id, frozenset())
-    hidden = set()
-    if product_id in IOTBT_E0_NO_EC03_MUSIC_PRODUCT_IDS:
-        hidden.update(IOTBT_E0_MUSIC_EFFECTS)
+    hidden = set(IOTBT_E0_MUSIC_EFFECTS) | set(IOTBT_E0_MUSIC_V2_EFFECTS)
+    hidden.difference_update(iotbt_e0_music_effects(product_id))
     if table is IOTBT_E0_SCENES and max_fx is None and not bad_fx:
         return frozenset(hidden)
     for eid in IOTBT_E0_SCENES:
@@ -720,6 +741,104 @@ def build_iotbt_e0_music_command(
         max(0, min(100, sensitivity)),
         len(colours) // 5,
     ]) + colours
+    return wrap_command(raw_cmd, cmd_family=0x0A)
+
+
+# E1 24 music modes, keyed like const.IOTBT_E0_MUSIC_V2_EFFECTS:
+#   effect ID -> (performMode, otherMode, direction, colours)
+#
+# voiceControlPage list (0x2401-0x2408): SymphonyControl.musicDefaultList
+# (biz_control_page/src/bean/symphony_control.dart:99136). performMode is the
+# SymphonyControlType value, the same numbering as the fx byte of E1 21:
+# 1 syncBreathe, 2 asyncBreathe, 5 syncGradient, 6 asyncGradient, 8 asyncStrobe,
+# 28 segmentationAsyncBreathe, 30 segmentationAsyncStrobe, 21 colorfulFlicker.
+# Every entry has direction "up" (SymphonyControlDirectionType value 1) and
+# the same six colours: red, magenta, blue, cyan, green, yellow. The page's
+# handler passes otherMode 0.
+_IOTBT_E0_MUSIC_V2_VOICE_CONTROL_COLOURS: Final = bytes.fromhex(
+    "0064640000" "9664640000" "7864640000" "5a64640000" "3c64640000" "1e64640000"
+)
+# voiceControlSymphonyPage list (0x2411-0x241A): _defaultWireLightList
+# (.../voice_control_symphony_biz_component/component/music_biz_component/bean/
+# local_music_data.dart:296). performMode is that page's MusicType value, the
+# numbering of the E1 05 strip modes (5-14), not SymphonyControlType. Every
+# entry has direction "right" (MusicDirectionType value 1), drop point "none"
+# (pointMode 0) and the colours red, yellow, green, cyan, blue, magenta. Only
+# colorfulAmplification (9) has an otherMode, 2.
+_IOTBT_E0_MUSIC_V2_SYMPHONY_COLOURS: Final = bytes.fromhex(
+    "0064640000" "1e64640000" "3c64640000" "5a64640000" "7864640000" "9664640000"
+)
+IOTBT_E0_MUSIC_V2_MODES: Final = {
+    0x2401: (1, 0, 1, _IOTBT_E0_MUSIC_V2_VOICE_CONTROL_COLOURS),   # Breathe
+    0x2402: (2, 0, 1, _IOTBT_E0_MUSIC_V2_VOICE_CONTROL_COLOURS),   # Cheerful
+    0x2403: (5, 0, 1, _IOTBT_E0_MUSIC_V2_VOICE_CONTROL_COLOURS),   # Flow
+    0x2404: (6, 0, 1, _IOTBT_E0_MUSIC_V2_VOICE_CONTROL_COLOURS),   # Energy
+    0x2405: (8, 0, 1, _IOTBT_E0_MUSIC_V2_VOICE_CONTROL_COLOURS),   # Twinkle
+    0x2406: (28, 0, 1, _IOTBT_E0_MUSIC_V2_VOICE_CONTROL_COLOURS),  # Relax
+    0x2407: (30, 0, 1, _IOTBT_E0_MUSIC_V2_VOICE_CONTROL_COLOURS),  # Brisk
+    0x2408: (21, 0, 1, _IOTBT_E0_MUSIC_V2_VOICE_CONTROL_COLOURS),  # Passion
+    0x2411: (5, 0, 1, _IOTBT_E0_MUSIC_V2_SYMPHONY_COLOURS),        # Star Burst
+    0x2412: (6, 0, 1, _IOTBT_E0_MUSIC_V2_SYMPHONY_COLOURS),        # Stroboscopic
+    0x2413: (7, 0, 1, _IOTBT_E0_MUSIC_V2_SYMPHONY_COLOURS),        # Start Flash
+    0x2414: (8, 0, 1, _IOTBT_E0_MUSIC_V2_SYMPHONY_COLOURS),        # Specific Flash
+    0x2415: (9, 2, 1, _IOTBT_E0_MUSIC_V2_SYMPHONY_COLOURS),        # Colorful Amplification
+    0x2416: (10, 0, 1, _IOTBT_E0_MUSIC_V2_SYMPHONY_COLOURS),       # Drums
+    0x2417: (11, 0, 1, _IOTBT_E0_MUSIC_V2_SYMPHONY_COLOURS),       # Flicker
+    0x2418: (12, 0, 1, _IOTBT_E0_MUSIC_V2_SYMPHONY_COLOURS),       # Music Water
+    0x2419: (13, 0, 1, _IOTBT_E0_MUSIC_V2_SYMPHONY_COLOURS),       # Segmented Flash
+    0x241A: (14, 0, 1, _IOTBT_E0_MUSIC_V2_SYMPHONY_COLOURS),       # Change Color
+}
+
+
+def build_iotbt_e0_music_v2_command(
+    effect_id: int, brightness: int = 100, sensitivity: int = 100
+) -> bytearray | None:
+    """Music mode (E1 24) for the E0 01 string-light family, device microphone.
+
+        E1 24 <isOpen> <allBrightness> <performMode> <otherMode> <direction>
+              <sensitivity> 00 x16 <pointMode> <bg: hs_hi hs_lo V cct cctV>
+              <n> n*[hs_hi hs_lo V cct cctV]
+
+    61 bytes with six colours. Layout from the vendor app (Dazzle Bright):
+    createSymphonyMusicModeV2Command, app_common_command_lib/voice_control/
+    builder.dart:841. The field names are the keys of the argument map its two
+    callers log (sendVoiceControlMusicModeV2Command, not in the blutter dump,
+    disassembled from libapp.so at 0x358f2b0 for voiceControlPage and 0x2e65510
+    for voiceControlSymphonyPage), matched to the builder's registers:
+    byte 2 isOpen, 3 allBrightness, 4 performMode, 5 otherMode, 6 direction,
+    7 sensitivity, 24 pointMode, then the background colour, the colour count
+    and the colours. The command goes out through the same sendNoResponse call
+    as the E1 21 scenes, so cmd_family is 0x0A like the scenes.
+
+    effect_id is a key of IOTBT_E0_MUSIC_V2_MODES. Not confirmed against a
+    device or a capture. What is taken from the app and what is assumed:
+    - isOpen (byte 2): both pages send false for their "app music" and "phone
+      mic" sources and the device-mic switch state for the "device mic" source.
+      1 is sent here because the device microphone is the only source Home
+      Assistant can use. That 1 means "listen on the built-in mic" is read from
+      the field name, not seen on the wire.
+    - brightness and sensitivity are 0-100. For the device mic the app sends the
+      values of its two sliders, 100 and 100 until the user moves them.
+    - background colour: both pages send black (five zero bytes).
+    - performMode, otherMode, direction and colours: each mode's defaults in
+      the app's list (IOTBT_E0_MUSIC_V2_MODES).
+    Returns None for an unknown effect_id.
+    """
+    spec = IOTBT_E0_MUSIC_V2_MODES.get(effect_id)
+    if spec is None:
+        return None
+    perform_mode, other_mode, direction, colours = spec
+    raw_cmd = bytearray([
+        0xE1, 0x24,
+        0x01,                               # isOpen: device microphone
+        max(1, min(100, brightness)),
+        perform_mode,
+        other_mode,
+        direction,
+        max(0, min(100, sensitivity)),
+    ]) + bytearray(16) + bytearray([0x00]) + bytearray(5) + bytearray(
+        [len(colours) // 5]
+    ) + colours
     return wrap_command(raw_cmd, cmd_family=0x0A)
 
 
@@ -1825,6 +1944,9 @@ def build_effect_command(
           Speed parameter is used as mic sensitivity for music mode
     """
     if effect_type == EffectType.IOTBT_E0:
+        if effect_id in IOTBT_E0_MUSIC_V2_MODES:
+            # E1 24 music mode; speed carries the mic sensitivity here too.
+            return build_iotbt_e0_music_v2_command(effect_id, brightness, speed)
         if effect_id >= 0x100:
             # EC 03 music mode (mode << 8); speed carries the mic sensitivity,
             # as it does for the E1 05 music effects of the other IOTBT families.

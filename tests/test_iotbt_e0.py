@@ -20,6 +20,13 @@ def body(packet: bytearray) -> str:
     return bytes(packet[8:]).hex()
 
 
+def hidden_scene_ids(product_id) -> frozenset:
+    """Hidden E1 21 scene IDs of a product, without the music IDs (0x100 and up)."""
+    return frozenset(
+        eid for eid in protocol.iotbt_e0_hidden_scenes(product_id) if eid < 0x100
+    )
+
+
 def make_device() -> LEDNetWFDevice:
     d = LEDNetWFDevice(MagicMock(), "08:65:F0:52:56:E0", "IOTBT6E0", product_id=0x00)
     d.update_from_advertisement({}, {SERVICE_UUID_5A00: ADV_IOTBT6E0})
@@ -181,10 +188,8 @@ STAR_BROKEN_ON_BETA27 = {2, 6, 7, 8, 9, 10, 12, 16, 18, 23, 29, 32, 37, 38, 40}
 
 
 def test_star_hidden_scenes_are_the_high_fx_engines():
-    from lednetwf_ble.const import IOTBT_E0_MUSIC_EFFECTS
-
     # Scene IDs only: the music IDs (0x100 and up) are covered further down.
-    hidden = protocol.iotbt_e0_hidden_scenes(253) - set(IOTBT_E0_MUSIC_EFFECTS)
+    hidden = hidden_scene_ids(253)
     # Among the captured scenes, exactly the reported ones: unchanged from beta28.
     assert {eid for eid in hidden if eid <= 42} == STAR_BROKEN_ON_BETA27
     # The rule is the fx byte, so it reaches the scenes added from the app too.
@@ -302,7 +307,7 @@ def test_new_scenes_listed_after_the_captured_ones():
 # --- Per-product scene lists ------------------------------------------------------
 
 def test_product_224_hides_the_four_fx_the_app_drops():
-    hidden = protocol.iotbt_e0_hidden_scenes(224)
+    hidden = hidden_scene_ids(224)
     assert {bytes.fromhex(protocol.IOTBT_E0_SCENES[eid])[4] for eid in hidden} <= {1, 3, 7, 16}
     # Birthday, Thunder and lightning and Cloakroom are the three the app removes.
     assert {IOTBT_E0_EFFECTS[eid] for eid in hidden} == {
@@ -311,8 +316,12 @@ def test_product_224_hides_the_four_fx_the_app_drops():
 
 
 def test_products_without_a_rule_hide_nothing():
+    from lednetwf_ble.const import IOTBT_E0_MUSIC_V2_EFFECTS
+
     for pid in (132, 134, 197, None):
-        assert protocol.iotbt_e0_hidden_scenes(pid) == frozenset()
+        assert hidden_scene_ids(pid) == frozenset()
+        # Their music is EC 03, so the E1 24 modes are what is left out.
+        assert protocol.iotbt_e0_hidden_scenes(pid) == frozenset(IOTBT_E0_MUSIC_V2_EFFECTS)
 
 
 def test_symphony_page_products_get_no_ec03_music():
@@ -328,8 +337,7 @@ def test_symphony_page_products_get_no_ec03_music():
         assert get_effect_id(
             "Music: Spectrum", EffectType.IOTBT_E0, iotbt_e0_hidden_scenes=hidden
         ) is None
-    star = make_star()
-    assert not any(name.startswith("Music: ") for name in star.effect_list)
+    assert not set(IOTBT_E0_MUSIC_EFFECTS.values()) & set(make_star().effect_list)
 
 
 def test_voice_control_page_products_get_all_scenes_but_no_ec03_music():
@@ -337,9 +345,10 @@ def test_voice_control_page_products_get_all_scenes_but_no_ec03_music():
 
     for pid in (87, 88, 100, 195):
         hidden = protocol.iotbt_e0_hidden_scenes(pid)
-        assert hidden == frozenset(IOTBT_E0_MUSIC_EFFECTS)
+        assert hidden_scene_ids(pid) == frozenset()
+        assert set(IOTBT_E0_MUSIC_EFFECTS) <= hidden
         effects = get_effect_list(EffectType.IOTBT_E0, iotbt_e0_hidden_scenes=hidden)
-        assert effects == list(IOTBT_E0_EFFECTS.values())
+        assert effects[:82] == list(IOTBT_E0_EFFECTS.values())
         assert get_effect_id(
             "Music: Spectrum", EffectType.IOTBT_E0, iotbt_e0_hidden_scenes=hidden
         ) is None
@@ -351,7 +360,7 @@ def test_junxin_products_use_their_own_table():
     assert set(table) == set(protocol.IOTBT_E0_SCENES) - set(range(16, 25))
     for pid in (231, 232):
         assert protocol.iotbt_e0_scene_table(pid) is table
-        assert protocol.iotbt_e0_hidden_scenes(pid) == frozenset(range(16, 25))
+        assert hidden_scene_ids(pid) == frozenset(range(16, 25))
         assert protocol.build_iotbt_e0_effect_command(16, product_id=pid) is None
     # Birthday (15): seven colours and speed 75 here, six colours and speed 80 by default.
     junxin = body(protocol.build_effect_command(
@@ -427,6 +436,10 @@ def test_e0_family_lists_ec03_music_and_no_e1_05_music():
     assert get_effect_id("Music 1", EffectType.IOTBT_E0) is None
     for eid in list(IOTBT_E0_EFFECTS) + list(IOTBT_E0_MUSIC_EFFECTS):
         assert body(protocol.build_effect_command(EffectType.IOTBT_E0, eid))[:4] in ("e121", "ec03")
+    # A product on EC 03 is not offered the E1 24 modes.
+    assert not any(name in make_device().effect_list for name in (
+        "Music: Breathe", "Music: Passion", "Music: Star Burst", "Music: Change Color",
+    ))
 
 
 def test_other_iotbt_families_do_not_get_ec03_music():
@@ -441,3 +454,130 @@ def test_music_effect_name_round_trip_on_device():
     d = make_device()
     assert d._effect_id_to_name(0x900) == "Music: Spectrum"
     assert d._effect_id_to_name(1) == "Christmas 1"
+
+
+# --- E1 24 music modes (voiceControlPage and voiceControlSymphonyPage) ------------
+
+# Colours of SymphonyControl.musicDefaultList: red, magenta, blue, cyan, green, yellow.
+MUSIC_V2_VC_COLOURS = (
+    "0064640000" "9664640000" "7864640000" "5a64640000" "3c64640000" "1e64640000"
+)
+# Colours of the Symphony page's _defaultWireLightList: red, yellow, green, cyan,
+# blue, magenta.
+MUSIC_V2_SYM_COLOURS = MUSIC_COLOURS
+
+
+def make_product(pid: int, led_version: int = 5) -> LEDNetWFDevice:
+    d = LEDNetWFDevice(MagicMock(), "E4:98:BB:00:00:00", "IOTBT000", product_id=0x00)
+    adv = bytes.fromhex("5B07E498BB000000") + pid.to_bytes(2, "big") + bytes(
+        [0x26, led_version, 0x01, 0x05]
+    )
+    d.update_from_advertisement({}, {SERVICE_UUID_5A00: adv})
+    assert d.advertised_product_id == pid and d.is_iotbt_e0
+    return d
+
+
+@pytest.mark.parametrize("eid,name,perform_mode", [
+    (0x2401, "Music: Breathe", 1),     # syncBreathe
+    (0x2402, "Music: Cheerful", 2),    # asyncBreathe
+    (0x2403, "Music: Flow", 5),        # syncGradient
+    (0x2404, "Music: Energy", 6),      # asyncGradient
+    (0x2405, "Music: Twinkle", 8),     # asyncStrobe
+    (0x2406, "Music: Relax", 28),      # segmentationAsyncBreathe
+    (0x2407, "Music: Brisk", 30),      # segmentationAsyncStrobe
+    (0x2408, "Music: Passion", 21),    # colorfulFlicker
+])
+def test_music_v2_voice_control_payload(eid, name, perform_mode):
+    hidden = protocol.iotbt_e0_hidden_scenes(100)
+    assert get_effect_id(name, EffectType.IOTBT_E0, iotbt_e0_hidden_scenes=hidden) == eid
+    # E1 24 <isOpen 01> <brightness 100> <performMode> <otherMode 00> <direction 01>
+    # <sensitivity 50> 16 x 00 <pointMode 00> <bg 5 x 00> <n 06> 6 colours
+    expected = (
+        f"e1240164{perform_mode:02x}000132" + "00" * 16 + "00" + "00" * 5 + "06"
+        + MUSIC_V2_VC_COLOURS
+    )
+    pkt = protocol.build_effect_command(EffectType.IOTBT_E0, eid, 50, 100)
+    assert body(pkt) == expected
+    assert len(pkt) - 8 == 61
+    # Same transport header as the E1 21 scenes: cmd_family 0x0A, length matches.
+    assert pkt[7] == 0x0A and ((pkt[4] << 8) | pkt[5]) == len(pkt) - 8
+
+
+@pytest.mark.parametrize("eid,name,music_type,other_mode", [
+    (0x2411, "Music: Star Burst", 5, 0),
+    (0x2412, "Music: Stroboscopic", 6, 0),
+    (0x2413, "Music: Start Flash", 7, 0),
+    (0x2414, "Music: Specific Flash", 8, 0),
+    (0x2415, "Music: Colorful Amplification", 9, 2),
+    (0x2416, "Music: Drums", 10, 0),
+    (0x2417, "Music: Flicker", 11, 0),
+    (0x2418, "Music: Music Water", 12, 0),
+    (0x2419, "Music: Segmented Flash", 13, 0),
+    (0x241A, "Music: Change Color", 14, 0),
+])
+def test_music_v2_symphony_payload(eid, name, music_type, other_mode):
+    hidden = protocol.iotbt_e0_hidden_scenes(253)
+    assert get_effect_id(name, EffectType.IOTBT_E0, iotbt_e0_hidden_scenes=hidden) == eid
+    expected = (
+        f"e1240164{music_type:02x}{other_mode:02x}0132" + "00" * 16 + "00" + "00" * 5
+        + "06" + MUSIC_V2_SYM_COLOURS
+    )
+    assert body(protocol.build_effect_command(EffectType.IOTBT_E0, eid, 50, 100)) == expected
+
+
+def test_music_v2_brightness_and_sensitivity_bytes():
+    p = bytes(protocol.build_effect_command(EffectType.IOTBT_E0, 0x2408, 80, 40)[8:])
+    assert p[:8].hex() == "e124012815000150"
+    p = bytes(protocol.build_iotbt_e0_music_v2_command(0x2401, 0, 150)[8:])
+    assert (p[3], p[7]) == (1, 100)
+
+
+def test_music_v2_unknown_id():
+    assert protocol.build_iotbt_e0_music_v2_command(0x2400) is None
+    assert protocol.build_iotbt_e0_music_v2_command(0x100) is None
+
+
+@pytest.mark.parametrize("pid", [87, 88, 100, 195])
+def test_voice_control_page_products_list_their_e1_24_music(pid):
+    from lednetwf_ble.const import (
+        IOTBT_E0_MUSIC_EFFECTS,
+        IOTBT_E0_MUSIC_V2_SYMPHONY_EFFECTS,
+        IOTBT_E0_MUSIC_V2_VOICE_CONTROL_EFFECTS,
+    )
+
+    effects = make_product(pid).effect_list
+    assert effects[-8:] == list(IOTBT_E0_MUSIC_V2_VOICE_CONTROL_EFFECTS.values())
+    assert not set(IOTBT_E0_MUSIC_EFFECTS.values()) & set(effects)
+    assert not set(IOTBT_E0_MUSIC_V2_SYMPHONY_EFFECTS.values()) & set(effects)
+    assert len(effects) == len(set(effects))
+
+
+@pytest.mark.parametrize("pid", [253, 514])
+def test_symphony_page_products_list_their_e1_24_music(pid):
+    from lednetwf_ble.const import (
+        IOTBT_E0_MUSIC_EFFECTS,
+        IOTBT_E0_MUSIC_V2_SYMPHONY_EFFECTS,
+        IOTBT_E0_MUSIC_V2_VOICE_CONTROL_EFFECTS,
+    )
+
+    effects = make_product(pid).effect_list
+    assert effects[-10:] == list(IOTBT_E0_MUSIC_V2_SYMPHONY_EFFECTS.values())
+    assert not set(IOTBT_E0_MUSIC_EFFECTS.values()) & set(effects)
+    assert not set(IOTBT_E0_MUSIC_V2_VOICE_CONTROL_EFFECTS.values()) & set(effects)
+    assert len(effects) == len(set(effects))
+
+
+def test_music_names_are_unique_across_the_three_lists():
+    from lednetwf_ble.const import IOTBT_E0_MUSIC_EFFECTS, IOTBT_E0_MUSIC_V2_EFFECTS
+
+    names = list(IOTBT_E0_MUSIC_EFFECTS.values()) + list(IOTBT_E0_MUSIC_V2_EFFECTS.values())
+    assert len(names) == len(set(names)) == 27
+    assert not set(names) & set(IOTBT_E0_EFFECTS.values())
+    assert set(protocol.IOTBT_E0_MUSIC_V2_MODES) == set(IOTBT_E0_MUSIC_V2_EFFECTS)
+    assert not set(IOTBT_E0_MUSIC_V2_EFFECTS) & set(IOTBT_E0_MUSIC_EFFECTS)
+
+
+def test_music_v2_effect_name_round_trip_on_device():
+    d = make_product(100)
+    assert d._effect_id_to_name(0x2403) == "Music: Flow"
+    assert make_product(253)._effect_id_to_name(0x2416) == "Music: Drums"

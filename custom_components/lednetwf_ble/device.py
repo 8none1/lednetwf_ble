@@ -366,7 +366,7 @@ class LEDNetWFDevice:
 
     @property
     def iotbt_e0_hidden_scenes(self) -> frozenset[int]:
-        """Return the E1 21 scene IDs this product does not run (E0 01 family).
+        """Return the scene and music IDs this product is not offered (E0 01 family).
 
         Keyed on the advertised product ID, like iotbt_effect_count.
         """
@@ -1939,9 +1939,13 @@ class LEDNetWFDevice:
                 return IOTBT_MUSIC_EFFECTS[effect_id]
             return None
         elif eff_type == EffectType.IOTBT_E0:
-            from .const import IOTBT_E0_EFFECTS, IOTBT_E0_MUSIC_EFFECTS
+            from .const import (
+                IOTBT_E0_EFFECTS, IOTBT_E0_MUSIC_EFFECTS, IOTBT_E0_MUSIC_V2_EFFECTS,
+            )
             if effect_id in IOTBT_E0_MUSIC_EFFECTS:
                 return IOTBT_E0_MUSIC_EFFECTS[effect_id]
+            if effect_id in IOTBT_E0_MUSIC_V2_EFFECTS:
+                return IOTBT_E0_MUSIC_V2_EFFECTS[effect_id]
             return IOTBT_E0_EFFECTS.get(effect_id)
         elif eff_type == EffectType.IOTBT_SEGMENT:
             # IOTBT segment variant: scenes (1-255) and music modes (0x100+)
