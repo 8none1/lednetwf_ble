@@ -2972,21 +2972,18 @@ def parse_manufacturer_data(
                 # 0x62 (98) - Symphony devices with mic
                 color_mode = 'sound_reactive'
                 effect_id = 0x100  # Special ID for Sound Reactive (same as IOTBT_MUSIC_EFFECTS)
-                # Byte 17: SENSITIVITY - command uses 1-100, adv may use different scale
+                # Byte 17: SENSITIVITY, 1-100, the value the 0x73 command sent.
                 # Brightness is NOT available in sound reactive advertisement data
+                # The value is used as it is. The app sends and reads sensitivity
+                # raw (set_mic_info range 0-100 in the JSON; E0 10 / E0 12 in the
+                # asm). An earlier rule multiplied 1-31 by 100/31 as an "IR
+                # remote scale"; no capture or app code supported that, and a
+                # sensitivity of 20 came back as 64.
                 sensitivity_raw = data[17] if len(data) > 17 else 0
-                # Map sensitivity to effect_speed (0-100) for UI
-                # If value is 1-100, use directly; if 1-31 (IR remote scale), map to 0-100
                 if sensitivity_raw <= 0:
                     effect_speed = 50  # Default if invalid
-                elif sensitivity_raw <= 31:
-                    # IR remote uses 1-31 scale, map to 1-100
-                    effect_speed = max(1, int(sensitivity_raw * 100 / 31))
-                elif sensitivity_raw <= 100:
-                    # App/BLE uses 1-100 scale directly
-                    effect_speed = sensitivity_raw
                 else:
-                    effect_speed = 100  # Cap at 100
+                    effect_speed = min(100, sensitivity_raw)
                 # Bytes 18-20: real-time RGB color (changes with sound) - often 0,0,0 when idle
                 if len(data) > 20:
                     rgb = (data[18], data[19], data[20])
