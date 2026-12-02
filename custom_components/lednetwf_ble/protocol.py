@@ -2954,16 +2954,18 @@ def parse_manufacturer_data(
                 # SIMPLE effect mode (0x61 command) - mode_type IS the effect ID (37-56)
                 # For SIMPLE devices (0x33, etc.), when running effects like
                 # "Yellow gradual change" (41), the mode_type contains the effect ID directly
+                # Reached when the caller did not say the device uses SIMPLE
+                # effects (IDs 38-56; 37 is 0x25 and is taken by the branch
+                # above). Same layout as the simple_effects branch (issue #99
+                # capture): data[16] echoes the power state, data[17] is the
+                # speed (inverted 1-31), and brightness is not reported.
                 color_mode = 'effect'
                 effect_id = mode_type  # Effect ID is in mode_type, not sub_mode
-                # sub_mode may contain speed or other param (0x23 observed)
-                # Bytes 17-20 interpretation for SIMPLE effects may differ
-                # For now, try to extract brightness from common positions
-                brightness_percent = data[17] if data[17] <= 100 else None
-                effect_speed = sub_mode if sub_mode <= 100 else None
+                brightness_percent = None
+                effect_speed = data[17]
                 _LOGGER.debug("%sManu data SIMPLE effect mode: id=%d (0x%02X), "
-                              "sub_mode=0x%02X, bright_pct=%s",
-                              log_prefix, effect_id, mode_type, sub_mode, brightness_percent)
+                              "sub_mode=0x%02X, raw_speed=%d",
+                              log_prefix, effect_id, mode_type, sub_mode, effect_speed)
             elif mode_type in (0x5D, 0x62):
                 # Sound reactive mode (built-in microphone)
                 # 0x5D (93) - SIMPLE devices with mic (e.g., product 0x08 Ctrl_Mini_RGB_Mic)
