@@ -1064,3 +1064,32 @@ This also explains the two "conflicting" `E0 14` captures in
 `E0 14 <mode> <icType> <points_hi> <points_lo> <segments> <wiringType>`, and the IOTBT812
 "effect brightness" capture `E0 14 00 <1-4> 01 90 00 01` fits the IC-type page (mode 00,
 IC index, 400 LEDs, wiring 01). That reading is inferred from the layout.
+
+### State replies carry the product ID; use it before the first advert
+
+**Date**: 2 December 2026
+
+**Products**: every IOTBT family keyed on the advertised product ID (segment 121 / 170 /
+173, v3 62 / 134, E0 01 100 / 197 / 253).
+
+The integration only learned the real product ID from service data. A connected device
+stops advertising, and a device added by name may not have been seen at all, so until the
+first advert an IOTBT device stayed on product 0x00 and the default Telink command set.
+
+The product ID is in every state reply:
+
+- `EA 81` bytes 3-4, big-endian. `parserWifiBleV2DeviceInfoStateData` reads it there, and
+  `_onBLEChannelDeviceUpdate` writes the advertised product ID there when it rebuilds a
+  frame from an advert (blutter asm). The IOTBTC68 and product 62 captures agree.
+- `0x81` byte 1 (8-bit). `parserWifiBleV1LightStandardState` takes it from a real reply.
+  The 0xA3, 0x27 and 0x33 captures in this repo agree. `parse_state_response` still calls
+  the byte "Mode"; that label is wrong.
+
+The old Java says the same thing once the decompiler noise is removed:
+`DeviceState2` reads `(b[3] << 8 | b[4]) & MeshAddress.ALL_NODES_ADDRESS`. That constant is
+0xFFFF, substituted by jadx for a plain literal. It is not a mesh address and the mask is
+not 0x7FFF. The constructor stops when the value is 0.
+
+Fix: `_adopt_product_id_from_state` fills `_advertised_product_id` from either reply when
+it is unset and the value is not 0. An advert value is never replaced, a later advert
+replaces the state value, and the manual protocol override still wins.

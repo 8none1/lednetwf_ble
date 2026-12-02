@@ -362,7 +362,11 @@ class LEDNetWFDevice:
 
     @property
     def advertised_product_id(self) -> int | None:
-        """Return the product ID from the advertisement (bytes 8-9), if seen."""
+        """Return the product ID from the advertisement (bytes 8-9), if seen.
+
+        Before the first advert it is filled from a state reply instead
+        (EA 81 bytes 3-4, or byte 1 of a 0x81 reply).
+        """
         return self._advertised_product_id
 
     @property
@@ -1169,6 +1173,36 @@ class LEDNetWFDevice:
             _LOGGER.debug("Quoted hex extraction failed: %s", ex)
             return None
 
+    def _adopt_product_id_from_state(self, product_id: int, source: str) -> None:
+        """Take the product ID from a state reply when no advert has given one.
+
+        The app reads the product ID from EA 81 bytes 3-4
+        (parserWifiBleV2DeviceInfoStateData) and from byte 1 of a real 0x81
+        reply (parserWifiBleV1LightStandardState). The IOTBT family tables are
+        keyed on the advertised product ID, so without this a device whose
+        advert has not been seen yet (connected devices stop advertising)
+        stays on the default Telink command set.
+
+        Only fills an unset value. An advert-derived value is never replaced
+        here, and a later advert replaces this one.
+        """
+        if self._advertised_product_id is not None or product_id == 0:
+            return
+        self._advertised_product_id = product_id
+        _LOGGER.info(
+            "[%s] Product ID 0x%02X (%d) taken from %s state reply (no advert seen yet)",
+            self._name, product_id, product_id, source,
+        )
+        # Same rule as the advert path: a listed segment product is segment.
+        # _is_iotbt_segment also drives effect_type.
+        if (
+            self.is_iotbt
+            and product_id in IOTBT_SEGMENT_PRODUCT_IDS
+            and not self._is_iotbt_segment
+        ):
+            self._is_iotbt_segment = True
+            _LOGGER.info("[%s] IOTBT detected as segment from product ID", self._name)
+
     def _parse_device_state2_response(self, data: bytes) -> None:
         """Parse DeviceState2 format (0xEA 0x81 magic header).
 
@@ -1191,6 +1225,11 @@ class LEDNetWFDevice:
             return
 
         # Parse DeviceState2 format
+        # Bytes 3-4 are the product ID. Fill it in if no advert has been seen,
+        # before the family checks below, so this frame is read with the right
+        # layout. No 0x7FFF mask: product IDs above 0x7FFF exist.
+        self._adopt_product_id_from_state((data[3] << 8) | data[4], "EA 81")
+
         address = ((data[3] << 8) | data[4]) & 0x7FFF
         mode = data[5] & 0xFF
         is_on = data[6] == 0x23
@@ -1342,6 +1381,10 @@ class LEDNetWFDevice:
         - White mode: from value1 (byte 5), scaled 0-100 → 0-255
         - Effect mode: from byte 6 (R position), scaled 0-100 → 0-255
         """
+        if len(data) >= 14 and data[0] == 0x81:
+            # Byte 1 of a real 0x81 reply is the product ID (8-bit)
+            self._adopt_product_id_from_state(data[1], "0x81")
+
         result = protocol.parse_state_response(
             data,
             simple_effects=self.effect_type == EffectType.SIMPLE,
