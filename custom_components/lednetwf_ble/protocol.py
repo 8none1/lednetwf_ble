@@ -400,7 +400,8 @@ def build_iotbt_e0_smear_command(
 
     From an Ollny app capture against an IOTBT226 (product 134, firmware 0x31,
     16 repeating zones), and confirmed by direct writes:
-    - animation (byte 3): 0x13-0x19, see const.IOTBT_E0_SMEAR_ANIMATIONS.
+    - animation (byte 3): 0x13-0x19, see const.IOTBT_E0_ZONE_EFFECTS (the
+      vendor app's CmdSmearSingleEffectType enum, which also has fixed 0x1A).
     - speed (byte 12): 1-100, the page's slider (default 75 = 0x4B). Writes at
       1 and 100 were visibly slower and faster.
     - zone is 1-based. hs_hi/hs_lo/V are the colour as in the E1 21 palettes,
@@ -442,7 +443,9 @@ def build_iotbt_e0_paint_command(
     the zones stayed as set for minutes and through E0 01 power off/on. Byte 2
     00 also worked (the app sends 01). Entries with cctV 100 and the colour at 0
     lit pure warm white, so the entry layout is the EC 13 one with the zone
-    byte left at 0. Bytes 3-7 are sent as captured.
+    byte left at 0. Bytes 3-7 are sent as captured; byte 3 0x1A is "fixed" in
+    the vendor app's CmdSmearSingleEffectType enum. The vendor app builds this
+    command too (buildSmearHEXV2Command, symphony2.0_E1.dart:6).
 
     colors: (r, g, b) or (r, g, b, w), 0-255; a shorter list is repeated to fill
     the zones, like the pattern repeating along the string. brightness 0-100

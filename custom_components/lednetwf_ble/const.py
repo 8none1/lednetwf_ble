@@ -189,23 +189,29 @@ IOTBT_E0_UNSUPPORTED_FX_BY_PRODUCT: Final = {
 # issue #137 tree.
 IOTBT_E0_WARM_WHITE_PRODUCT_IDS: Final = frozenset({88, 134, 2456})
 
-# Animations of the E0 01 family's per-zone "smudge" (Smear/Paint) page, the
-# EC 13 command (protocol.build_iotbt_e0_smear_command). Byte 3 of the command.
-# Values and their order are from an Ollny app capture on product 134, one tap
-# on each of the page's seven animation buttons; the names describe the icons
-# and what the lights did. There is no static choice on that page: with every
-# zone the same colour, no animation is visible.
-IOTBT_E0_SMEAR_ANIMATIONS: Final = {
-    # Not a smudge animation: "static" sends the app's multi-frame paint preview
-    # instead (E1 23, protocol.build_iotbt_e0_paint_command), which holds still.
+# Effects of the lednetwf_ble.set_zones action (E0 01 family only).
+#
+# "static" is the paint command (E1 23, protocol.build_iotbt_e0_paint_command):
+# every zone holds its colour. Confirmed on product 134 (issue #155).
+#
+# The rest are the per-zone animations of the EC 13 command
+# (protocol.build_iotbt_e0_smear_command), byte 3. Names and values are the
+# vendor app's CmdSmearSingleEffectType enum (Dazzle Bright,
+# app_common_command_lib/voice_control_ii/bean/cmd_smear_effect_type.dart,
+# values in blutter objs.txt): loopRight 0x13, loopLeft 0x14, marqueeLeft 0x15,
+# marqueeRight 0x16, marqueeLeftRight 0x17, blink 0x18, breath 0x19. An Ollny
+# app capture on product 134 sent 0x13-0x19 for the page's seven animation
+# buttons in that order (issue #155). The enum's eighth value, fixed 0x1A, is
+# left out: it is untested, and "static" already holds the zones still.
+IOTBT_E0_ZONE_EFFECTS: Final = {
     "static": None,
-    "alternate": 0x13,           # the page's default
-    "alternate_reverse": 0x14,   # same, other direction
-    "run_backward": 0x15,        # backward arrow
-    "run_forward": 0x16,         # forward arrow
-    "back_and_forth": 0x17,      # arrows both ways
-    "lightning": 0x18,           # lightning bolt
-    "star": 0x19,                # star
+    "loop_right": 0x13,        # the app page's default
+    "loop_left": 0x14,
+    "marquee_left": 0x15,
+    "marquee_right": 0x16,
+    "back_and_forth": 0x17,    # marqueeLeftRight
+    "blink": 0x18,
+    "breath": 0x19,
 }
 # More zones than this would not fit one write at the 247-byte MTU these
 # controllers negotiate (8-byte header + 14 + 7 per zone).

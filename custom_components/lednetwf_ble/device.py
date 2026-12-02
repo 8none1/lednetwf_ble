@@ -2117,20 +2117,23 @@ class LEDNetWFDevice:
             return True
         return False
 
-    async def set_zone_colors(
+    async def set_zones(
         self,
         colors: list[tuple[int, ...]],
-        animation: str = "static",
+        effect: str = "static",
         speed: int = 75,
         brightness: int = 255,
     ) -> bool:
-        """Give each zone its own colour (E0 01 family, EC 13 "smudge").
+        """Give each zone its own colour (E0 01 family; lednetwf_ble.set_zones).
 
         colors[0] goes to zone 1. Each colour is (r, g, b) or (r, g, b, w),
-        0-255. animation is a key of IOTBT_E0_SMEAR_ANIMATIONS, speed 1-100,
+        0-255, where w is the warm-white LED. effect is a key of
+        IOTBT_E0_ZONE_EFFECTS: "static" sends the paint command (E1 23, 16
+        zones, a shorter list repeats along the string), the others the EC 13
+        animation with that effect byte. speed 1-100 (animations only),
         brightness 0-255.
         """
-        from .const import IOTBT_E0_SMEAR_ANIMATIONS
+        from .const import IOTBT_E0_ZONE_EFFECTS
 
         if not self.is_iotbt_e0:
             _LOGGER.warning(
@@ -2138,13 +2141,12 @@ class LEDNetWFDevice:
                 self._name,
             )
             return False
-        if animation not in IOTBT_E0_SMEAR_ANIMATIONS:
-            _LOGGER.warning("%s: unknown zone animation %r", self._name, animation)
+        if effect not in IOTBT_E0_ZONE_EFFECTS:
+            _LOGGER.warning("%s: unknown zone effect %r", self._name, effect)
             return False
         brightness_pct = round(max(0, min(255, brightness)) * 100 / 255)
-        mode = IOTBT_E0_SMEAR_ANIMATIONS[animation]
+        mode = IOTBT_E0_ZONE_EFFECTS[effect]
         if mode is None:
-            # Static: the paint command, one entry per zone.
             packet = protocol.build_iotbt_e0_paint_command(colors, brightness_pct)
         else:
             packet = protocol.build_iotbt_e0_smear_command(

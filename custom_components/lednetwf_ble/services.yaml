@@ -1,4 +1,4 @@
-set_zone_colors:
+set_zones:
   target:
     entity:
       integration: lednetwf_ble
@@ -6,22 +6,23 @@ set_zone_colors:
   fields:
     colors:
       required: true
-      example: "[[255,0,0],[0,255,0],[0,0,0,255]]"
+      example: "[[255, 0, 0], [0, 255, 0]]"
       selector:
         object:
-    animation:
+    effect:
       default: static
       selector:
         select:
+          translation_key: zone_effect
           options:
             - static
-            - alternate
-            - alternate_reverse
-            - run_backward
-            - run_forward
+            - loop_right
+            - loop_left
+            - marquee_left
+            - marquee_right
             - back_and_forth
-            - lightning
-            - star
+            - blink
+            - breath
     speed:
       default: 75
       selector:

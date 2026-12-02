@@ -12,7 +12,7 @@ import pytest
 from lednetwf_ble import protocol
 from lednetwf_ble.const import (
     IOTBT_E0_EFFECTS,
-    IOTBT_E0_SMEAR_ANIMATIONS,
+    IOTBT_E0_ZONE_EFFECTS,
     IOTBT_E0_WHITE_SCENE_IDS,
 )
 from lednetwf_ble.device import LEDNetWFDevice
@@ -71,21 +71,23 @@ GREEN_RED_16 = "".join(
 )
 
 
+# Effect names are the vendor app's CmdSmearSingleEffectType; the bytes are
+# the Ollny capture, one tap on each of the page's seven animation buttons.
 @pytest.mark.parametrize("animation,speed,header", [
-    ("alternate", 75, "ec1301130000000000000000" + "4b10"),
-    ("alternate", 100, "ec1301130000000000000000" + "6410"),
-    ("alternate", 11, "ec1301130000000000000000" + "0b10"),
-    ("alternate_reverse", 11, "ec1301140000000000000000" + "0b10"),
-    ("run_backward", 11, "ec1301150000000000000000" + "0b10"),
-    ("run_forward", 11, "ec1301160000000000000000" + "0b10"),
+    ("loop_right", 75, "ec1301130000000000000000" + "4b10"),
+    ("loop_right", 100, "ec1301130000000000000000" + "6410"),
+    ("loop_right", 11, "ec1301130000000000000000" + "0b10"),
+    ("loop_left", 11, "ec1301140000000000000000" + "0b10"),
+    ("marquee_left", 11, "ec1301150000000000000000" + "0b10"),
+    ("marquee_right", 11, "ec1301160000000000000000" + "0b10"),
     ("back_and_forth", 11, "ec1301170000000000000000" + "0b10"),
-    ("lightning", 11, "ec1301180000000000000000" + "0b10"),
-    ("star", 11, "ec1301190000000000000000" + "0b10"),
+    ("blink", 11, "ec1301180000000000000000" + "0b10"),
+    ("breath", 11, "ec1301190000000000000000" + "0b10"),
 ])
 def test_smear_matches_capture(animation, speed, header):
     colours = [(0, 255, 0), (255, 0, 0)] * 8
     pkt = protocol.build_iotbt_e0_smear_command(
-        colours, IOTBT_E0_SMEAR_ANIMATIONS[animation], speed
+        colours, IOTBT_E0_ZONE_EFFECTS[animation], speed
     )
     assert body(pkt) == header + GREEN_RED_16
     assert bytes(pkt[2:8]).hex() == "8000007e7f0a"
@@ -113,7 +115,7 @@ def test_device_rejects_unknown_animation():
 
     d = make_device()
     d._send_command = MagicMock()
-    assert asyncio.run(d.set_zone_colors([(255, 0, 0)], animation="spin")) is False
+    assert asyncio.run(d.set_zones([(255, 0, 0)], effect="spin")) is False
     d._send_command.assert_not_called()
 
 
@@ -152,9 +154,9 @@ def test_static_zone_colours_use_paint():
 
     d = make_device()
     d._send_command = AsyncMock(return_value=True)
-    assert asyncio.run(d.set_zone_colors([(255, 0, 0), (0, 255, 0)]))
+    assert asyncio.run(d.set_zones([(255, 0, 0), (0, 255, 0)]))
     assert _sent(d)[0].startswith(PAINT_HEADER)
-    assert asyncio.run(d.set_zone_colors([(255, 0, 0)], animation="star", speed=11))
+    assert asyncio.run(d.set_zones([(255, 0, 0)], effect="breath", speed=11))
     assert _sent(d)[1].startswith("ec1301190000000000000000" + "0b01")
 
 
@@ -167,3 +169,23 @@ def test_white_mode_on_134_is_paint_white():
     d._send_command = AsyncMock(return_value=True)
     assert asyncio.run(d.set_white(255))
     assert _sent(d)[0] == PAINT_HEADER + "00000000006400" * 16
+
+
+def test_action_effect_lists_agree():
+    # services.yaml, both strings files and the code offer the same effects.
+    import json
+    from pathlib import Path
+
+    import yaml
+
+    pkg = Path(__file__).resolve().parent.parent / "custom_components" / "lednetwf_ble"
+    services = yaml.safe_load((pkg / "services.yaml").read_text())
+    assert services["set_zones"]["fields"]["effect"]["selector"]["select"]["options"] == list(
+        IOTBT_E0_ZONE_EFFECTS
+    )
+    for path in (pkg / "strings.json", pkg / "translations" / "en.json"):
+        strings = json.loads(path.read_text())
+        assert set(strings["selector"]["zone_effect"]["options"]) == set(IOTBT_E0_ZONE_EFFECTS)
+        assert set(strings["services"]["set_zones"]["fields"]) == set(
+            services["set_zones"]["fields"]
+        )
