@@ -2477,6 +2477,46 @@ def product_id_from_name(device_name: str | None) -> int | None:
     return None
 
 
+# AD types that carry data this integration reads from adverts.
+_AD_TYPE_MANUFACTURER = 0xFF
+_AD_TYPES_SERVICE_DATA = frozenset({0x16, 0x20, 0x21})  # 16-, 32-, 128-bit UUID
+
+
+def raw_advert_has_state(raw: bytes | None) -> bool:
+    """Return False if a raw advert packet carries no manufacturer or service data.
+
+    These lights alternate two advert packets: a short one with only flags and
+    the name, and a full one with the manufacturer data (and service data on
+    newer firmware) holding the state. When a scanner receives the short one,
+    Home Assistant's Bluetooth layer (habluetooth base_scanner) keeps that
+    scanner's previous manufacturer and service data and dispatches it with a
+    fresh time and RSSI. Each proxy's previous data is whatever full packet it
+    last caught, which can be hours old (it even survives a restart through
+    .storage/bluetooth.remote_scanners), so applying it shows old states.
+
+    Seen live on 2 Dec 2026 on product 0xA3: nine ESPHome proxies heard the
+    light within the same second; eight had a name-only last packet and held
+    two different stale states, one had a full packet with the current state.
+
+    raw is None when the scanner gives no raw packet (local adapters through
+    BlueZ); then nothing can be checked and the advert is treated as real.
+    """
+    if raw is None:
+        return True
+    i = 0
+    n = len(raw)
+    while i < n:
+        length = raw[i]
+        if length == 0:
+            break
+        if i + 1 < n:
+            ad_type = raw[i + 1]
+            if ad_type == _AD_TYPE_MANUFACTURER or ad_type in _AD_TYPES_SERVICE_DATA:
+                return True
+        i += 1 + length
+    return False
+
+
 def parse_manufacturer_data(
     manu_data: dict[int, bytes],
     device_name: str | None = None,

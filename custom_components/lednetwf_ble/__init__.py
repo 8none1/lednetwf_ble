@@ -127,12 +127,24 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     ) -> None:
         """Handle Bluetooth advertisement updates."""
         if service_info.manufacturer_data or service_info.service_data:
+            # A packet with no manufacturer or service data of its own (the
+            # light's name-only advert) arrives here carrying the scanner's
+            # previous, possibly hours-old data. Skip it: see
+            # protocol.raw_advert_has_state.
+            if not protocol.raw_advert_has_state(getattr(service_info, "raw", None)):
+                _LOGGER.debug(
+                    "[%s] Advert via %s has no state of its own (name-only packet), "
+                    "ignoring the stored copy",
+                    device.name, service_info.source,
+                )
+                return
             # Source and RSSI show which scanner or proxy relayed the advert,
             # for tracking down stale states (0xA3, 30 Nov 2026).
             _LOGGER.debug(
-                "[%s] Advert via %s (rssi %s): %s",
+                "[%s] Advert via %s (rssi %s): %s raw=%s",
                 device.name, service_info.source, service_info.rssi,
                 {k: v.hex() for k, v in service_info.manufacturer_data.items()},
+                raw.hex() if (raw := getattr(service_info, "raw", None)) else None,
             )
             device.update_from_advertisement(
                 service_info.manufacturer_data,
