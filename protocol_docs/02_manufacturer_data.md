@@ -1,315 +1,176 @@
-# BLE Advertisement Data Parsing
+# BLE Advertisement Data
 
-**Last Updated**: 6 December 2025
+**Updated**: 2 December 2026
 
-This document covers all BLE advertisement data formats used by LEDnetWF/Zengge devices.
+This document covers the advertisement formats of LEDnetWF / Zengge devices: manufacturer data, service data, the state carried in each, and how Home Assistant delivers adverts.
 
----
+Evidence labels: **[java]** `com/zengge/hagallbjarkan/device/ZGHBDevice.java` (jadx), **[asm]** `briturn_core/framework/protocol/ble_stack.dart` and `magichome2_home_data_provide/src/device/state/business.dart` (blutter, Dazzle Bright app), **[capture]** adverts from real devices.
 
-## Device Families by Company ID
+## Byte offsets: raw AD versus Bleak
 
-| Company ID | Range | Device Type | Format |
-|------------|-------|-------------|--------|
-| 0x5A00-0x5AFF | 23040-23295 | Standard LEDnetWF | ZengGe format |
-| 0x1102 | 4354 | IOTBT/Telink Mesh | Telink format |
+The vendor code indexes the raw AD structure, which starts with the 2-byte company ID (manufacturer data) or the 2-byte UUID (service data). Bleak and Home Assistant deliver the value without those two bytes, keyed by company ID or UUID. **Every offset in this document is the Bleak offset unless a table says "raw".** Raw offset = Bleak offset + 2.
 
----
+## The two advert packets, and why Home Assistant can show old state
 
-## ZengGe Format (Company ID 0x5A**)
+A light alternates two advert packets **[capture]** (product 0xA3, nine ESPHome proxies, 2 December 2026):
 
-### Format A: Raw AD Type 255 (29 bytes)
+1. a **full** packet: flags, name, manufacturer data (and service data on newer firmware). This packet carries the state.
+2. a **name-only** packet: flags and name.
 
-**Source**: Android `scanRecord.getBytes()` → parse TLV → Type 255 value
+When a scanner receives a name-only packet, Home Assistant's Bluetooth layer (habluetooth `base_scanner`) keeps the manufacturer and service data that scanner saw last, and dispatches that stored copy with a fresh time and RSSI. The stored copy can be hours old and survives a restart through `.storage/bluetooth.remote_scanners`. Each proxy holds its own copy, so Home Assistant used to jump between old states as different proxies reported.
 
-Includes 2-byte company ID at the start.
+Since 2.0.1-beta34 the advert callback calls `protocol.raw_advert_has_state(service_info.raw)` and skips any advert whose raw packet has no manufacturer data (AD type `0xFF`) and no service data (AD types `0x16`, `0x20`, `0x21`). `raw` is `None` for local BlueZ adapters. Those adverts are applied as before.
 
-| Byte | Field | Description |
-|------|-------|-------------|
-| 0 | sta | Status byte |
-| 1-2 | company_id | Company ID (big-endian) |
-| 3 | ble_version | BLE protocol version |
-| 4-9 | mac_address | Device MAC (6 bytes) |
-| 10-11 | product_id | Product ID (big-endian) |
-| 12 | firmware_ver | Firmware version (low byte) |
-| 13 | led_version | LED version |
-| 14 | check_key_flag | Bits 0-1: check_key, Bits 2-7: fw high (v6+) |
-| 15 | firmware_flag | Firmware flags (bits 0-4) |
-| 16-26 | state_data | Device state (BLE v5+) |
-| 27-28 | rfu | Reserved |
+One case is still unexplained: a proxy once relayed a full packet with an old state. Check the `Advert via ... raw=` debug lines before assuming a light never sends old data itself.
 
-### Format B: bleak/Python (27 bytes) - RECOMMENDED
+## Company IDs
 
-**Source**: `advertisement_data.manufacturer_data[company_id]`
+| Company ID | Format |
+|---|---|
+| `0x5A00`-`0x5AFF` (23040-23295) | Zengge format. This is the range the integration accepts. |
+| `0x1102` (4354) | Telink. Used by some older `IOTBT` devices. |
 
-Company ID is the dictionary key, NOT in the payload.
+**[java]** The app accepts a high byte of `0x5A`, `0x5B` or `0x5C` for manufacturer data. No device with `0x5Bxx` or `0x5Cxx` manufacturer data has been seen. Service UUIDs `0x5Axx` to `0x5Exx` are accepted for service data.
 
-| Byte | Field | Description |
-|------|-------|-------------|
-| 0 | sta | Status byte |
-| 1 | ble_version | BLE protocol version |
-| 2-7 | mac_address | Device MAC (6 bytes) |
-| 8-9 | product_id | Product ID (big-endian) |
-| 10 | firmware_ver | Firmware version (low byte) |
-| 11 | led_version | LED version |
-| 12 | check_key_flag | Bits 0-1: check_key, Bits 2-7: fw high (v6+) |
-| 13 | firmware_flag | Firmware flags (bits 0-4) |
-| **14** | **power** | **0x23=ON, 0x24=OFF** (v5+) |
-| 15 | mode_type | 0x61=color/white, 0x25=effect |
-| 16 | sub_mode | Effect ID or 0xF0=RGB, 0x0F=white |
-| 17-24 | state_data | Color/brightness/speed |
-| 25-26 | rfu | Reserved |
+## Format B: manufacturer data only (27 bytes)
 
-### State Data (Bytes 14-24, BLE v5+)
+Used by BLE v5 and v6 devices that send no service data. Most `LEDnetWF` devices.
 
-| Offset | Field | Description |
-|--------|-------|-------------|
-| 0 (14) | Power | 0x23=ON, 0x24=OFF |
-| 1 (15) | Mode | 0x61=static, 0x25=effect |
-| 2 (16) | Sub-mode | 0xF0=RGB, 0x0F=white, or effect# |
-| 3 (17) | Value1 | White brightness or effect param |
-| 4-6 (18-20) | R, G, B | RGB values (0-255) |
-| 7 (21) | WW | Warm white or color temp |
-| 8 (22) | LED Ver | LED version (NOT brightness!) |
-| 9 (23) | CW | Cool white |
+| Byte | Field | Notes |
+|---|---|---|
+| 0 | `sta` | Low byte of the company ID as the app sees it. Not a device type. |
+| 1 | BLE version | |
+| 2-7 | MAC address | |
+| 8-9 | **Product ID**, big-endian | |
+| 10 | Firmware version, low byte | |
+| 11 | LED version | The value compared with the database's minimum versions |
+| 12 | Bits 0-1 check key, bits 2-7 firmware version high bits (v6+) | |
+| 13 | Firmware flags, bits 0-4 | |
+| 14-24 | **State** (11 bytes, BLE v5+) | Bytes 2-12 of the `0x81` state frame |
+| 25-26 | Reserved | |
 
----
+State bytes, with the matching byte of the `0x81` reply ([08_state_query_response_parsing.md](08_state_query_response_parsing.md)):
 
-## BLE v7+ with Service Data
+| Advert byte | `0x81` byte | Field |
+|---|---|---|
+| 14 | 2 | Power: `23` on, `24` off |
+| 15 | 3 | Mode type: `61` static, `25` effect, or a SIMPLE effect ID 37-56 |
+| 16 | 4 | Sub-mode |
+| 17 | 5 | Value 1: white brightness, or effect speed on SIMPLE devices |
+| 18-20 | 6-8 | R, G, B |
+| 21 | 9 | Warm white |
+| 22 | 10 | Version (not brightness) |
+| 23 | 11 | Cool white |
+| 24 | 12 | Colour type |
 
-For BLE version >= 7, devices advertise BOTH service data AND manufacturer data.
+**[asm]** The app turns this 11-byte state into a reply-shaped frame `81 <product> <state> 00` and runs the ordinary V1 parser on the result.
 
-### Service Data (16 bytes)
+Known gap: for a SIMPLE device running an effect, the integration's advert path takes speed from byte 16 and brightness from byte 17. Per the issue #99 capture, byte 17 is the speed and brightness is not reported. Needs an advert capture from a SIMPLE device running an effect.
 
-**UUID**: `0000FFFF-0000-1000-8000-00805f9b34fb`
+## Service data plus manufacturer data (BLE v6 / v7 and above)
 
-| Byte | Field | Description |
-|------|-------|-------------|
-| 0 | sta | Status (0xFF = OTA mode) |
-| 1 | mfr_hi | Manufacturer prefix (0x5A/0x5B) |
-| 2 | mfr_lo | Manufacturer low byte |
-| 3 | ble_version | BLE protocol version |
-| 4-9 | mac_address | Device MAC (6 bytes) |
-| 10-11 | product_id | Product ID (big-endian) |
-| 12 | firmware_ver_lo | Firmware low byte |
-| 13 | led_version | LED version |
-| 14 | check_key+fw_hi | Bits 0-1: check_key, Bits 2-7: fw high |
-| 15 | firmware_flag | Feature flags (bits 0-4) |
+Newer firmware sends both. Identity is in the service data. The manufacturer data holds state only.
 
-### 14-byte service data (seen on IOTWF dimmer controllers)
+### Service data: 14 bytes
 
-Some v7 devices send 14 bytes under a `0x5Axx` service UUID (e.g. `0x5A02`)
-instead of the 16-byte form above. Real capture, IOTWF1BB (product 0x41, issue #119):
+**[asm]** The app requires exactly one service data entry, a UUID matching `00005A..`, `00005B..` or `00005C..`, and a value of exactly 14 bytes. **[java]** The Java scanner also accepts a 27-byte value.
+
+| Byte | Field | Notes |
+|---|---|---|
+| 0 | Low byte of the manufacturer code | `0x80`, `0x52`, `0x56`, `0x5B` seen. Older notes called this byte a status byte ("IOTBT = 0x80"). The byte is not a status and not a product ID. |
+| 1 | BLE version | |
+| 2-7 | MAC address | On some chips this is the Wi-Fi MAC, and the BLE MAC is one higher |
+| 8-9 | **Product ID**, big-endian | Once mislabelled "mesh address" |
+| 10 | Firmware version, low byte | Once mislabelled "led_version". Moved from 14 to 29 across a firmware update on an IOTBT812. |
+| 11 | LED version | Once mislabelled "mode". Equals byte 5 of the `EA 81` state frame. |
+| 12 | Bits 0-1 check key. On BLE v6+, bits 2-7 are the high bits of the firmware version. | **[asm]** `fwVersion = ((b12 >> 2) << 8) OR b10`. The integration reads the low byte only for this form. |
+| 13 | `flags2` | Bit `0x08` is the integration's last-resort hint for the segment family, see [19_iotbt_families_and_routing.md](19_iotbt_families_and_routing.md). The two app layers disagree about where the firmware tag is (byte 12 in Dart, byte 13 in Java). |
+
+Captures:
 
 ```
-52 07 A8 17 10 66 31 BB 00 41 E0 04 01 00
+52 07 A8 17 10 66 31 BB 00 41 E0 04 01 00    IOTWF1BB, product 0x41 dimmer (issue #119)
+5B 07 <mac x6>          00 3E 44 0A 01 01    product 62, v3 family (PR #101)
+5B 07 <mac x6>          00 C5 42 08 01 2A    product 197, E0 01 family (issue #126)
+5B 07 <mac x6>          00 64 26 05 01 05    product 100, E0 01 family
 ```
 
-| Byte | Field | Value |
-|------|-------|-------|
-| 0 | chip_id (manufacturer low byte) | 0x52 |
-| 1 | ble_version | 7 |
-| 2-7 | MAC (Wi-Fi MAC on this chip, BLE MAC is +1) | A8:17:10:66:31:BB |
-| 8-9 | product_id (big-endian) | 0x0041 (Ctrl_Dim) |
-| 10 | firmware_ver_lo | 0xE0 (224) |
-| 11 | led_version | 4 |
-| 12 | check_key + fw_hi | 0x01 |
-| 13 | firmware_flag | 0x00 |
+`protocol.parse_service_data` handles the 14-byte form. For a device named `IOTBT*` the parser returns `product_id: 0` (the capability lookup key) and the real value as `advertised_product_id`.
 
-`protocol.parse_service_data` handles this form.
+**The 16-byte and 29-byte "service data" layouts in older notes are the raw AD structure including the 2-byte UUID.** Bleak never delivers those. `parse_service_data` still has a 16-byte branch that expects the manufacturer prefix at byte 1; a 27-byte value would not parse. No capture of a 27-byte value exists. Open item.
 
-### When Both Present (v7+): manufacturer data is state only
+### Manufacturer data: the 25-byte V2 state
 
-- **Device ID**: from service data only
-- **Manufacturer data**: no MAC and no product_id. It is the 25-byte live
-  state array, so reading it as Format B gives nonsense (issue #119: a dimmer
-  at 100% put `0x64` in the Format B product ID bytes, giving product 100).
-- Source: `ZGHBDevice.java` takes `state = bArr7[3:28]` when `bleVersion >= 7`,
-  and `iconFlag` is the last byte when the raw array is 29 bytes or more.
-  Those offsets include the 2-byte company ID. **Bleak strips the company ID,
-  so the state array is `data[1:26]`.**
-- The first state byte is the power marker (`0x23` ON, `0x24` OFF). It is
-  never a real Format B `ble_version`, which is how the two layouts are told apart.
+**[java]** `state = raw[3:28]` when `bleVersion >= 7`. **[asm]** The Dart layer uses the V2 path from `bleVersion >= 6`.
 
-Real capture, same device, light OFF at 100% (Bleak view, 27 bytes):
+| Byte | Field |
+|---|---|
+| 0 | Low byte of the manufacturer code |
+| 1-25 | **State**: the content array of the `EA 81` frame. Byte `1 + c` is `EA 81` frame byte `c + 6`. |
+| 26 | Icon flag (v7+) |
+
+So for these devices the advert carries the whole V2 state: power at byte 1, mode at 2, mode value at 3, speed at 4, colour type at 5, hue and saturation at 6-7, colour value at 8, colour temperature at 9, white brightness at 10, and the family tail after that (LED count at 12-13 for Symphony and curtain products, point count at 20-21 for the E0 01 family). Layout in [08_state_query_response_parsing.md](08_state_query_response_parsing.md).
+
+**[asm]** The app rebuilds a frame from the advert by prepending `EA 81 00 <product hi> <product lo> <ledVersion>` and runs the product's V2 parser.
+
+Reading such an advert as Format B gives nonsense: the state bytes land in the product ID field. Issue #119: a dimmer at 100% produced "product 100". The first state byte is the power marker (`23` or `24`), which is never a real BLE version, and that is how the two layouts are told apart.
+
+Real capture, IOTWF1BB, off, at 100%:
 
 ```
-52 | 24 61 01 50 0F 00 00 00 64 64 00 00 00 ... 00 | 00
-|    |  |  |  |  |  |________| |  |                    iconFlag
-|    |  |  |  |  |    HSV V    |  data[10] dimmer/white brightness % (0x64)
-|    |  |  |  |  |             data[9]  warm white / CCT % (0x64)
-|    |  |  |  |  data[5] channel flag: 0x0F white/dimmer, 0xF0 RGB
-|    |  |  |  data[4] speed
-|    |  |  data[3] sub-mode
-|    |  data[2] mode (0x61 static)
-|    data[1] power
-data[0] chip_id
+52 | 24 61 01 50 0F 00 00 00 64 64 00 ... 00 | 00
+     |  |  |  |  |  |__|  |  |  |
+     |  |  |  |  |  hue   |  |  data[10] white brightness % (0x64)
+     |  |  |  |  |  +sat  |  data[9] colour temperature % (0x64)
+     |  |  |  |  |        data[8] colour value
+     |  |  |  |  data[5] colour type: 0F white, F0 colour
+     |  |  |  data[4] speed
+     |  |  data[3] mode value
+     |  data[2] mode
+     data[1] power
 ```
 
-The layout follows the 25-byte `wifibleLightStandardV2` state (the same shape
-as the `0xEA 0x81` response in `08_state_query_response_parsing.md`). It was
-decoded by the issue reporter from the app source and one capture.
-**Unverified**: which of `data[9]` and `data[10]` carries dimmer brightness
-(both are 0x64 in every capture so far), and the RGB and effect layouts, which
-have no v7 capture yet. The integration decodes only the dimmer case
-(`format: "v7_state"` in `protocol.parse_manufacturer_data`).
+`data[9]` is the colour temperature and `data[10]` the white brightness **[asm]**. This settles an older "unverified" note: the dimmer brightness read from `data[10]` is right.
 
----
+What the integration decodes from this format:
 
-## Telink Mesh Format (Company ID 0x1102)
+| Device | Decoded |
+|---|---|
+| Not named `IOTBT`, with service data (`format: "v7_state"`) | Power, and dimmer brightness from `data[10]` |
+| Named `IOTBT` | Power only |
 
-**Used by**: IOTBT devices, Telink BLE Mesh
+Colour, effect, white and LED count are in the advert but are not decoded yet. Open item.
 
-| Offset | Field | Description |
-|--------|-------|-------------|
-| 0-1 | company_id | 4354 (0x1102) |
-| 2-3 | mesh_uuid | Mesh network ID (little-endian) |
-| 4-7 | reserved | MAC or reserved |
-| 8-9 | product_uuid | Product UUID (little-endian) |
-| **10** | **status** | **Power/brightness: non-zero = ON** |
-| 11-12 | mesh_address | Device mesh address (little-endian) |
+An older branch treats manufacturer data with zero in bytes 8-9 and a power marker in byte 1 as an `IOTBT` device without service data (`format: "iotbt_5axx"`). Since 2.0.1-beta33 that branch does not run when service data is present, because bytes 8-9 of a V2 state are the colour value and colour temperature and are both zero for a light in warm white.
 
----
+## Telink format (company ID `0x1102`)
 
-## Python Parsing
+Some older `IOTBT` devices advertise under Telink's company ID. Two layouts are handled **[java]** / v1 integration:
 
-### Basic ZengGe Parsing (Format B)
+| Layout | Byte | Field |
+|---|---|---|
+| IOTBT custom (byte 1 is `23` or `24`) | 1 | Power |
+| | 2 | Mode: `66` solid colour, `67` effect, `69` music |
+| | 3 | Effect ID |
+| Telink mesh (fallback) | 8 | Status: non-zero is on |
+| | 9-10 | Mesh address, little-endian |
 
-```python
-def parse_zengge_mfr_data(mfr_data: dict[int, bytes]) -> dict | None:
-    """Parse standard ZengGe manufacturer data."""
-    for cid, payload in mfr_data.items():
-        if 23040 <= cid <= 23295 and len(payload) >= 27:
-            ble_version = payload[1]
-            return {
-                "format": "zengge",
-                "sta": payload[0],
-                "ble_version": ble_version,
-                "mac": ":".join(f"{b:02X}" for b in payload[2:8]),
-                "product_id": (payload[8] << 8) | payload[9],
-                "firmware_ver": payload[10],
-                "led_version": payload[11],
-                "power_on": payload[14] == 0x23 if ble_version >= 5 else None,
-            }
-    return None
-```
+Both resolve to product `0x00`. Nothing in the Flutter app covers these layouts, so the layouts rest on the v1 integration and old captures.
 
-### Telink Parsing
+The Telink company ID says nothing about the command set. The command family this integration calls "telink" is the vendor's curtain-light set, see doc 19.
 
-```python
-def parse_telink_mfr_data(mfr_data: dict[int, bytes]) -> dict | None:
-    """Parse Telink BLE Mesh manufacturer data."""
-    for cid, payload in mfr_data.items():
-        if cid == 4354 and len(payload) >= 13:  # 0x1102
-            status = payload[10] & 0xFF
-            return {
-                "format": "telink",
-                "product_id": 0x80,  # IOTBT
-                "mesh_uuid": (payload[3] << 8) | payload[2],
-                "product_uuid": (payload[9] << 8) | payload[8],
-                "status": status,
-                "power_on": status > 0,
-                "mesh_address": (payload[12] << 8) | payload[11],
-            }
-    return None
-```
+## Key points
 
-### Complete Parsing (All Formats)
+1. Product ID: Format B bytes 8-9, or service data bytes 8-9. Big-endian.
+2. With service data present, manufacturer data is state only.
+3. Power: `23` on, `24` off.
+4. The first byte of either value is a manufacturer code byte. Do not use that byte to identify a device.
+5. An advert without manufacturer or service data in its raw packet carries no state of its own.
 
-```python
-def parse_advertisement(
-    mfr_data: dict[int, bytes],
-    service_data: dict[str, bytes]
-) -> dict | None:
-    """Parse LEDnetWF advertisement - all formats."""
+## Open items
 
-    # Check for service data (BLE v7+)
-    sd = None
-    for uuid_str, data in service_data.items():
-        if "ffff" in uuid_str.lower() and len(data) >= 16:
-            sd = data
-            break
-
-    # Check manufacturer data
-    md = None
-    for cid, data in mfr_data.items():
-        if 23040 <= cid <= 23295:  # ZengGe
-            md = data
-            break
-        if cid == 4354:  # Telink
-            return parse_telink_mfr_data(mfr_data)
-
-    if md is None and sd is None:
-        return None
-
-    # Parse based on what's available
-    if sd is not None and md is not None:
-        # BLE v7+: ID from service data. Manufacturer data is the 25-byte
-        # state array (data[1:26] in Bleak terms), power marker at data[1]
-        ble_version = sd[3]
-        product_id = (sd[10] << 8) | sd[11]
-        if ble_version >= 7 and len(md) >= 26:
-            power_byte = md[1]
-        else:
-            power_byte = md[14] if len(md) > 14 else None
-    elif sd is not None:
-        # Service data only
-        ble_version = sd[3]
-        product_id = (sd[10] << 8) | sd[11]
-        power_byte = sd[16] if len(sd) >= 29 else None
-    else:
-        # Manufacturer data only
-        ble_version = md[1]
-        product_id = (md[8] << 8) | md[9]
-        power_byte = md[14] if ble_version >= 5 and len(md) > 14 else None
-
-    power_on = None
-    if power_byte == 0x23:
-        power_on = True
-    elif power_byte == 0x24:
-        power_on = False
-
-    return {
-        "format": "zengge",
-        "product_id": product_id,
-        "ble_version": ble_version,
-        "power_on": power_on,
-        "has_service_data": sd is not None,
-    }
-```
-
----
-
-## Home Assistant / bleak Integration
-
-```python
-from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
-
-def parse_discovery(info: BluetoothServiceInfoBleak) -> dict | None:
-    """Parse BLE discovery for LEDnetWF device."""
-    # Service data: dict[uuid_string, bytes]
-    service_data = info.service_data
-
-    # Manufacturer data: dict[company_id: int, bytes]
-    mfr_data = info.manufacturer_data
-
-    return parse_advertisement(mfr_data, service_data)
-```
-
----
-
-## Key Points
-
-1. **Company ID identifies format**: 0x5A** = ZengGe, 0x1102 = Telink
-2. **BLE v7+ uses service data**: Device ID in service data; manufacturer data is the state array only (`data[1:26]`, power at `data[1]`)
-3. **Power state**: 0x23 = ON, 0x24 = OFF (ZengGe); non-zero = ON (Telink)
-4. **Product ID is big-endian**: `(byte[8] << 8) | byte[9]`
-
----
-
-## Source Files
-
-| File | Purpose |
-|------|---------|
-| `ZGHBDevice.java` | ZengGe advertisement parsing |
-| `com/telink/bluetooth/light/c.java` | Telink format parsing |
-| `Service.java` | Service UUID definitions |
+- Decode the full V2 state from adverts for BLE v6+ devices.
+- 27-byte service data, and manufacturer data under `0x5Bxx` / `0x5Cxx`.
+- The high bits of the firmware version in the 14-byte service data.
+- SIMPLE effect speed and brightness on the advert path.
+- Advert sensitivities of 1-31 are rescaled by 100/31 in Sound Reactive mode. Nothing in the app supports that scale.

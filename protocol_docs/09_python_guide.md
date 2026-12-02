@@ -1,5 +1,7 @@
 # PYTHON IMPLEMENTATION GUIDE
 
+> **Read this first.** This is a minimal example for an older SIMPLE controller, written in December 2025. The example is a starting point for experiments, not a description of the integration. Commands differ by device: see [05_basic_commands.md](05_basic_commands.md), [06_effect_commands.md](06_effect_commands.md) and, for `IOTBT` devices, [19_iotbt_families_and_routing.md](19_iotbt_families_and_routing.md). The `47` brightness command in the example is not sent by the integration.
+
 ## Complete Example
 
 ```python
@@ -84,7 +86,7 @@ class LEDController:
         await self.send(cmd)
 
     async def query_state(self) -> dict:
-        cmd = bytes([0x81, 0x8A, 0x8B, 0x40])
+        cmd = bytes([0x81, 0x8A, 0x8B, 0x96])
         response = await self.send(cmd, expect_response=True)
 
         if response and len(response) >= 14 and response[0] == 0x81:

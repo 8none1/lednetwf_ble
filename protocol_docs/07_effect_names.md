@@ -1,11 +1,136 @@
-# Symphony Effect Names Reference
+# Effect Names Reference
 
-This document provides a complete listing of effect names extracted from the Zengge Android app
-resources (`com.zengge.blev2.apk` v1.5.0). These names correspond to the effect IDs used in
-Symphony Mode commands.
+**Updated**: 2 December 2026
 
-**Source**: Extracted from Android APK `res/values/strings.xml` using `apktool`. All effect names
-are from the official Zengge app strings, not reverse-engineered guesses.
+This document lists the effect names Home Assistant shows for each device type, and, further down, the Symphony effect names from the old Zengge Android app.
+
+The tables in the first part are generated from `const.py` and `protocol.py`. Automations refer to effects by name, so existing names are never changed.
+
+## Effect lists by device type
+
+| Effect type | Effects in Home Assistant | Source of the names |
+|---|---|---|
+| `SIMPLE` | 20 named effects, IDs 37-56 (plus "Sound Reactive" and "Candle Mode" on products that have them) | Old Zengge app. List in [06_effect_commands.md](06_effect_commands.md). |
+| `SYMPHONY` controllers (0xA1-0xAD) | "Solid Color" and "Static Effect 2" to "Static Effect 10", then "Effect 1" to "Effect 100" | Numbered. The app's Function Mode effects have no names. |
+| `SYMPHONY` strips (0x56, 0x80) | "Static Effect 2" to "Static Effect 10", "Effect 1" to "Effect 99", "Sound Reactive 1" to "Sound Reactive 15", "Cycle Modes" | Numbered |
+| `ADDRESSABLE_0x53` ring lights | 113 named effects and "Cycle Through All Modes" | v1 integration (`const.ADDRESSABLE_0x53_EFFECTS`) |
+| `IOTBT` curtain-light set and v3 | "Effect 1" to "Effect 12" (to "Effect 17" on product 194), and 8 music modes "Music 1, 2, 3, 4, 7, 8, 12, 13" | Numbered |
+| `IOTBT_SEGMENT` | **77 scenes and 26 music modes** | Vendor app, see below |
+| `IOTBT_E0` string lights | **82 scenes and 9 music modes**, fewer on products 224, 231, 232 and 253 | Vendor apps, see below |
+
+The Symphony Scene (1-44) and Build (1-300) names in the second part of this document are **not** used by the integration: Symphony controllers are sent `42` Function Mode effects, which are numbered 1-100.
+
+## IOTBT segment family: 77 scenes (`E1 01`)
+
+`const.IOTBT_SEGMENT_EFFECTS`. IDs 1-46 were captured from the Surplife app (issues #83, #139). IDs 47-77 come from the vendor app's preset table and have not been captured from a device. The ID is the position in the list, not a byte on the wire. Names are the app's, in title case without apostrophes.
+
+| ID | Name | ID | Name | ID | Name |
+|---|---|---|---|---|---|
+| 1 | Game | 27 | Halloween 1 | 53 | Sunshine |
+| 2 | Party | 28 | Halloween 2 | 54 | Starlit Sky |
+| 3 | Trend | 29 | Valentines Day | 55 | Turkey Party |
+| 4 | Sports | 30 | Thanksgiving | 56 | Pitchfork Music 1 |
+| 5 | Holiday | 31 | Mothers Day | 57 | Pitchfork Music 2 |
+| 6 | Dating | 32 | Forest Day | 58 | St Patricks Day |
+| 7 | Meditation | 33 | Fathers Day | 59 | Pancake Day |
+| 8 | Work | 34 | New Year | 60 | Carnival |
+| 9 | Birthday | 35 | Childrens Day | 61 | Pumpkin Festival |
+| 10 | Dinner | 36 | Easter | 62 | Puppet Festival |
+| 11 | Iceland Blue | 37 | Summer Idyll | 63 | Easter Eggs |
+| 12 | Glacier Express | 38 | Sea Dream | 64 | Candy Cane |
+| 13 | Firefly Night | 39 | Love And Dreams | 65 | Carnival Day |
+| 14 | Green Grass | 40 | Spring Fishing | 66 | The Spring Festival |
+| 15 | Northern Lights | 41 | Neon World | 67 | Go Home |
+| 16 | Dream Meteor | 42 | Dreamland | 68 | Inverted Image |
+| 17 | Early Spring | 43 | Summer Wind | 69 | City Noise |
+| 18 | Late Autumn | 44 | Planet Journey | 70 | Coffee Time |
+| 19 | Midnight City | 45 | Warning | 71 | Tipsy |
+| 20 | Volcanic Eruption | 46 | Color Collision | 72 | Secret Corner |
+| 21 | Starry Night Sky | 47 | Coffee Around | 73 | Fireworks On Earth |
+| 22 | Lightning And Thunder | 48 | Alice In Wonderland | 74 | Visual Feast |
+| 23 | Meteor Shower | 49 | Disneyland | 75 | Wall Lamp |
+| 24 | Dream Fireworks | 50 | Star Of Ocean | 76 | Market |
+| 25 | Christmas 1 | 51 | Lighting Ceremony | 77 | Graffiti Wall |
+| 26 | Christmas 2 | 52 | Angel |  |  |
+
+## IOTBT segment family: 26 music modes (`E1 05`)
+
+`const.IOTBT_SEGMENT_MUSIC_EFFECTS`. The number is the wire value of the music type. The eight modes that existed before 2.0.1-beta33 keep their plain "Music N" names. Only those eight have been seen on a device.
+
+| ID | Name | ID | Name | ID | Name |
+|---|---|---|---|---|---|
+| 1 | Music 1 | 10 | Music 10 (Drums) | 19 | Music 19 (Colorful Flashes) |
+| 2 | Music 2 | 11 | Music 11 (Flicker) | 20 | Music 20 (Static Colorful Strobe) |
+| 3 | Music 3 | 12 | Music 12 | 21 | Music 21 (Colorful Twinkling Stars) |
+| 4 | Music 4 | 13 | Music 13 | 22 | Music 22 (Flowing Color Strobe) |
+| 5 | Music 5 (Star Burst) | 14 | Music 14 (Change Color) | 23 | Music 23 (Flowing Between) |
+| 6 | Music 6 (Stroboscopic) | 15 | Music 15 (Meteor Fireworks) | 24 | Music 24 (Single Color Flashes) |
+| 7 | Music 7 | 16 | Music 16 (Gradient Meteor Fireworks) | 25 | Music 25 (Flowing Color Strobe Fixed) |
+| 8 | Music 8 | 17 | Music 17 (Bridge Fireworks) | 26 | Music 26 (Colorful Twinkling Stars Fixed) |
+| 9 | Music 9 (Brightness Change) | 18 | Music 18 (Monkey Fireworks) |  |  |
+
+The curtain-light set and v3 families are offered modes 1, 2, 3, 4, 7, 8, 12 and 13 only, as "Music N".
+
+## IOTBT E0 01 string lights: 82 scenes (`E1 21`)
+
+`const.IOTBT_E0_EFFECTS`. IDs 1-42 are the Aurelux app's list, captured on product 197 (issue #126). IDs 43-82 are the scenes the Dazzle Bright app has on top of those, built from that app's scene data and not captured from a device.
+
+| ID | Name | ID | Name | ID | Name |
+|---|---|---|---|---|---|
+| 1 | Christmas 1 | 29 | Journey to the Planet | 57 | Trend |
+| 2 | Christmas 2 | 30 | Dynamic Rhythm | 58 | Holiday |
+| 3 | Christmas 3 | 31 | Champagne Party | 59 | Bonfire Party |
+| 4 | Halloween 1 | 32 | Movie Night | 60 | Neon world |
+| 5 | Halloween 2 | 33 | Astral Summit | 61 | Candlelight Dinner |
+| 6 | Halloween 3 | 34 | Star Shining | 62 | Confession Surprise |
+| 7 | Valentine's Day | 35 | Meteoric Crest | 63 | Dating |
+| 8 | Thanksgiving | 36 | Dynamic Flow Line | 64 | Wedding Vow |
+| 9 | Mother's Day | 37 | Science | 65 | Music Box Beats |
+| 10 | Father's Day | 38 | Midnight City | 66 | Rose Petal |
+| 11 | Forest Day | 39 | Advertising | 67 | Garden Picnic |
+| 12 | New Year | 40 | Fireworks Festival | 68 | Night Lamp |
+| 13 | Children's Day | 41 | Rainbow Water | 69 | Sunlight |
+| 14 | Easter | 42 | Quality Stroke | 70 | Cozy |
+| 15 | Birthday | 43 | Late autumn | 71 | Sports |
+| 16 | St. Patrick's Day | 44 | Sea Wave | 72 | Work |
+| 17 | Pumpkin Festival | 45 | Iceland Blue | 73 | Dinner |
+| 18 | Puppet Festival | 46 | Glacier Express | 74 | Patio |
+| 19 | Easter Eggs | 47 | Night of fireflies | 75 | Night View |
+| 20 | Candy Cane | 48 | Green Meadow | 76 | Cloakroom |
+| 21 | Carnival | 49 | Northern Lights | 77 | Rest |
+| 22 | Lemon Festival | 50 | Fantasy Meteor | 78 | Read |
+| 23 | Beer Festival | 51 | Early spring | 79 | Outdoor Lighting |
+| 24 | Midsummer Festival | 52 | Volcanic Eruption | 80 | Childlike |
+| 25 | Meteor Shower | 53 | Starry night sky | 81 | Camping |
+| 26 | Fantasy Fireworks | 54 | Thunder and lightning | 82 | Meditation |
+| 27 | Summer Wind | 55 | Game |  |  |
+| 28 | Moonlight | 56 | Party |  |  |
+
+Per-product lists (`protocol.iotbt_e0_hidden_scenes`):
+
+| Product | Scenes shown | Hidden IDs | Reason |
+|---|---|---|---|
+| 253 (tree star) | 55 | 2, 6, 7, 8, 9, 10, 12, 16, 18, 23, 29, 32, 37, 38, 40, 48, 53, 55, 56, 58, 59, 67, 69, 71, 73, 77, 80 | The star has no animation engine above `0x16` (issue #130) |
+| 224 | 79 | 15, 54, 76 | The app drops engines 1, 3, 7 and 16 for this product |
+| 231, 232 | 73 | 16, 17, 18, 19, 20, 21, 22, 23, 24 | These products have their own scene table in the app. The table has no entry for the Aurelux-only scenes. The 73 names shown are sent with that table's payloads. |
+| all others | 82 | none | |
+
+## IOTBT E0 01 string lights: 9 music modes (`EC 03`)
+
+`const.IOTBT_E0_MUSIC_EFFECTS`. Not offered to products 87, 88, 100 and 195, which use a different music command in the app. Not yet confirmed on a device.
+
+| ID | Name | ID | Name | ID | Name |
+|---|---|---|---|---|---|
+| 1 | Music: Sync Breath | 4 | Music: Jump | 7 | Music: Columnar Rhythm |
+| 2 | Music: Async Breath | 5 | Music: Strobe | 8 | Music: Water |
+| 3 | Music: Gradient | 6 | Music: Background Flicker | 9 | Music: Spectrum |
+
+---
+
+# Symphony effect names from the old Zengge app
+
+The rest of this document lists effect names extracted from the Zengge Android app
+resources (`com.zengge.blev2.apk` v1.5.0, `res/values/strings.xml`). The integration does not use these names today. The Flutter apps (Surplife, Dazzle Bright) carry no numbered list or names for these effects, so the lists cannot be checked against the newer apps.
 
 ## Effect Types Overview
 

@@ -42,8 +42,23 @@ Single-segment packet (most common):
 | 2-3 | Frag Control | 0x8000 = single complete segment |
 | 4-5 | Total Length | Total payload length (big-endian) |
 | 6 | Payload Length | Length of payload + 1 (for cmdId) |
-| 7 | cmdId | 10=expects response, 11=no response |
+| 7 | cmdId | 10 (`0x0A`) or 11 (`0x0B`). Which one a device needs depends on the family, see below. |
 | 8+ | Payload | Actual LED command data |
+
+### The cmdId byte
+
+Older notes described `0x0A` as "expects a response" and `0x0B` as "no response". What is known:
+
+- In the vendor app the byte is the `opcode` of the command's template, with a default of 10 (`0x0A`). Only `bright_value_v2` sets 11 (blutter asm, `command_generated.dart:2941-2990`, and `ble_dp_cmd.json`).
+- Captures of the IOTBT segment family show `0x0B` on every state-changing write and `0x0A` on the state query (issues #83, #97). On an IOTBT4B0 an `E1 01` scene sent with `0x0A` did nothing.
+- Captures of the IOTBT curtain-light set, the E0 01 family and the v3 family show `0x0A` on every write.
+- The integration sends `0x0B` for most writes to non-IOTBT devices and `0x0A` for queries.
+
+Take the byte from a capture of the device in question. If a device ignores a write, sending the same payload with the other value is the first thing to try.
+
+### Longer frames
+
+The app's header has a two-byte length when the device BLE version is 8 or above, and the app splits long payloads across several writes by MTU. The integration always sends the 8-byte version-0 header in one write. This has not caused a known fault. The longest commands are `E1 03` with 20 entries (87 bytes) and `E1 21` with 8 colours (56 bytes).
 
 ### Header Byte Structure
 
@@ -130,12 +145,12 @@ def encode_transport_v0(cmd_bytes: bytes, seq: int, expect_response: bool) -> by
 
 ### Example
 
-Command `[0x81, 0x8A, 0x8B, 0x40]` (state query) with seq=1, expect_response=True:
+Command `[0x81, 0x8A, 0x8B, 0x96]` (state query) with seq=1, expect_response=True:
 
 ```
-Transport: 00 01 80 00 00 04 05 0A 81 8A 8B 40
+Transport: 00 01 80 00 00 04 05 0A 81 8A 8B 96
            │  │  │     │     │  │  └─────────── Payload
-           │  │  │     │     │  └───────────── cmdId=10 (expects response)
+           │  │  │     │     │  └───────────── cmdId=10 (0x0A)
            │  │  │     │     └─────────────── payload_len+1 = 5
            │  │  │     └───────────────────── total_len = 4
            │  │  └─────────────────────────── frag_ctrl = 0x8000

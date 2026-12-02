@@ -4,48 +4,36 @@ This document covers device-specific quirks and variations not covered in the ma
 
 ---
 
-## LED Curtain Lights (Product IDs 172, 173)
+## LED Curtain Lights (Product IDs 172, 173 and the curtain launcher group)
 
-**Protocol**: Same as Symphony devices (hc3 category)
+Curtain lights are matrix devices. In the vendor app the curtain launcher covers products 97, 111, 112, 113, 117, 123, 136, 137, 138, 172, 173, 179, 194, 199, 230, 234, 235, 236 and a number of launcher-only IDs. The database protocol is `curtainLightE2`.
 
-These are matrix/panel LED devices that display effects in a 2D grid pattern.
+**The command set depends on how the device is named and on the product**, not on the "curtain" label:
 
-### Identification
+| Device | Commands | Evidence |
+|---|---|---|
+| Named `LEDnetWF...`, product 172 or 173 | Symphony controller commands: `3B` power and colour, `42` effects | `PRODUCT_CAPABILITIES`. Not confirmed on a curtain. |
+| Named `IOTBT...`, product 194 (IOTBT812, IOTBT925) | Curtain-light set: `71` power, `E2 0B` colour, `E0 02` effects 1-17 | Capture `pcap/surplife.pcapng` |
+| Named `IOTBT...`, product 173 (IOTBT6BA) | Segment family: `E1 03` colour, `E1 01` scenes | Capture, issue #83 |
 
-| Product ID | Type | Protocol |
-|------------|------|----------|
-| 172 (0xAC) | symphony_curtain | curtainLightE2 |
-| 173 (0xAD) | symphony_curtain | curtainLightE2 |
+See [19_iotbt_families_and_routing.md](19_iotbt_families_and_routing.md). Other curtain-launcher products named `IOTBT` fall back to the `flags2` heuristic, and the **IOTBT protocol** option is the fix when the heuristic is wrong.
+
+An earlier version of this section said curtain lights use `38` effects with inverted speed and the Symphony Scene / Build effect names. Neither is what the integration sends.
 
 ### Supported Matrix Sizes
 
 | Dimensions | LEDs | Dimensions | LEDs |
 |------------|------|------------|------|
-| 13 × 10 | 130 | 20 × 20 | 400 |
-| 15 × 17 | 255 | 20 × 28 | 560 |
-| 15 × 19 | 285 | 24 × 22 | 528 |
-| 15 × 24 | 360 | 30 × 15 | 450 |
-| 18 × 12 | 216 | 30 × 30 | 900 |
-| 20 × 13 | 260 | | |
+| 13 x 10 | 130 | 20 x 20 | 400 |
+| 15 x 17 | 255 | 20 x 28 | 560 |
+| 15 x 19 | 285 | 24 x 22 | 528 |
+| 15 x 24 | 360 | 30 x 15 | 450 |
+| 18 x 12 | 216 | 30 x 30 | 900 |
+| 20 x 13 | 260 | | |
 
-### Commands
+### Not supported
 
-Use standard Symphony commands:
-- **Power**: 0x3B with 0x23/0x24
-- **Color**: 0x3B with mode 0xA1 (HSV)
-- **Effects**: 0x38 (5-byte with checksum, 1-31 inverted speed)
-- **State**: 0x81 query
-
-### Effects
-
-Same effects as Symphony devices (Scene 1-44, Build 1-300). Effects render on 2D matrix instead of linear strip.
-
-### NOT Supported (in this integration)
-
-- Text display
-- Image gallery
-- DIY animations
-- Multi-panel splicing
+Text display, image gallery, DIY animations, multi-panel splicing, and the app's curtain music modes (`E2` family, 14 modes).
 
 ---
 
@@ -62,9 +50,9 @@ See [06_effect_commands.md](06_effect_commands.md) Format A.
 See [06_effect_commands.md](06_effect_commands.md) Format E.
 
 **Key differences**:
-- Use 0x61 command for effects (not 0x38)
-- Speed is 1-31 inverted (same as Symphony)
-- Only 20 simple effects (IDs 37-56)
+- Use the `61` command for effects, or `38` / `E0 02` on newer firmware
+- Speed is inverted 1-31 for `61` and `38`
+- 20 simple effects (IDs 37-56)
 
 ---
 
@@ -78,9 +66,7 @@ See [06_effect_commands.md](06_effect_commands.md) Format D.
 
 ## CCT-Only Devices (0x52, 0x09, 0x1C)
 
-No effect support. Use:
-- 0x35 command for CCT control
-- 0x3B with mode 0xB1 for Symphony-style CCT
+No effect support. The integration sends `3B B1` to all of them. The app's template for products 9, 28 and 55 is `35 B1 <cct> <bright> 00 00 00 01 cks`, see the open items in [05_basic_commands.md](05_basic_commands.md).
 
 ---
 
@@ -90,19 +76,20 @@ No effect support. Use:
 - 0xA1-0xA9 (161-169): Mini RGB Symphony controllers
 - 0xAA-0xAB (170-171): Symphony strips
 - 0xAC-0xAD (172-173): LED curtain lights
-- 0x08 (8): Mini RGB with mic
 
 ### Standard RGB
+- 0x08 (8), 0x3C (60): Mini RGB with microphone (not a Symphony device)
 - 0x33 (51): Mini RGB
 - 0x06 (6): Mini RGBW
 - 0x04 (4): RGBW UFO
 - 0x44 (68): RGBW Bulb
 
 ### Addressable Strips
-- 0x1D (29): Fill Light / Ring Light
-- 0x54, 0x55: LED strips
-- 0x56, 0x80: Music strips
-- 0x5B: Strip controller
+- 0x1D (29), 0x53 (83): Fill Light / Ring Light
+- 0x56 (86), 0x80 (128): Music strips. Product 0x80 is a strip controller and has nothing to do with `IOTBT` devices.
+
+### Other
+- 0x54 (84): RGBW downlight, 0x5B (91): strip controller. Both use SIMPLE effects sent with `38`, and have candle mode. The app's database lists 0x5B as a `symphonyE1` product with IC settings, which conflicts with this. No 0x5B capture exists.
 
 ### CCT / Dimmer
 - 0x52 (82): CCT Bulb
@@ -118,8 +105,10 @@ No effect support. Use:
 
 ## IOTBT E0 01 string lights (products 0xC5, 0x64, 0xFD; issues #126, #130)
 
+Command layouts and field names for this family are in [19_iotbt_families_and_routing.md](19_iotbt_families_and_routing.md) and [20_scene_and_music_commands.md](20_scene_and_music_commands.md). This section keeps the device notes and test reports.
+
 Minetom IR + Bluetooth Christmas String Lights (`IOTBT6E0`, Aurelux app). Advertises
-service data `5B 07 <mac> 00 C5 42 08 01 2A` (status byte 0x5B, flags2 0x2A, so the
+service data `5B 07 <mac> 00 C5 42 08 01 2A` (first byte 0x5B, flags2 0x2A, so the
 flags2 segment heuristic would wrongly pick the segment command set; the product ID
 takes precedence). Product 197 is not in the vendor `ble_devices.json`.
 
@@ -130,7 +119,7 @@ the product ID alone holds across both firmwares.
 
 Product 100 (0x64), Christmas string lights sold with the Surplife app, uses the same
 commands. It advertises service data `5B 07 <mac> 00 64 26 05 01 05` (flags2 0x05, so
-the heuristic would pick Telink, where only power works). Confirmed by writing the
+the heuristic would pick the curtain-light set, where only power works). Confirmed by writing the
 payloads below directly and reading the state back with `EA 81 8A 8B`. The JSON reply's
 payload was `EA 81 00 00 64 05 <23 on | 24 off> <71 scene | A3 solid> <fx> <speed> 00
 <hue/2> <sat> <V> ...`, with the fx and speed bytes matching the scene just sent.
@@ -155,15 +144,15 @@ Transport is the standard wrapper with cmd_family 0x0A. Payloads (after the 8-by
 | Action | Payload |
 |---|---|
 | Power | `E0 01 00 23` (on) / `E0 01 00 24` (off) + 10 zero bytes |
-| Solid colour | `E0 01 00 C1 <hue/2> <sat or hue bit 0 << 7> <V> <CT> <W> 00 00 14 00 00` |
+| Solid colour | `E0 01 00 C1 <hs_hi> <hs_lo> <V> <cct> <cctV> 00 00 14 00 00` (packed hue and saturation; `00 00 14` is the fade field) |
 | Multi-colour static | `EC 07 00 <bright 01-64> <count> <count x 5-byte colour>` (not implemented; state then reports mode 0x24) |
-| Scene | `E1 21 00 <bright> <fx> <dir> <opt1> <opt2> <speed> 00 <5-byte bg> <count> <count x 5-byte colour>` |
+| Scene | `E1 21 00 <bright> <type> <otherMode> <direction> <density> <speed> <rotate> <5-byte bg> <count> <count x 5-byte colour>` |
 | Music mode (device mic) | `EC 03 <micOpen> <bright> <mode 01-09> <afterglow> <sensitivity> <count> <count x 5-byte colour>` (from the app, not captured) |
 
 **Scenes 43-82 and the vendor app's field names.** The Dazzle Bright app (a Surplife
 white label) builds `E1 21` in `buildCustomModeHEXCommand` as
 `E1 21 <preview> <bright> <type> <otherMode> <direction> <density> <speed> <rotate> <bg> <n> <colours>`,
-so the capture's dir/opt1/opt2 are otherMode/direction/density. Its 73-scene
+so the bytes first noted from the capture as dir/opt1/opt2 are otherMode/direction/density. Its 73-scene
 `SymphonyControl.tabList` shares 33 scenes with the 42 captured ones: 31 come out byte
 for byte identical, and Astral Summit and Meteoric Crest differ only in otherMode
 (capture `00`, app `02`; the captured value is kept). The other 40 app scenes are IDs
@@ -195,13 +184,15 @@ the captures all have `0x50`), so moving the slider resends the scene at the new
 The speed byte position is confirmed: a tester on product 197 (firmware 43)
 sent `E1 21` frames with different speed values, the state reply echoed each one, and
 `0xC8` (above the app's maximum of `0x64`) was accepted and visibly faster. The
-dir/opt1/opt2 bytes are still unconfirmed.
+otherMode, direction and density bytes are named from the app and have not been varied on a device.
 
-State notifications arrive as JSON-wrapped `EA 81` frames. The integration does not
-parse them for this family yet, so IR remote and app changes are not reflected in Home
-Assistant. Observed layout:
+State notifications arrive as JSON-wrapped `EA 81` frames. The integration reads power
+and the product ID from them and nothing else for this family yet, so colour and scene
+changes made with the IR remote or the app are not reflected in Home Assistant. Observed layout
+(full layout, including the point count and shape bitmask in the tail, in
+[08_state_query_response_parsing.md](08_state_query_response_parsing.md)):
 
-`EA 81 00 00 <product> <fw> <23 on | 24 off> <mode> <fx> <speed> 00 <hue/2> <sat> <V> ...`
+`EA 81 00 <product hi> <product lo> <version> <23 on | 24 off> <mode> <type> <speed> 00 <hs_hi> <hs_lo> <V> ...`
 
 | Product | Mode byte, solid colour | Mode byte, scene |
 |---|---|---|

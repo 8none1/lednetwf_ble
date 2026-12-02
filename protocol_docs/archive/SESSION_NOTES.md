@@ -1,3 +1,5 @@
+> **Archived.** Session notes from 7 December 2025. Wrong in several places: IOTBT is not "0x80" and does not use Telink mesh opcodes, the `B0 B1 B2 B3` transport header is not used over BLE, Symphony controllers are sent `42` effects with a percentage speed, and the links below point at the parent folder. Current documents: `../INDEX.md`.
+
 # Session Notes - AI Assistant Role & Mission
 
 ## Project Context
@@ -46,7 +48,7 @@ Help develop the integration by analyzing and documenting the Android app's BLE 
 ### Key Findings This Session
 
 1. **Effect command formats vary by device** - Five different formats discovered
-   - See [06_effect_commands.md](06_effect_commands.md) for complete reference
+   - See [06_effect_commands.md](../06_effect_commands.md) for complete reference
 
 2. **0x53 devices use 4-byte effect command with NO checksum**
    - Format: `[0x38, effect_id, speed, brightness]`
@@ -59,7 +61,7 @@ Help develop the integration by analyzing and documenting the Android app's BLE 
 4. **JSON-wrapped notifications**
    - Some devices wrap responses in JSON
    - Detection must be payload-based, not type-bit-based
-   - See [04_connection_transport.md](04_connection_transport.md)
+   - See [04_connection_transport.md](../04_connection_transport.md)
 
 5. **IOTBT (0x80) protocol fully researched**
    - Uses Telink BLE Mesh opcodes (0xE0-0xEA range)
@@ -67,7 +69,7 @@ Help develop the integration by analyzing and documenting the Android app's BLE 
    - Firmware < 11: Uses legacy 0x81 query
    - Firmware >= 11: Uses 0xEA 0x81 query with special transport
    - Response magic header: `{0xEA, 0x81}`
-   - See [17_device_configuration.md](17_device_configuration.md)
+   - See [17_device_configuration.md](../17_device_configuration.md)
 
 ### Known Issues
 

@@ -1,37 +1,56 @@
 # Effect Commands by Device Type
 
-**Last Updated**: 5 December 2025  
-**Status**: Consolidated from multiple investigation documents  
-**Purpose**: Authoritative guide for effect command implementation
+**Updated**: 2 December 2026
+
+Effect commands differ by device type. The first two sections below describe what the integration sends today and are the authority. The per-format sections further down date from December 2025: their byte layouts and Python examples are still useful, and where a statement there disagrees with the tables here, the tables here are right.
+
+The `IOTBT` families (`E0 02`, `E1 01`, `E1 21`, `E1 05`, `EC 03`) are in [19_iotbt_families_and_routing.md](19_iotbt_families_and_routing.md) and [20_scene_and_music_commands.md](20_scene_and_music_commands.md). Effect names are in [07_effect_names.md](07_effect_names.md).
+
+**Rules:**
+1. Pick the format from the product ID, never from the first advert byte.
+2. A brightness of 0 in an effect command turns many devices off. Send at least 1.
+3. The speed scale depends on the command, see "Speed scales".
 
 ---
 
-## Overview
+## Quick Reference: what the integration sends
 
-Effect commands vary significantly by device type. Using the wrong format will cause devices to turn off, show incorrect brightness, or behave unpredictably.
+| Effect type (`const.EffectType`) | Products | Command | Speed byte | Effects offered |
+|---|---|---|---|---|
+| `SIMPLE` | Non-addressable RGB / RGBW / RGBCW controllers and bulbs (0x04, 0x06, 0x07, 0x0E, 0x10, 0x1A, 0x1B, 0x1E, 0x20, 0x25, 0x26, 0x27 below BLE v5, 0x29, 0x35, 0x3B, 0x44, 0x48) | `61 <id> <speed> 0F cks`, or `38 <id> <speed> <bright> cks`, or `E0 02 00 <id> <speed> <bright>`, chosen from `ble_devices.json` by firmware | Inverted 1-31 for `61` and `38`. Percent for `E0 02`. | 20 (IDs 37-56) |
+| `SIMPLE` with `uses_0x38_effects` | 0x08, 0x3C, 0x33, 0x54, 0x5B, and 0x27 on BLE v5+ | `38 <id> <speed> <bright> cks` | Inverted 1-31 | 20 (IDs 37-56), plus Sound Reactive and Candle Mode where the product has them |
+| `SYMPHONY` with `has_ic_config` | 0xA1-0xA4, 0xA6, 0xA7, 0xA9, 0xAA-0xAD (when not named `IOTBT`) | `42 <id> <speed> <bright> cks` for effects 1-100. `41 ...` for the 10 settled effects with foreground and background colour ([doc 15](15_static_effects_with_bg_color.md)). | Percent 0-100 | 10 settled + 100 numbered |
+| `SYMPHONY` with `has_bg_color` only | 0x56, 0x80 | `42 <id> <speed> <bright> cks`, `41 ...` for static effects 2-10 | Percent 0-100 | 9 static + 99 numbered + "Cycle Modes". The 15 "Sound Reactive N" entries are listed but have no command yet. |
+| `SYMPHONY`, neither flag | 0xD1 | `38 <id> <speed> <bright> cks` | Inverted 1-31 (see the note below) | 100 numbered |
+| `ADDRESSABLE_0x53` | 0x1D, 0x53 (ring light, fill light) | `38 <id> <speed> <bright>`, 4 bytes, **no checksum** | Percent 0-100 | 113 named + "Cycle Through All Modes" |
+| `IOTBT` | `IOTBT` curtain-light set and v3 | `E0 02 00 <id> <speed> <bright>`; `E1 05` for music | Percent 1-100 | 12 (17 on product 194) + 8 music |
+| `IOTBT_SEGMENT` | `IOTBT` segment family | `E1 01`; `E1 05` for music | Percent 1-100 | 77 scenes + 26 music |
+| `IOTBT_E0` | `IOTBT` E0 01 string lights | `E1 21`; `EC 03` for music | Percent 1-100 | 82 scenes + 9 music (fewer on some products) |
 
-**Critical Rules:**
-1. **Use Product ID (bytes 8-9) for device detection** - NOT sta_byte (sta_byte is device status)
-2. **Different devices use different command formats** - 4-byte vs 5-byte, with/without checksum
-3. **Speed encoding varies** - Some devices use direct values, others invert them
-4. **Brightness=0 powers OFF the device** - Always use minimum of 1, not 0
+Notes:
 
----
+- `protocol.py` defines `build_effect_command_0x38` twice. The second definition (inverted speed, for SIMPLE effects) replaces the first (direct 1-31 speed, IDs limited to 1-44), so the 0xD1 fallback gets inverted speed. Product 0xD1 is not in the app's JSON, so which scale that product wants is unknown.
+- The app's JSON gives product 0x54 only `scene_data` (`61`, no brightness). The integration sends `38` with brightness, which a user confirmed working.
+- Products 0x10 and 0x1A declare effect IDs 1-100 for `scene_data_v2` in the JSON. The integration offers 37-56.
+- Product 0xA1 is sent `42` effects. The app's template for 0xA1 is `61 <model_hi> <model_lo> <speed> 0F` with effect numbers 100-400. Open item, see [05_basic_commands.md](05_basic_commands.md).
 
-## Quick Reference Table
+## Speed scales
 
-| Product ID | Device Type | Command | Format | Bytes | Checksum | Speed Range | Speed Encoding | Effects |
-|------------|-------------|---------|--------|-------|----------|-------------|----------------|---------|
-| **0x1D (29)** | **FillLight/Ring Light** | **0x38** | `[0x38, effect, speed, bright]` | **4** | **NO** | 0-100 | Direct | 1-113 |
-| 0x54, 0x55, 0x62 | Addressable Strip | 0x38 | `[0x38, effect, speed, bright, chk]` | 5 | YES | 0-100 | Direct | 1-44 |
-| 0x56, 0x80 | Music Strip | 0x42 | `[0x42, effect, speed, bright, chk]` | 5 | YES | 0-100 | Direct | 1-99 |
-| 0x5B | Strip Controller | 0x38 | `[0x38, effect, speed, bright, chk]` | 5 | YES | 0-100 | Direct | 1-44 |
-| **0xA1-0xA9** | **Symphony Devices** | **0x42** | `[0x42, effect, speed, bright, chk]` | **5** | **YES** | **0-100** | **Direct** | **1-100** |
-| **0xAA, 0xAB** | **Symphony Strip** | **0x42** | `[0x42, effect, speed, bright, chk]` | **5** | **YES** | **0-100** | **Direct** | **1-100** |
-| **0xAC, 0xAD (172, 173)** | **LED Curtain Light** | **0x42** | `[0x42, effect, speed, bright, chk]` | **5** | **YES** | **0-100** | **Direct** | **1-100** |
-| **0x33, 0x06, 0x04** | **Legacy RGB** | **0x61** | `[0x61, effect, speed, persist, chk]` | **5** | **YES** | **1-31** | **INVERTED** | 37-56 |
+Home Assistant's Effect Speed slider is always 0-100, where 100 is fastest.
 
-**Note**: Symphony devices (0xA1-0xAD) use the 0x42 command for "Function Mode" effects, which are numbered 1-100 without names. Source: `FunctionModeFragment.java`
+| Scale | Wire value | Commands | Conversion |
+|---|---|---|---|
+| **Inverted 1-31** | 1 = fastest, 31 = slowest | `61`, `38` with checksum, candle `39` (`scene_data`, `scene_data_v2`: the JSON declares speed 1-31 on every product that has them) | `byte = 1 + (30 x (100 - pct)) // 100`. Integer arithmetic on purpose: the float form rounds the wrong way at some values (80% gave 5 instead of 6) and made the speed drift. |
+| **Percent** | 0-100 (or 1-100), higher is faster | `42`, the 4-byte `38` of ring lights, `E0 02` (`scene_data_v3`), `E1 01`, `E1 21` | Sent as is. The app passes the slider value through unchanged for `E0 02`. |
+
+Reading the speed back:
+
+- A SIMPLE device echoes the speed byte it was sent in byte 5 of the `0x81` reply (issue #99). The decode therefore follows the command: inverted 1-31 unless the data-driven builder picked `scene_data_v3` (`LEDNetWFDevice.simple_effect_speed_inverted`).
+- Before 2.0.1-beta33 the reply was decoded as a percentage for every SIMPLE product outside a short list, so the speed fell towards 24% with each state reply (80% was sent as 7, read as 7%, re-sent as 28, and so on).
+- What firmware on `scene_data_v3` reports back has not been captured.
+- The sensitivity of Sound Reactive mode is not a speed and is never inverted, see [18_sound_reactive_music_mode.md](18_sound_reactive_music_mode.md).
+
+**Firmware selection.** For SIMPLE products the builder takes the best of `scene_data_v3`, `scene_data_v2`, `scene_data` whose `deviceMinVer` in `ble_devices.json` is at or below the device version. The integration uses the BLE version from the advert as the device version. In the app the value compared is probably the LED version (**[inferred]** from product 62, where the V2 state protocol starts at minimum version 10 and the device reports LED version `0x0A`). Open item.
 
 ---
 
@@ -933,18 +952,7 @@ Key files for effect command implementation:
 
 ## Summary Table
 
-| Aspect | FillLight (0x1D) | Symphony (0xA1-0xA9) | Standard (0x54, 0x5B) | Music (0x56, 0x80) | Legacy RGB |
-|--------|------------------|----------------------|-----------------------|--------------------|------------|
-| **Bytes** | 4 | 5 | 5 | 5 | 5 |
-| **Checksum** | NO | YES | YES | YES | YES |
-| **Opcode** | 0x38 | 0x38 | 0x38 | 0x42 | 0x61 |
-| **Speed Range** | 0-100 | 1-31 | 0-100 | 0-100 | 0-255 |
-| **Speed Encoding** | Direct | Inverted | Direct | Direct | Varies |
-| **Brightness** | 0-100 (avoid 0) | 1-100 (never 0!) | 1-100 | 1-100 | N/A |
-| **State Byte 5** | Unknown | Brightness | Brightness | Brightness | N/A |
-| **State Byte 6** | Brightness | Reserved | Unknown | Unknown | N/A |
-| **State Byte 7** | Speed | Speed (inverted) | Speed | Speed | N/A |
-| **Effect Count** | 93 | 44+300 | Varies | Varies | 20 |
+See "Quick Reference: what the integration sends" and "Speed scales" at the top of this document. An earlier summary table here contradicted both and has been removed.
 
 ---
 
@@ -1072,25 +1080,12 @@ These devices do NOT support brightness in effect commands.
 
 | Context | Range | Convert to HA |
 |---------|-------|---------------|
-| Commands (effect) | 0-100% | × 2.55 |
-| Commands (RGB) | 0-255 | Direct |
-| State (white mode) | 0-100% | × 2.55 |
-| State (RGB mode) | Derive from HSV | Calculate |
+| Effect commands | 1-100% | x 2.55 |
+| `31` colour command | scaled into RGB 0-255 | HSV value of the RGB |
+| State, white mode | 0-100% | x 2.55 |
+| State, RGB mode | Derive from HSV | Calculate |
+| State, SIMPLE effect running | Not reported | Keep the last commanded value |
 
 ### Speed
 
-| Device Type | Range | Encoding | Conversion |
-|-------------|-------|----------|------------|
-| FillLight (0x1D) | 0-100 | Direct | None |
-| Symphony (0xA1-0xA9) | 1-31 | **Inverted** | `31 - (ui × 30 / 100)` |
-| Legacy RGB (0x61) | 1-31 | **Inverted** | `1 + (30 × (1 - ui/100))` |
-| Standard strips | 0-100 | Direct | None |
-
-**Inverted speed formula:**
-- UI 100% (fast) → protocol 1
-- UI 50% (medium) → protocol 16
-- UI 0% (slow) → protocol 31
-
----
-
-**End of Effect Commands Guide**
+See "Speed scales" at the top of this document.
