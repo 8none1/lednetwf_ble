@@ -33,21 +33,24 @@
 
 ### Symphony Controllers
 
-"App colour cmd" is the vendor app's template. The integration sends `3B A1` colour and `42` effects to all of these (see the open items in `protocol_docs/05_basic_commands.md`).
+"App colour cmd" is the vendor app's template. Since 2.0.1-beta35 the integration sends the app's colour command to 0xA1 and 0xA2, `61` effects to 0xA1 and `42` effects to the rest. Under a `LEDnetWF` name the `symphonyE1` products (0x5B, 0xAA-0xAD) get `3B A1` and `42`, not the app's `E1` commands (see `protocol_docs/INDEX.md`, "Where the code and the app disagree").
 
 | ID | Hex | Name | App colour cmd | Mic in integration | Notes |
 |----|-----|------|-----|---------|-------|
-| 161 | 0xA1 | Symphony (old) | `31 R G B 00 00 0F` | No | App also uses `71` power and `61` effects 100-400 |
+| 161 | 0xA1 | Symphony (old) | `31 R G B 00 00 0F` | No | `71` power, `61 <hi> <lo> <speed> 0F` effects 100-399, query `63 12 23 36` |
 | 162 | 0xA2 | Symphony_new | `46 R G B 00 00 cks` | Yes | |
 | 163 | 0xA3 | Symphony_new | `3B A1` (`colour_data_v2`) | Yes | |
 | 164 | 0xA4 | Symphony_new | `3B A1` | No | JSON lists `symp_mic_info`; unresolved |
 | 166 | 0xA6 | Symphony_new | `3B A1` | Yes | |
+| 91 | 0x5B | Symphony_Strip | `E1 03` in the app (`symphonyE1`) | No | Same database row as 121 and 170. A SIMPLE strip in the integration before 2.0.1-beta35. No capture |
 | 170 | 0xAA | Symphony_Line | `E1 03` in the app (`symphonyE1`) | No | App: device mic via `E1 05`. Named `IOTBT`: segment family |
 | 171 | 0xAB | Symphony_Line | `E1 03` in the app | No | As 170 |
 | 172 | 0xAC | Symphony_Curtain | curtain launcher | No | |
 | 173 | 0xAD | Symphony_Curtain | curtain launcher | No | Named `IOTBT`: segment family (issue #83) |
 
 ### CCT Only
+
+Products 9 and 28 take `35 B1 <cct> <bright> 00 00 00 01 cks` for white (their own `temp_value_v2`); the others take `3B B1`.
 
 | ID | Hex | Name |
 |----|-----|------|
@@ -107,7 +110,7 @@ are usually absent from bug-report logs because a connected device stops adverti
 ### 0x31 RGB Command Variants
 
 ```
-# RGB only (0x08, 0x33, 0x51, 0xA1)
+# RGB only (0x08, 0x33, 0x3C, 0xA1). The integration keeps the 9-byte form on 0x33 (issue #86).
 31 {R} {G} {B} 00 00 0F [checksum]
 
 # RGBW (0x06, 0x44, 0x48, 0x54)

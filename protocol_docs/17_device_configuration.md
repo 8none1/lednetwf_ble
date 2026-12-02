@@ -361,7 +361,7 @@ LED count is returned in the 0x81 state response at bytes 11-12 (big-endian).
 
 ## Open items
 
-- Product 0xA1: the app's query is `63 12 23 36` with no checksum. The integration sends `63 12 21 F0 cks`.
+- Product 0xA1: the app's query is `63 12 23 36` with no checksum (**[json]** `get_symp_config`), and the integration sends that since 2.0.1-beta35. The reply layout for 0xA1 has not been captured; the reply is read with the same parser as the `63 12 21 F0` reply.
 - `build_led_settings_query_a3` (`44 4A 4B F0 cks`) has no caller. The app's template is `44 4A 4B 0F cks`, and the query returns the settled-effect data, not LED settings.
 - Symphony `62` (11-byte form): the JSON declares `ic` from 1 on product 162, while `const.LedType` starts at 0.
 - Newer firmware of the simple controllers uses `E0 16 00 <wiringType>` in the app.

@@ -49,8 +49,9 @@ def simple_cmd(packet: bytes) -> bytes:
 
 
 @pytest.mark.parametrize("product_id", [0x08, 0x3C])
-@pytest.mark.parametrize("sensitivity", [33, 50, 80, 100])
+@pytest.mark.parametrize("sensitivity", [1, 20, 31, 33, 50, 80, 100])
 def test_advert_sensitivity_is_read_raw(product_id, sensitivity):
+    # 1-31 used to be multiplied by 100/31 ("IR remote scale"): 20 read as 64
     d = make_mic(product_id)
     d.update_from_advertisement(sound_reactive_advert(product_id, sensitivity))
     assert d.effect == "Sound Reactive"

@@ -14,17 +14,6 @@
         "data": {
           "test_device": "Test device (flash colours)"
         }
-      },
-      "options": {
-        "title": "Device Options",
-        "description": "Configure options for **{name}**.",
-        "data": {
-          "disconnect_delay": "Disconnect delay (seconds, 0 = stay connected)",
-          "led_count": "Number of LEDs (per segment, on devices with segments)",
-          "segments": "Number of segments",
-          "led_type": "LED chip type",
-          "color_order": "Colour order"
-        }
       }
     },
     "error": {

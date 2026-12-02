@@ -36,6 +36,10 @@ from .const import (
     convert_speed_from_adv,
     convert_speed_from_inverted_31,
     INVERTED_SPEED_PRODUCT_IDS,
+    POWER_3B_FIELD_CONFIRMED_PRODUCT_IDS,
+    COLOUR_0x31_9BYTE_FIELD_CONFIRMED_PRODUCT_IDS,
+    SYMP_SCENE_FIRST_MODEL,
+    SYMP_SCENE_EFFECT_COUNT,
     SOUND_REACTIVE_MARKER,
     CANDLE_MODE_MARKER,
     IOTBT_E0_PRODUCT_IDS,
@@ -50,6 +54,7 @@ from . import protocol
 from .capabilities import CAPABILITIES
 from .commands import (
     build_command,
+    build_from_template,
     build_effect_command as build_effect_command_datadriven,
     build_color_command as build_color_command_datadriven,
     get_best_function,
@@ -333,6 +338,13 @@ class LEDNetWFDevice:
     @property
     def effect_list(self) -> list[str]:
         """Return list of available effects."""
+        if self.uses_symp_scene:
+            # Old Symphony (0xA1): the settled effects, then the 300 built-in
+            # effects the app numbers 100-399.
+            from .const import SYMPHONY_SETTLED_EFFECTS
+            return list(SYMPHONY_SETTLED_EFFECTS.values()) + [
+                f"Effect {i}" for i in range(1, SYMP_SCENE_EFFECT_COUNT + 1)
+            ]
         return get_effect_list(
             self.effect_type, self.has_bg_color, self.has_ic_config,
             self.has_builtin_mic, self.has_candle_mode,
@@ -484,18 +496,27 @@ class LEDNetWFDevice:
     def device_version(self) -> int:
         """Return device version for data-driven capability lookup.
 
-        The JSON data uses 'deviceMinVer' (0-4 typically) to indicate which
-        firmware version is required for each function. This maps to the
-        BLE version extracted from the device name suffix or service data.
+        The JSON data uses 'deviceMinVer' to say from which version a product
+        has each function. The vendor app compares it with the LED version
+        (advert identity byte 11, byte 10 of an 0x81 reply, byte 5 of an
+        EA 81 reply), not the BLE version:
+
+        - Binding stores BleSearchDevice.ledVersion as the device's "version"
+          property (magichome2_device/.../bind/ble_bind_help.dart).
+        - The function list drops every DataPoint whose deviceMinVer is above
+          DeviceRespBean.version() (magichome2_home_data_provide/src/home/
+          devices/business.dart, the removeWhere closure in getDps).
+
+        The BLE version is used only until an LED version has been seen
+        (it was the value used for this before 2.0.1-beta35).
 
         Returns:
             Device version number (defaults to 0 if unknown)
         """
-        # BLE version from service data is the most reliable
+        if self._led_version is not None:
+            return self._led_version
         if self._ble_version is not None:
             return self._ble_version
-        # Fall back to parsing device name suffix (e.g., "LEDnetWF07" → 7)
-        # This is handled elsewhere in the codebase
         return 0
 
     @property
@@ -599,6 +620,97 @@ class LEDNetWFDevice:
         Devices 0x54 and 0x5B support a special candle flicker effect.
         """
         return bool(self._capabilities.get("has_candle_mode"))
+
+    # ----- The vendor app's per-product command choice (ble_devices.json) -----
+
+    def _app_device(self):
+        """Return the app database entry for this product, or None.
+
+        IOTBT-named devices resolve to product 0x00, which has no entry, so
+        none of the choices below apply to them.
+        """
+        if self._product_id is None:
+            return None
+        return CAPABILITIES.get_device(self._product_id)
+
+    def _app_template_packet(
+        self, function_code: str, params: dict[str, int], prefix: str | None = None
+    ) -> bytearray | None:
+        """Build a command from this product's own template (hexCmdForms).
+
+        Returns None when the product has no template of its own for the
+        function, or when the template does not start with prefix (hex, lower
+        case). Shared templates are not used here: the callers want to know
+        that the app gives this product a form of its own.
+        """
+        app_device = self._app_device()
+        if app_device is None:
+            return None
+        template = app_device.hex_cmd_forms.get(function_code)
+        if template is None:
+            return None
+        if prefix is not None and not template.cmd_form.lower().startswith(prefix):
+            return None
+        raw_cmd = build_from_template(template, params)
+        return protocol.wrap_command(bytearray(raw_cmd), cmd_family=0x0B)
+
+    @property
+    def uses_switch_led_power(self) -> bool:
+        """Return True if power is the app's `switch_led` (71 23/24 0F cks).
+
+        The app's database gives every product `switch_led` from version 0 and
+        `switch_led_v2` (the 0x3B power command) only to some products, each
+        from a version of its own. Products with no `switch_led_v2` at this
+        device's version get 0x71: 0x44, 0x54, 0xA1, 0xA2, 0xE1 and 0xE2 at
+        every version, the rest below their version.
+
+        Not used for products that are not in the database (they keep 0x3B)
+        or for POWER_3B_FIELD_CONFIRMED_PRODUCT_IDS.
+        """
+        if self._product_id in POWER_3B_FIELD_CONFIRMED_PRODUCT_IDS:
+            return False
+        app_device = self._app_device()
+        if app_device is None or "switch_led" not in app_device.functions:
+            return False
+        return not app_device.supports_function("switch_led_v2", self.device_version)
+
+    @property
+    def uses_colour_data(self) -> bool:
+        """Return True if a non-SIMPLE product takes the app's legacy `colour_data`.
+
+        True for a product that has `colour_data` with a template of its own
+        and no `colour_data_v2` (the 0x3B A1 command) at this device's version.
+        In the database that is product 0xA1 (31 R G B 00 00 0F cks) and
+        product 0xA2 (46 R G B 00 00 cks). 0xA3 and later have colour_data_v2
+        from version 1 and no colour_data, so they keep 0x3B.
+        """
+        app_device = self._app_device()
+        if app_device is None or "colour_data" not in app_device.hex_cmd_forms:
+            return False
+        return not app_device.supports_function("colour_data_v2", self.device_version)
+
+    @property
+    def uses_symp_scene(self) -> bool:
+        """Return True for the old Symphony effect command (61 hi lo speed 0F).
+
+        Product 0xA1 has `symp_scene` (effects 100-400) and no `symp_scene_v2`
+        (the 0x42 command).
+        """
+        app_device = self._app_device()
+        if app_device is None:
+            return False
+        return (
+            "symp_scene" in app_device.functions
+            and "symp_scene_v2" not in app_device.functions
+        )
+
+    def _power_packet(self, turn_on: bool, transition: float | None) -> bytearray:
+        """Power command for a non-IOTBT device: 0x3B, or 0x71 where the app sends that."""
+        if self.uses_switch_led_power:
+            return protocol.build_power_command_0x71(turn_on)
+        return protocol.build_power_command_0x3B(
+            turn_on=turn_on, delay=self._v2_delay(transition, 0x32)
+        )
 
     @property
     def uses_color_v2(self) -> bool:
@@ -1236,7 +1348,9 @@ class LEDNetWFDevice:
         product_id = (data[3] << 8) | data[4]
         self._adopt_product_id_from_state(product_id, "EA 81")
 
+        # Byte 5 is the app's ledVersion, the same value as service data byte 11
         version = data[5] & 0xFF
+        self._led_version = version
         is_on = data[6] == 0x23
         mode = data[7] & 0xFF if len(data) > 7 else 0
 
@@ -1399,6 +1513,8 @@ class LEDNetWFDevice:
         if len(data) >= 14 and data[0] == 0x81:
             # Byte 1 of a real 0x81 reply is the product ID (8-bit)
             self._adopt_product_id_from_state(data[1], "0x81")
+            # Byte 10 is the LED version (the app takes it from a real reply)
+            self._led_version = data[10]
 
         result = protocol.parse_state_response(
             data,
@@ -1922,9 +2038,7 @@ class LEDNetWFDevice:
             # Standard IOTBT devices use 0x71 power command format
             packet = protocol.build_iotbt_power_command(turn_on=True)
         else:
-            packet = protocol.build_power_command_0x3B(
-                turn_on=True, delay=self._v2_delay(transition, 0x32)
-            )
+            packet = self._power_packet(True, transition)
         if await self._send_command(packet):
             self._is_on = True
             self._notify_callbacks()
@@ -1942,9 +2056,7 @@ class LEDNetWFDevice:
             # Standard IOTBT devices use 0x71 power command format
             packet = protocol.build_iotbt_power_command(turn_on=False)
         else:
-            packet = protocol.build_power_command_0x3B(
-                turn_on=False, delay=self._v2_delay(transition, 0x32)
-            )
+            packet = self._power_packet(False, transition)
         if await self._send_command(packet):
             self._is_on = False
             self._notify_callbacks()
@@ -2091,7 +2203,31 @@ class LEDNetWFDevice:
                 rgb[0], rgb[1], rgb[2], brightness, scaled_r, scaled_g, scaled_b
             )
 
-            packet = protocol.build_color_command_0x31(scaled_r, scaled_g, scaled_b)
+            # The app gives some products a colour_data form of their own:
+            # RGB-only products `31 R G B 00 00 0F cks` and RGBW products
+            # `31 R G B 00 F0 0F cks` (8 bytes), RGBCW `31 R G B 00 00 F0 0F
+            # cks` (9 bytes, the same as the builder below).
+            packet = None
+            if self._product_id not in COLOUR_0x31_9BYTE_FIELD_CONFIRMED_PRODUCT_IDS:
+                packet = self._app_template_packet(
+                    "colour_data",
+                    {"r": scaled_r, "g": scaled_g, "b": scaled_b},
+                    prefix="31",
+                )
+            if packet is None:
+                packet = protocol.build_color_command_0x31(scaled_r, scaled_g, scaled_b)
+        elif self.uses_colour_data:
+            # Products 0xA1 (31 R G B 00 00 0F) and 0xA2 (46 R G B 00 00): no
+            # brightness field, so the colour is scaled, as on SIMPLE devices.
+            scale = brightness / 255.0
+            scaled = {
+                "r": int(rgb[0] * scale), "g": int(rgb[1] * scale), "b": int(rgb[2] * scale)
+            }
+            packet = self._app_template_packet("colour_data", scaled)
+            _LOGGER.debug(
+                "colour_data command: RGB=(%d,%d,%d), brightness=%d -> scaled %s",
+                rgb[0], rgb[1], rgb[2], brightness, scaled
+            )
         else:
             # Symphony and Addressable devices use 0x3B command format (HSV-based)
             # Convert brightness to 0-100 for protocol
@@ -2185,7 +2321,16 @@ class LEDNetWFDevice:
                 "SIMPLE device CCT: kelvin=%d, brightness=%d -> WW=%d, CW=%d",
                 kelvin, brightness, ww, cw
             )
-            packet = protocol.build_color_command_0x31(0, 0, 0, ww, cw)
+            packet = None
+            if not self._capabilities.get("has_cw"):
+                # One white channel: the app's warm_value is 8 bytes,
+                # `31 00 00 00 <level> 0F 0F cks` (products 0x06, 0x44, 0x48,
+                # 0x54). The 9-byte form carries a cool byte these do not have.
+                packet = self._app_template_packet(
+                    "warm_value", {"value": max(0, min(255, brightness))}, prefix="31"
+                )
+            if packet is None:
+                packet = protocol.build_color_command_0x31(0, 0, 0, ww, cw)
         else:
             # Symphony and Addressable devices use 0x3B B1 command format
             # (temperature percentage + brightness percentage)
@@ -2202,9 +2347,20 @@ class LEDNetWFDevice:
             # Use max(1, ...) to prevent 0% brightness from turning off the light
             brightness_pct = max(1, round(brightness * 100 / 255)) if brightness > 0 else 0
 
-            packet = protocol.build_cct_command_0x3B(
-                temp_pct, brightness_pct, delay=self._v2_delay(transition, 0)
-            )
+            # Products 9, 28 and 55 have a temp_value_v2 of their own:
+            # `35 B1 <cct> <bright> 00 00 00 01 cks` in place of 0x3B B1.
+            packet = None
+            app_device = self._app_device()
+            if app_device is not None and app_device.supports_function(
+                "temp_value_v2", self.device_version
+            ):
+                packet = self._app_template_packet(
+                    "temp_value_v2", {"cct": temp_pct, "bright": brightness_pct}, prefix="35b1"
+                )
+            if packet is None:
+                packet = protocol.build_cct_command_0x3B(
+                    temp_pct, brightness_pct, delay=self._v2_delay(transition, 0)
+                )
             _LOGGER.debug("Setting CCT: kelvin=%d, temp_pct=%d%% (0=warm, 100=cool), brightness_pct=%d%%",
                           kelvin, temp_pct, brightness_pct)
 
@@ -2282,7 +2438,18 @@ class LEDNetWFDevice:
             iotbt_effect_count=self.iotbt_effect_count,
             iotbt_e0_hidden_scenes=self.iotbt_e0_hidden_scenes,
         )
-
+        # Old Symphony (0xA1): "Effect n" is the app's effect number 99 + n,
+        # n up to 300. Kept apart from effect_id, where values from 0x100 up
+        # mean a settled effect.
+        symp_scene_model = None
+        if self.uses_symp_scene and effect_name.startswith("Effect "):
+            try:
+                number = int(effect_name[len("Effect "):])
+            except ValueError:
+                number = 0
+            if 1 <= number <= SYMP_SCENE_EFFECT_COUNT:
+                symp_scene_model = SYMP_SCENE_FIRST_MODEL + number - 1
+                effect_id = number
         if effect_id is None:
             _LOGGER.warning("Unknown effect: %s", effect_name)
             return False
@@ -2355,6 +2522,11 @@ class LEDNetWFDevice:
                     "Using data-driven effect command for SIMPLE device (firmware v%d)",
                     self.device_version
                 )
+
+        # Old Symphony (0xA1): `61 <model_hi> <model_lo> <speed> 0F`. Settled
+        # effects keep the 0x41 command below.
+        if symp_scene_model is not None:
+            packet = protocol.build_effect_command_0x61_symphony(symp_scene_model, speed)
 
         # Fall back to protocol-based command if data-driven didn't work
         if packet is None:
@@ -2509,7 +2681,12 @@ class LEDNetWFDevice:
 
     async def query_led_settings(self) -> bool:
         """Query LED settings (for addressable strips)."""
-        packet = protocol.build_led_settings_query()
+        app_device = self._app_device()
+        if app_device is not None and "get_symp_config" in app_device.hex_cmd_forms:
+            # Old Symphony (0xA1): the app's query is `63 12 23 36`, no checksum
+            packet = protocol.build_led_settings_query_a1()
+        else:
+            packet = protocol.build_led_settings_query()
         return await self._send_command(packet)
 
     async def query_led_settings_and_wait(self, timeout: float = 3.0) -> dict | None:
@@ -2967,6 +3144,11 @@ class LEDNetWFDevice:
                 "[%s] BLE version from manufacturer data: %d",
                 self._name, self._ble_version
             )
+        # LED version (byte 11 of identity-carrying manufacturer data). With
+        # service data present the manufacturer data is state only and the
+        # service data has already supplied the value.
+        if result.get("led_version") is not None and not service_data:
+            self._led_version = result["led_version"]
 
         # Color mode and associated values
         color_mode = result.get("color_mode")

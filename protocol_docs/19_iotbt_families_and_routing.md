@@ -85,12 +85,12 @@ Held back as **[inferred]** only: 223 and 2456 (database only, no launcher), 594
 
 All families use the standard 8-byte wrapper ([04_connection_transport.md](04_connection_transport.md)). Commands that start `E0`, `E1`, `E2`, `EA` or `EC` carry no checksum (`needChecksum: false` on every `e0` template **[json]**).
 
-The `cmdId` byte (byte 7 of the wrapper, `cmd_family` in the code) differs by family. Take the value from a capture of the device in question.
+The `cmdId` byte (byte 7 of the wrapper, `cmd_family` in the code) is the template's `opcode` in the app, and **`0x0A` when the template has none** **[asm]** `command_generated.dart:2941-2990`. Only `bright_value_v2` (`0x0B`), `net_state` (7) and `reset` (8) set one **[json]** `ble_dp_cmd.json`. Raw `control_data` commands (colour, scenes, music) therefore go out with `0x0A` in the current app. Older captures show `0x0B`, so the value has changed between app versions.
 
 | Family | cmdId for writes | Source |
 |---|---|---|
 | Curtain-light set | `0x0A` | **[capture]** IOTBT812, all 125 writes |
-| Segment | `0x0B` (`0x0A` only for the `EA 81` query). The `E1 05` music command is still sent with `0x0A`. | **[capture]** issues #83, #97. On IOTBT4B0 an `E1 01` sent with `0x0A` did nothing. |
+| Segment | App, 2026: `0x0A` for every write (**[capture]** issue #114, product 170, Surplife 1.6.4: `E0 01`, `E1 01`, `E1 03`, `71`, `10 14` all `0x0A`). App, earlier: `0x0B` for writes and `0x0A` for the `EA 81` query (**[capture]** issues #83, #97). | Integration note: the integration sends `E1 01`, `E1 03`, `E1 08`, `E0 14` and `3B` with `0x0B`, and `E1 05` with `0x0A`. `0x0B` is kept for the scene and colour commands because it is confirmed on three devices: IOTBT6BA (#83) and IOTBTC68 (#114) work with it, and on IOTBT4B0 (#97) an `E1 01` sent with `0x0A` did nothing. `E1 05` has no capture from a segment device, so it stays on the app's `0x0A`. |
 | E0 01 | `0x0A` | **[capture]** issue #126 |
 | v3 | `0x0A` | **[capture]** PR #101 |
 

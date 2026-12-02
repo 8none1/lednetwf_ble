@@ -14,16 +14,6 @@
         "data": {
           "test_device": "Test deefice-a (flesh culurs)"
         }
-      },
-      "options": {
-        "title": "Deefice-a Oopshuns",
-        "description": "Cunfeegoore-a oopshuns fur **{name}**.",
-        "data": {
-          "disconnect_delay": "Deescunnect deley (secunds)",
-          "led_count": "LED cuoont",
-          "led_type": "LED cheep type-a",
-          "color_order": "Culur oorder"
-        }
       }
     },
     "error": {

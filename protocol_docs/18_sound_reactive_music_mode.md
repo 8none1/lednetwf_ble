@@ -33,7 +33,7 @@ Not flagged as having a microphone: 0xA1, **0xA4** and, when not named `IOTBT`, 
 - The wire value is **0-100, not inverted**, and higher is more sensitive. **[asm]** The app sends the slider value unchanged in `E0 10 <on> <style> <sensitivity>` and reads the value unchanged from the `E0 12` reply. **[json]** `set_mic_info.sensitivity` is 0-100.
 - The integration keeps the sensitivity in its own field (`_mic_sensitivity`, default 50). While Sound Reactive runs, the Effect Speed slider shows and sets the sensitivity.
 - Before 2.0.1-beta33 the sensitivity read from an advert was passed through the inverted 1-31 effect-speed decoder on products 0x08 and 0x3C, so any value above 30 read back as 1%. Sensitivity and effect speed also shared one field. Both are fixed. The bytes sent did not change.
-- The "1-31 is the IR remote scale" rule in the advert table below (values of 1-31 multiplied by 100/31) has no support in the app. The rule is still in `parse_manufacturer_data`. Which advert byte carries the sensitivity is not confirmed from the app. Needs a capture.
+- The advert value is read as it is. An earlier "1-31 is the IR remote scale" rule (values of 1-31 multiplied by 100/31) had no capture and no app code behind it and was removed in 2.0.1-beta35: a sensitivity of 20 read back as 64. Which advert byte carries the sensitivity is not confirmed from the app; byte 17 is what the integration reads.
 
 ### What the app can and cannot confirm
 
@@ -188,8 +188,7 @@ When in sound reactive mode, the device broadcasts sensitivity in manufacturer d
 
 | Advertisement Value | Interpretation |
 |--------------------|----------------|
-| 1-31 | IR remote scale (map to 1-100: `value * 100 / 31`) |
-| 32-100 | Direct BLE/app scale (use as-is) |
+| 1-100 | Sensitivity, used as it is |
 
 ### Legacy Format (from Java decompile)
 
@@ -300,7 +299,7 @@ mode_type = manu_data[15]
 
 if mode_type == 0x5D:
     # Simple device (0x08, 0x48) in sound reactive mode
-    # Byte 17 contains sensitivity (1-100 or 1-31 scale)
+    # Byte 17 contains sensitivity (1-100)
     sensitivity = manu_data[17]
     is_sound_reactive = True
 

@@ -197,10 +197,17 @@ def build_brightness_command_0x3B(brightness_pct: int, delay: int = 0) -> bytear
 
 def build_power_command_0x71(turn_on: bool) -> bytearray:
     """
-    Build power command using 0x71 format (legacy BLE v1-4).
+    Build power command using 0x71 format (the app's `switch_led`).
 
     Format: [0x71, state, 0x0F, checksum]
     State: 0x23 = ON, 0x24 = OFF
+
+    Source: app template `switch_led` = 71{open}0f with checksum
+    (wifi_dp_cmd.json). Every product in ble_devices.json lists switch_led
+    from version 0. The app sends it to a product that has no switch_led_v2
+    (0x3B power) at the device's version: 0x44, 0x54, 0xA1, 0xA2, 0xE1, 0xE2 at
+    every version, the others below the version given for switch_led_v2.
+    See LEDNetWFDevice.uses_switch_led_power for the choice.
     """
     state = 0x23 if turn_on else 0x24
     raw_cmd = bytearray([0x71, state, 0x0F])
@@ -922,13 +929,17 @@ def build_iotbt_segment_color_command(
     Build IOTBT segment-based color command (0xE1 0x03 format).
 
     Source: User protocol capture (Dec 2025) - IOTBT devices with addressable segments.
+    Source: issue #114 capture (IOTBTC68) and the vendor app's toColorTypeProtocol
+        (command_protocol_lib/wifi&ble/symphony2.0_E1.dart).
 
     Format: [0xE1, 0x03, 0x00, segment_count, 0x00, 0x00, segment_count, ...segment_data...]
 
-    Each segment (4 bytes): [0xA1, hue, saturation, brightness]
-    - 0xA1: Segment marker
-    - hue: 0-255 (0=red, 85=green, 170=blue, wrapping)
-    - saturation: 0-100 (0=white, 100=full color)
+    Each segment (4 bytes): [0xA1, hs_hi, hs_lo, brightness]
+    - 0xA1: colour entry marker
+    - hs_hi, hs_lo: hue (0-360) and saturation (0-100) packed as
+      (hue << 7) | sat, big-endian, see pack_hue_saturation. hs_hi equals
+      hue // 2; hs_lo is the saturation, plus 128 when the hue is odd. The
+      #114 capture has the app sending `a1 4b e4 64` (hue 151, sat 100).
     - brightness: 0-100 (0=off, 100=full)
 
     This sets all segments to the same color. For individual segment control,
@@ -945,13 +956,9 @@ def build_iotbt_segment_color_command(
     # Convert RGB to HSV
     h, s, v = rgb_to_hsv(r, g, b)
 
-    # This device accepts angles 0-180 for hue
-    # 0=red, ~60=green, ~120=blue
-    # CHANGE THIS TO THE FOLLOWING
-    hue_180 = int(h / 2) & 0xFF
-
-    # Saturation stays 0-100
-    sat = max(0, min(100, s))
+    # Hue and saturation share two bytes: (hue << 7) | sat. The high byte is
+    # hue // 2; the odd-hue bit lands in bit 7 of the low byte.
+    hs_hi, hs_lo = pack_hue_saturation(h, max(0, min(100, s)))
 
     # Combine brightness from both sources
     # RGB value gives us "color intensity", brightness param is overall
@@ -969,9 +976,9 @@ def build_iotbt_segment_color_command(
     # Add segment data - all segments get same color
     for _ in range(segment_count):
         raw_cmd.extend([
-            0xA1,                    # Segment marker
-            hue_180 & 0xFF,          # Hue (0-180 deg)
-            sat & 0xFF,              # Saturation (0-100)
+            0xA1,                    # Colour entry marker
+            hs_hi,                   # Packed hue+sat, high byte (hue // 2)
+            hs_lo,                   # Packed hue+sat, low byte (sat, +128 on odd hue)
             combined_bright & 0xFF   # Brightness (0-100)
         ])
 
@@ -1413,19 +1420,23 @@ def build_cct_command_0x3B(temp_percent: int, brightness_percent: int,
     """
     Build CCT temperature command using 0x3B format with mode 0xB1.
 
-    Source: protocol_docs/07_control_commands.md - "CCT Temperature Mode (0xB1)"
+    Source: vendor app buildCCTHEXCommand (magichome2_send_command/src/cct/
+    builder.dart) and the `temp_value_v2` template
+    3bb1000000{cct}{bright}00001e0000.
 
     This format is used by Ring Lights (model_0x53) and Symphony devices.
     Alternative to the 0x35 CCT command used by some ceiling lights.
 
     Format (13 bytes):
-    [0x3B, 0xB1, 0x00, 0x00, 0x00, temp%, bright%, 0x00, 0x00, 0x00, time_hi, time_lo, checksum]
+    [0x3B, 0xB1, 0x00, 0x00, 0x00, temp%, bright%, fade x3, time_hi, time_lo, checksum]
 
     Args:
-        temp_percent: 0-100 (0=cool/6500K, 100=warm/2700K)
+        temp_percent: 0-100 (0 = warm / 2700 K, 100 = cool / 6500 K). This is
+            what set_color_temp sends and what the v1 integration sent. The
+            state reply agrees: the app computes cct% as CW / (WW + CW).
         brightness_percent: 0-100
-        duration: Transition time (default 0 = instant, matches working old code)
-        delay: Unified-protocol (uses_color_v2) transition in 10 ms units, bytes 7-9
+        duration: Bytes 10-11 (default 0 = instant, matches working old code)
+        delay: Fade time in 10 ms units, bytes 7-9 (the app's default is 0x1E)
 
     Returns:
         13-byte command packet wrapped in transport layer
@@ -1448,33 +1459,35 @@ def build_cct_command_0x3B(temp_percent: int, brightness_percent: int,
     return wrap_command(raw_cmd, cmd_family=0x0b)
 
 
-def build_cct_command_0x35(temp_percent: int, brightness_percent: int, duration_ms: int = 300) -> bytearray:
+def build_cct_command_0x35(temp_percent: int, brightness_percent: int) -> bytearray:
     """
     Build CCT temperature command using 0x35 format.
 
     Source: protocol_docs/07_control_commands.md - "CCT Temperature Command (0x35)"
 
-    Format (9 bytes): [0x35, 0xB1, temp%, brightness%, 0x00, 0x00, duration_hi, duration_lo, checksum]
+    Format (9 bytes): [0x35, 0xB1, temp%, brightness%, 0x00, 0x00, 0x00, 0x01, checksum]
+
+    Source: the app's product-specific `temp_value_v2` template for products
+    9 (Ctrl_Ceiling_CCT), 28 (TableLamp_CCT) and 55:
+    35b1{cct}{bright}00000001 with checksum (ble_devices.json hexCmdForms).
+    The last four bytes are constants in the template. LEDNetWFDevice builds
+    the command from that template (set_color_temp); this function gives the
+    same bytes and documents the layout.
 
     Args:
-        temp_percent: 0-100 (0=cool/6500K, 100=warm/2700K)
+        temp_percent: 0-100 (0 = warm / 2700 K, 100 = cool / 6500 K, the same
+            direction as build_cct_command_0x3B)
         brightness_percent: 0-100
-        duration_ms: Transition duration in milliseconds (default 300ms)
-
-    Note: Used by CCT-only devices (ceiling lights, etc.)
     """
     temp_percent = max(0, min(100, temp_percent))
     brightness_percent = max(0, min(100, brightness_percent))
-    duration = duration_ms // 100  # Convert to tenths of seconds
 
     raw_cmd = bytearray([
         0x35,                          # Command opcode
         0xB1,                          # Sub-command
         temp_percent & 0xFF,           # Temperature percentage
         brightness_percent & 0xFF,     # Brightness percentage
-        0x00, 0x00,                    # Reserved
-        (duration >> 8) & 0xFF,        # Duration high byte
-        duration & 0xFF,               # Duration low byte
+        0x00, 0x00, 0x00, 0x01,        # Constants in the app's template
     ])
     raw_cmd.append(calculate_checksum(raw_cmd))
     return wrap_command(raw_cmd, cmd_family=0x0b)
@@ -1591,40 +1604,6 @@ def build_effect_command_0x53(effect_id: int, speed: int = 50, brightness: int =
     return wrap_command(raw_cmd, cmd_family=0x0b)
 
 
-def build_effect_command_0x38(effect_id: int, speed: int = 50, brightness: int = 100) -> bytearray:
-    """
-    Build Symphony effect command (0x38) WITH checksum.
-
-    Used for Symphony devices (product IDs 0xA1-0xA9, 0x08).
-    Scene effects: IDs 1-44
-
-    Format: [0x38, effect_id, speed_byte, brightness, checksum]
-
-    IMPORTANT:
-    - brightness must be 1-100 (0 = power off!)
-    - speed uses 1-31 scale where 1=slowest, 31=fastest (NOT inverted)
-    """
-    # Validate effect ID (Scene effects are 1-44)
-    effect_id = max(1, min(44, effect_id))
-
-    # Convert speed from 0-100 to 1-31 scale (1=slowest, 31=fastest)
-    # Formula: speed_byte = 1 + round(speed_percent * 30 / 100)
-    speed_byte = 1 + round(speed * 30 / 100)
-    speed_byte = max(1, min(31, speed_byte))
-
-    # Ensure brightness is at least 1 (0 = power off!)
-    brightness = max(1, min(100, brightness))
-
-    raw_cmd = bytearray([
-        0x38,
-        effect_id & 0xFF,
-        speed_byte & 0xFF,
-        brightness & 0xFF,
-    ])
-    raw_cmd.append(calculate_checksum(raw_cmd))
-    return wrap_command(raw_cmd, cmd_family=0x0b)
-
-
 def build_effect_command_0x61(effect_id: int, speed: int = 16, persist: bool = False) -> bytearray:
     """
     Build legacy effect command (0x61).
@@ -1653,22 +1632,59 @@ def build_effect_command_0x61(effect_id: int, speed: int = 16, persist: bool = F
     return wrap_command(raw_cmd, cmd_family=0x0b)
 
 
+def build_effect_command_0x61_symphony(model: int, speed: int = 50) -> bytearray:
+    """
+    Build the old Symphony (product 0xA1) built-in effect command.
+
+    Format (6 bytes): [0x61, model_hi, model_lo, speed, 0x0F, checksum]
+
+    Source: product 161's `symp_scene` template in ble_devices.json,
+    61{model}{model}{speed}0f with checksum; fields model 100-400 (16-bit,
+    big-endian) and speed 1-100. Product 161 has no symp_scene_v2 (the 0x42
+    command of 0xA2 and later). The old Zengge app shows the same effects as
+    numbers 100-399 ("Build" effects 1-300, protocol_docs/07_effect_names.md).
+
+    Args:
+        model: Effect number 100-400
+        speed: 1-100, not inverted
+    """
+    model = max(100, min(400, model))
+    speed = max(1, min(100, speed))
+    raw_cmd = bytearray([0x61, (model >> 8) & 0xFF, model & 0xFF, speed & 0xFF, 0x0F])
+    raw_cmd.append(calculate_checksum(raw_cmd))
+    return wrap_command(raw_cmd, cmd_family=0x0b)
+
+
 def build_candle_command(
-    r: int, g: int, b: int, speed: int = 50, brightness: int = 100
+    r: int, g: int, b: int, speed: int = 50, brightness: int = 100, extent: int = 3
 ) -> bytearray:
     """
     Build candle flicker effect command (0x39).
 
-    Used for product IDs 0x54 and 0x5B devices.
+    Used for products with has_candle_mode (0x08, 0x3C, 0x54).
 
-    Source: protocol_docs/06_effect_commands.md, model_0x54.py
+    Format (9 bytes): [0x39, 0xD1, R, G, B, speed, brightness, extent, checksum]
 
-    Format (9 bytes): [0x39, enable, R, G, B, speed, brightness, reserved, checksum]
+    Sources:
+    - Vendor app capture in issue #24. The device is product 0x08 (its
+      info reply gives lver 62_0008_25_05; the v1 integration called it
+      "model 0x54" after manufacturer data byte 0):
+        39 d1 ff 00 00 01 64 01 6f   candle "low", full speed, 100%
+        39 d1 ff 00 00 01 64 03 71   candle "high"
+        39 d1 ff 00 00 18 2e 03 52   candle "high", slower, 46%
+    - App JSON `candle_data`: 39{exeType}{exeValue x3}{speed}{bright}{extent},
+      speed 1-31, bright 1-100, extent 1-3.
+    - App asm (magichome2_send_command/src/candle/builder.dart): exeType is
+      0xD1 for a colour and 0xB1 for white.
+    - The v1 integration (models/model_0x54.py) sent the same `39 d1 .. 03`
+      to that device.
 
     Args:
         r, g, b: Candle color (0-255)
         speed: Flicker speed 0-100 (converted to inverted 1-31 range)
         brightness: Brightness 0-100
+        extent: Flicker amplitude, 1 low, 2 medium, 3 high (the app's range).
+            3 is what the v1 integration sent.
 
     Note: Speed is inverted like SIMPLE effects: 1=fastest, 31=slowest
     """
@@ -1676,16 +1692,17 @@ def build_candle_command(
     speed_byte = convert_speed_to_inverted_31(speed)
 
     brightness = max(1, min(100, brightness))
+    extent = max(1, min(3, extent))
 
     raw_cmd = bytearray([
         0x39,
-        0x01,  # Enable candle mode
+        0xD1,  # exeType: colour (0xB1 would be white)
         r & 0xFF,
         g & 0xFF,
         b & 0xFF,
         speed_byte & 0xFF,
         brightness & 0xFF,
-        0x00,  # Reserved
+        extent & 0xFF,  # Flicker amplitude 1-3
     ])
     raw_cmd.append(calculate_checksum(raw_cmd))
     return wrap_command(raw_cmd, cmd_family=0x0b)
@@ -1731,6 +1748,14 @@ def build_effect_command_0x38(
     command format WITH brightness, unlike the 0x61 format.
 
     Source: User's working implementation for 0x54 devices
+
+    Also the fallback for SYMPHONY products with neither has_ic_config nor
+    has_bg_color (0xD1, and products not in PRODUCT_CAPABILITIES). This file
+    used to hold a second function of the same name above this one (speed
+    1-31 not inverted, IDs limited to 1-44). Python kept only this definition,
+    so that one never ran in any 2.x release and was removed. The fallback
+    bytes are unchanged; which speed direction 0xD1 wants is not known (no
+    capture, and the product is not in the app's database).
 
     Format (5 bytes): [0x38, effect_id, speed, brightness, checksum]
 
@@ -1880,6 +1905,7 @@ def build_effect_command(
             return build_effect_command_0x42(effect_id, speed, brightness)
         else:
             # Fallback for unknown Symphony devices - use 0x38 command
+            # (inverted 1-31 speed, effect ID not clamped; see the docstring)
             return build_effect_command_0x38(effect_id, speed, brightness)
     elif effect_type == EffectType.SIMPLE:
         if uses_0x38_effects:
@@ -1922,6 +1948,17 @@ def build_led_settings_query() -> bytearray:
     raw_cmd = bytearray([0x63, 0x12, 0x21, 0xF0])
     raw_cmd.append(calculate_checksum(raw_cmd))
     return wrap_command(raw_cmd, cmd_family=0x0a)
+
+
+def build_led_settings_query_a1() -> bytearray:
+    """
+    Build the LED settings query of the old Symphony controller (product 0xA1).
+
+    Source: product 161's `get_symp_config` template in ble_devices.json:
+    63122336, no added checksum (0x36 is not a sum of the first three bytes;
+    the template says needChecksum false).
+    """
+    return wrap_command(bytearray([0x63, 0x12, 0x23, 0x36]), cmd_family=0x0a)
 
 
 # =============================================================================
@@ -2176,10 +2213,17 @@ def parse_state_response(
         Byte 12: Reserved (f23870p)
         Byte 13: Checksum
 
+    Byte 1 is the product ID, not a mode: the app reads it as the product ID
+    from a real reply (parserWifiBleV1LightStandardState) and writes the
+    advertised product ID there when it rebuilds a frame from an advert.
+    LEDNetWFDevice._parse_state_response uses it as such.
+
     Brightness derivation (mode-dependent per Java source):
         - RGB mode: derive from RGB via HSV (V component)
         - White mode: from value1 (byte 5), scaled 0-100 → 0-255
         - Effect mode: from byte 6 (R position), scaled 0-100 → 0-255
+          (not on SIMPLE devices: there byte 5 is the speed and brightness
+          is not reported, issue #99)
 
     Returns dict with:
         - is_on: bool
@@ -2975,37 +3019,36 @@ def parse_manufacturer_data(
                 # SIMPLE effect mode (0x61 command) - mode_type IS the effect ID (37-56)
                 # For SIMPLE devices (0x33, etc.), when running effects like
                 # "Yellow gradual change" (41), the mode_type contains the effect ID directly
+                # Reached when the caller did not say the device uses SIMPLE
+                # effects (IDs 38-56; 37 is 0x25 and is taken by the branch
+                # above). Same layout as the simple_effects branch (issue #99
+                # capture): data[16] echoes the power state, data[17] is the
+                # speed (inverted 1-31), and brightness is not reported.
                 color_mode = 'effect'
                 effect_id = mode_type  # Effect ID is in mode_type, not sub_mode
-                # sub_mode may contain speed or other param (0x23 observed)
-                # Bytes 17-20 interpretation for SIMPLE effects may differ
-                # For now, try to extract brightness from common positions
-                brightness_percent = data[17] if data[17] <= 100 else None
-                effect_speed = sub_mode if sub_mode <= 100 else None
+                brightness_percent = None
+                effect_speed = data[17]
                 _LOGGER.debug("%sManu data SIMPLE effect mode: id=%d (0x%02X), "
-                              "sub_mode=0x%02X, bright_pct=%s",
-                              log_prefix, effect_id, mode_type, sub_mode, brightness_percent)
+                              "sub_mode=0x%02X, raw_speed=%d",
+                              log_prefix, effect_id, mode_type, sub_mode, effect_speed)
             elif mode_type in (0x5D, 0x62):
                 # Sound reactive mode (built-in microphone)
                 # 0x5D (93) - SIMPLE devices with mic (e.g., product 0x08 Ctrl_Mini_RGB_Mic)
                 # 0x62 (98) - Symphony devices with mic
                 color_mode = 'sound_reactive'
                 effect_id = 0x100  # Special ID for Sound Reactive (same as IOTBT_MUSIC_EFFECTS)
-                # Byte 17: SENSITIVITY - command uses 1-100, adv may use different scale
+                # Byte 17: SENSITIVITY, 1-100, the value the 0x73 command sent.
                 # Brightness is NOT available in sound reactive advertisement data
+                # The value is used as it is. The app sends and reads sensitivity
+                # raw (set_mic_info range 0-100 in the JSON; E0 10 / E0 12 in the
+                # asm). An earlier rule multiplied 1-31 by 100/31 as an "IR
+                # remote scale"; no capture or app code supported that, and a
+                # sensitivity of 20 came back as 64.
                 sensitivity_raw = data[17] if len(data) > 17 else 0
-                # Map sensitivity to effect_speed (0-100) for UI
-                # If value is 1-100, use directly; if 1-31 (IR remote scale), map to 0-100
                 if sensitivity_raw <= 0:
                     effect_speed = 50  # Default if invalid
-                elif sensitivity_raw <= 31:
-                    # IR remote uses 1-31 scale, map to 1-100
-                    effect_speed = max(1, int(sensitivity_raw * 100 / 31))
-                elif sensitivity_raw <= 100:
-                    # App/BLE uses 1-100 scale directly
-                    effect_speed = sensitivity_raw
                 else:
-                    effect_speed = 100  # Cap at 100
+                    effect_speed = min(100, sensitivity_raw)
                 # Bytes 18-20: real-time RGB color (changes with sound) - often 0,0,0 when idle
                 if len(data) > 20:
                     rgb = (data[18], data[19], data[20])
@@ -3025,6 +3068,7 @@ def parse_manufacturer_data(
             "product_id": product_id,
             "power_state": power_state,
             "ble_version": ble_version,
+            "led_version": led_version,
             "fw_version": fw_version,
             "manu_id": manu_id,
             "sta": sta,
@@ -3090,7 +3134,16 @@ def parse_service_data(service_data: bytes) -> dict | None:
     Returns:
         Dict with device identification and version info, or None if invalid
 
-    Format (16-byte minimum):
+    Two layouts are accepted:
+
+    - 14 or 27 bytes, as Bleak delivers service data (UUID stripped):
+      [sta][ble_ver][MAC x6][product_id x2][fw_ver][led_ver][flags][flags2].
+      Only the first 14 bytes are read.
+    - 16 bytes or more with 0x5A / 0x5B in byte 1: the raw AD structure with
+      the 2-byte UUID still in front (layout below). Bleak never delivers
+      this; the branch is kept for callers that pass a raw AD.
+
+    Format (raw AD, 16-byte minimum):
         Byte 0: sta - Status byte (255 = OTA mode)
         Byte 1: mfr_hi - Manufacturer prefix (0x5A or 0x5B)
         Byte 2: mfr_lo - Manufacturer low byte
@@ -3123,7 +3176,18 @@ def parse_service_data(service_data: bytes) -> dict | None:
     # Format: [sta][ble_ver][MAC 6 bytes][product_id 2 bytes][fw_ver][led_ver][flags][flags2]
     # Status byte can be 0x80 (standard), 0x56 (segment variant) or 0x5B, among others.
     # The 14-byte length with UUID 0x5A00 is the distinctive marker.
-    if len(service_data) == 14:
+    #
+    # Lengths: the app's Dart scanner takes a value of exactly 14 bytes
+    # (ble_stack.dart _isZGBleDevice); its Java scanner takes a raw AD of 16 or
+    # 29 bytes including the 2-byte UUID (ZGHBDevice.java), which is 14 or 27
+    # bytes here. Both read identity from the first 14 bytes, and neither reads
+    # state from service data. A 27-byte value is therefore parsed the same way
+    # (it used to fall through to the raw-AD branch below and return None).
+    # The raw-AD layout cannot be mistaken for it: there byte 1 is 0x5A / 0x5B,
+    # which is never a BLE version.
+    if len(service_data) == 14 or (
+        len(service_data) == 27 and (service_data[1] & 0xFF) not in (0x5A, 0x5B)
+    ):
         sta = service_data[0] & 0xFF
         ble_version = service_data[1] & 0xFF
         mac_bytes = service_data[2:8]
