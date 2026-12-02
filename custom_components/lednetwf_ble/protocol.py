@@ -16,6 +16,10 @@ from typing import Final, Tuple
 from .const import (
     EffectType,
     IOTBT_DEFAULT_EFFECT_COUNT,
+    IOTBT_E0_MAX_FX_BY_PRODUCT,
+    IOTBT_E0_MUSIC_EFFECTS,
+    IOTBT_E0_NO_EC03_MUSIC_PRODUCT_IDS,
+    IOTBT_E0_UNSUPPORTED_FX_BY_PRODUCT,
     MIN_KELVIN,
     MAX_KELVIN,
     SYMPHONY_BG_COLOR_EFFECTS,
@@ -360,10 +364,27 @@ def build_iotbt_e0_color_command(r: int, g: int, b: int, brightness: int = 100) 
     return wrap_command(raw_cmd, cmd_family=0x0A)
 
 
-# Scene payloads (E1 21 ...) for the same family, captured verbatim from the Aurelux
-# app (issue #126). Keyed by position in const.IOTBT_E0_EFFECTS. Byte 3 is the
-# overall brightness (0x64 in every capture) and is replaced with the requested
-# brightness; the speed/dir/OPT bytes are sent as captured.
+# Scene payloads (E1 21 ...) for the same family. Keyed like const.IOTBT_E0_EFFECTS.
+#
+#   E1 21 <preview> <bright> <fx> <otherMode> <dir> <density> <speed> <rotate>
+#         <bg: hs_hi hs_lo V cct cctV> <n> n*[hs_hi hs_lo V cct cctV]
+#
+# Layout from the vendor app's buildCustomModeHEXCommand (Dazzle Bright,
+# app_common_command_lib/voice_control_ii/builder.dart). fx (byte 4) is the
+# animation engine, SymphonyControlType 1-61. Byte 3 is the overall brightness
+# (0x64 in every template) and is replaced with the requested brightness; byte 8
+# is the speed.
+#
+# 1-42: captured verbatim from the Aurelux app on product 197 (issue #126). Do
+#   not regenerate these: users' automations use the names, and products 100,
+#   197 and 253 are confirmed on these bytes. 31 of the 33 scenes the Dazzle
+#   Bright app also has come out byte-identical from its scene data (see
+#   IOTBT_E0_APP_SCENES). The two that differ are Astral Summit (33) and
+#   Meteoric Crest (35): the app data has otherMode 02, the capture has 00. The
+#   captured 00 is kept because it is the value known to work on a real device.
+#   16-24 are Aurelux-only festival scenes, absent from the Dazzle Bright list.
+# 43-82: the other 40 scenes of the app's 73-scene SymphonyControl.tabList,
+#   in app order, built from the app's scene data. Not captured from a device.
 IOTBT_E0_SCENES: Final = {
     1: "e121006402000150500000000000000300646400003c646400000000640000",  # Christmas 1
     2: "e12100641d000164500000000000000405646400003c646400001e646400000000640000",  # Christmas 2
@@ -407,13 +428,220 @@ IOTBT_E0_SCENES: Final = {
     40: "e121006424000164500000000000000700646400003c6464000078646400001e6464000096646400005a646400000000640000",  # Fireworks Festival
     41: "e12100640e00016450000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Rainbow Water
     42: "e12100640b00016450000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Quality Stroke
+    43: "e12100640f00016450000000000000020ee46400000564640000",  # Late autumn (app #16, cover)
+    44: "e12100640e000164500000000000000578646400004b646400000f5a6400004b646400007864640000",  # Sea Wave (app #17, runningWater)
+    45: "e12100640f0001645000000000000003786464000068e46400005a64640000",  # Iceland Blue (app #18, cover)
+    46: "e12100640f000164500000000000000278646400001464640000",  # Glacier Express (app #19, cover)
+    47: "e12100640200015050000000000000010964640000",  # Night of fireflies (app #20, asyncBreathe)
+    48: "e12100641d00016450000000000000023c646400001e64640000",  # Green Meadow (app #21, segmentationAsyncJump)
+    49: "e12100640d02010363000000000000010ee4640000",  # Northern Lights (app #22, meteor)
+    50: "e12100640d00010350000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Fantasy Meteor (app #23, meteor)
+    51: "e12100641400016450000000000000023c646400001e64640000",  # Early spring (app #24, colorfulAlwaysOn)
+    52: "e12100640b000164500000000000000300646400001e646400000000640000",  # Volcanic Eruption (app #25, marquee)
+    53: "e121006420000164500000000000000378646400001e646400007864640000",  # Starry night sky (app #26, flickerTransform)
+    54: "e12100640700016450000000000000025a646400000000640000",  # Thunder and lightning (app #27, syncStrobe)
+    55: "e12100642000016450000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Game (app #32, flickerTransform)
+    56: "e12100642200016450000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Party (app #33, colorAsyncFlicker)
+    57: "e12100640f00016450000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Trend (app #34, cover)
+    58: "e12100642100016450000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Holiday (app #35, squirm)
+    59: "e12100641b0001645000000000000004000064000000646400000ee46400001e64640000",  # Bonfire Party (app #36, gorgeous)
+    60: "e12100640400016450000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Neon world (app #37, asyncJump)
+    61: "e121006402000150500000000000000108e4640000",  # Candlelight Dinner (app #52, asyncBreathe)
+    62: "e1210064160001645000000000000002a5646400000ee4640000",  # Confession Surprise (app #53, colorfulBreathe)
+    63: "e1210064060001645000000000000003a56464000096646400000000640000",  # Dating (app #54, asyncGradient)
+    64: "e12100640f0005645000000000000003a5646400000000640000a564640000",  # Wedding Vow (app #55, cover)
+    65: "e12100640600016450000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Music Box Beats (app #56, asyncGradient)
+    66: "e12100641400016450000000000000030064640000a5646400009664640000",  # Rose Petal (app #57, colorfulAlwaysOn)
+    67: "e12100641d00016450000000000000045a646400003c646400001e64640000a564640000",  # Garden Picnic (app #58, segmentationAsyncJump)
+    68: "e121006414000164500000000000000208e46400000000640000",  # Night Lamp (app #59, colorfulAlwaysOn)
+    69: "e12100641a0001645000000000000002000064000008e4640000",  # Sunlight (app #60, interval)
+    70: "e12100640d000505500000000000000108e4640000",  # Cozy (app #61, meteor)
+    71: "e12100641a000164500000000000000200006400007864640000",  # Sports (app #62, interval)
+    72: "e1210064130001645000000000000002000064000008e4640000",  # Work (app #63, fillingBreathe)
+    73: "e12100641f000164500000000000000208e46400000000640000",  # Dinner (app #64, colorfulMarquee)
+    74: "e121006402000150500000000000000208e46400000000640000",  # Patio (app #65, asyncBreathe)
+    75: "e121006414000164500000000000000278646400000000640000",  # Night View (app #66, colorfulAlwaysOn)
+    76: "e1210064010001645000000000000002000064000008e4640000",  # Cloakroom (app #67, syncBreathe)
+    77: "e121006421000164500000000000000508e4640000000064000008e4640000000064000008e4640000",  # Rest (app #68, squirm)
+    78: "e121006413000164500000000000000108e4640000",  # Read (app #69, fillingBreathe)
+    79: "e12100641300015050000000000000010000640000",  # Outdoor Lighting (app #70, fillingBreathe)
+    80: "e12100641d000164500000000000000208e46400000000640000",  # Childlike (app #71, segmentationAsyncJump)
+    81: "e121006416000164500000000000000278646400000000640000",  # Camping (app #72, colorfulBreathe)
+    82: "e121006411000150500000000000000208e46400000000640000",  # Meditation (app #73, fillingGradient)
+}
+
+# What the Dazzle Bright app's scene data produces for the 33 scenes it shares
+# with the captured templates above, keyed by the same IDs. Only used to check the
+# captures against the app (tests); nothing is sent from this table.
+IOTBT_E0_APP_SCENES: Final = {
+    15: "e12100640100016450000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Birthday
+    14: "e1210064040001645000000000000003006464000007646400000000640000",  # Easter
+    13: "e12100641600016450000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Children's Day
+    12: "e121006420000164500000000000000300646400000ee464000005e4640000",  # New Year
+    11: "e12100641100015050000000000000043c646400001e646400000e646400005a64640000",  # Forest day
+    10: "e12100641c00015050000000000000037864640000695a6400005a50640000",  # Father's Day
+    9: "e12100641c000150500000000000000208646400000e64640000",  # Mother's Day
+    8: "e12100641a000164500000000000000204e46400001048640000",  # Thanksgiving
+    7: "e1210064210001644e00000000000006b0e4640000b0e4640000aecb640000aecb640000b0e4640000b0e4640000",  # Valentine's Day
+    6: "e12100641d000150500000000000000402e464000087e46400003c643700003c64640000",  # Halloween 3
+    5: "e121006416000164500000000000000396646400005a646400000e64640000",  # Halloween 2
+    4: "e1210064130001505000000000000002016464000087e4640000",  # Halloween 1
+    3: "e1210064140001646400000000000004000064000000646400003c646400001e64640000",  # Christmas 3
+    2: "e12100641d000164500000000000000405646400003c646400001e646400000000640000",  # Christmas 2
+    1: "e121006402000150500000000000000300646400003c646400000000640000",  # Christmas 1
+    25: "e12100640b00056450007864640000011e64640000",  # Meteor shower
+    26: "e12100640a000164500000000000000700646400003c6464000078646400001e6464000096646400005a646400000000640000",  # Fantasy fireworks
+    27: "e12100640e00016450000000000000035a646400003c646400001e64640000",  # Summer Wind
+    28: "e12100640e00016450000000000000020ee46400000000640000",  # Moonlight
+    29: "e121006425000164500000000000000700646400003c6464000078646400001e6464000096646400005a646400000000640000",  # Journey to the planet
+    30: "e12100640a000164500000006400000678646400003c6464000000646400005a6464000096646400001e64640000",  # Dynamic rhythm
+    31: "e121006411000150500000000000000600006400009664640000006464000078646400005a646400001e64640000",  # Champagne party
+    32: "e121006419000164500000000000000700646400003c6464000078646400001e6464000096646400005a646400000000640000",  # Movie night
+    33: "e12100640d02050350007264640000010000640000",  # Astral summit
+    34: "e121006409000164500000000000000268e46400007864640000",  # Star shining
+    35: "e12100640d020503500000006400000111e4640000",  # Meteoric crest
+    36: "e12100640d01010350000000000000035a646400003c646400001e64640000",  # Dynamic flow line
+    37: "e12100641f00016450000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Science
+    38: "e12100642300056450000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Midnight city
+    39: "e121006416000164500000000000000700646400003c6464000078646400001e6464000096646400005a646400000000640000",  # Advertising
+    40: "e121006424000164500000000000000700646400003c6464000078646400001e6464000096646400005a646400000000640000",  # Fireworks festival
+    41: "e12100640e00016450000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Rainbow water
+    42: "e12100640b00016450000000000000060064640000966464000078646400005a646400003c646400001e64640000",  # Quality stroke
+}
+
+# Scenes where the capture and the app data disagree, and the byte that differs
+# (offset 5, otherMode: capture 00, app 02).
+IOTBT_E0_APP_SCENE_DIFFS: Final = {33: 5, 35: 5}
+
+# Products 231 and 232 ("JunXin" in the app, VoiceControlIIUtils.isJunXin) get a
+# different list: the same 73 names, but other engines, speed 75 and palettes
+# built from eight plain colours. Keyed by the same IDs as IOTBT_E0_SCENES; the
+# nine Aurelux-only scenes (16-24) have no entry and are hidden on these products.
+# From the app's scene data, not captured from a device, and neither product
+# has been confirmed on hardware.
+IOTBT_E0_SCENES_JUNXIN: Final = {
+    1: "e1210064010001504b0000000000000200646400003c64640000",  # Christmas 1 (syncBreathe)
+    2: "e1210064040001644b0000000000000300646400003c646400001e64640000",  # Christmas 2 (asyncJump)
+    3: "e1210064140001646400000000000004000064000000646400001e646400003c64640000",  # Christmas 3 (colorfulAlwaysOn)
+    4: "e1210064090001504b00000000000003006464000078646400003c64640000",  # Halloween 1 (starFlicker)
+    5: "e1210064050001644b0000000000000296646400005a64640000",  # Halloween 2 (syncGradient)
+    6: "e12100640f0001504b00000000000003006464000096646400003c64640000",  # Halloween 3 (cover)
+    7: "e1210064220001644e0000000000000200646400009664640000",  # Valentine's Day (colorAsyncFlicker)
+    8: "e12100641a0001644b0000000000000200646400001e64640000",  # Thanksgiving (interval)
+    9: "e1210064140001504b00000000000003006464000000000000001e64640000",  # Mother's Day (colorfulAlwaysOn)
+    10: "e1210064140001504b0000000000000378646400005a646400000000000000",  # Father's Day (colorfulAlwaysOn)
+    11: "e1210064120001504b000000000000035a646400003c646400000000000000",  # Forest day (fillingJump)
+    12: "e1210064200001644b0000000000000300646400001e646400009664640000",  # New Year (flickerTransform)
+    13: "e12100640b0001644b00000000000007000064000000646400001e646400003c646400005a6464000078646400009664640000",  # Children's Day (marquee)
+    14: "e1210064040001644b0000000000000200646400000000640000",  # Easter (asyncJump)
+    15: "e1210064010001644b00000000000007000064000000646400001e646400003c646400005a6464000078646400009664640000",  # Birthday (syncBreathe)
+    25: "e12100640b0005644b007864640000011e64640000",  # Meteor shower (marquee)
+    26: "e12100640a0001644b0000000000000200646400003c64640000",  # Fantasy fireworks (blossom)
+    27: "e12100640b0001644b000000000000021e646400005a64640000",  # Summer Wind (marquee)
+    28: "e12100640a0001644b0000000000000200006400000000000000",  # Moonlight (blossom)
+    29: "e12100640a0001644b00000000000004006464000000006400003c646400005a64640000",  # Journey to the planet (blossom)
+    30: "e12100640a0001644b0000006400000378646400005a646400009664640000",  # Dynamic rhythm (blossom)
+    31: "e1210064200001504b0000000000000696646400000000640000786464000000646400005a646400001e64640000",  # Champagne party (flickerTransform)
+    32: "e12100640b0001644b00000000000005006464000078646400003c6464000000006400000000000000",  # Movie night (marquee)
+    33: "e1210064090205034b007264640000010000640000",  # Astral summit (starFlicker)
+    34: "e1210064090001644b0000000000000278646400000000640000",  # Star shining (starFlicker)
+    35: "e12100640a0205034b0000006400000200000000000000640000",  # Meteoric crest (blossom)
+    36: "e12100640b0101034b0000000000000300006400005a646400000000000000",  # Dynamic flow line (marquee)
+    37: "e12100640b0001644b00000000000006006464000078646400003c6464000000006400005a646400000000000000",  # Science (marquee)
+    38: "e1210064230005644b00000000000005006464000078646400003c6464000000006400005a64640000",  # Midnight city (accumulation)
+    39: "e1210064030001644b00000000000007000064000000646400001e646400003c646400005a6464000078646400009664640000",  # Advertising (syncJump)
+    40: "e1210064090001644b0000000000000200006400007864640000",  # Fireworks festival (starFlicker)
+    41: "e1210064050001644b00000000000007000064000000646400001e646400003c646400005a6464000078646400009664640000",  # Rainbow water (syncGradient)
+    42: "e12100640b0001644b00000000000003006464000096646400007864640000",  # Quality stroke (marquee)
+    43: "e12100640f0001644b0000000000000200646400000000000000",  # Late autumn (cover)
+    44: "e12100640b0001644b0000000000000278646400003c64640000",  # Sea Wave (marquee)
+    45: "e12100640f0001644b0000000000000278646400005a64640000",  # Iceland Blue (cover)
+    46: "e12100640f0001644b0000000000000278646400001e64640000",  # Glacier Express (cover)
+    47: "e1210064010001504b0000000000000200000000001e64640000",  # Night of fireflies (syncBreathe)
+    48: "e1210064040001644b000000000000013c64640000",  # Green Meadow (asyncJump)
+    49: "e12100640102010363000000000000045a6464000000000000005a646400000000000000",  # Northern Lights (syncBreathe)
+    50: "e12100640b0001034b00000000000007000064000000646400001e646400003c646400005a6464000078646400009664640000",  # Fantasy Meteor (marquee)
+    51: "e1210064140001644b000000000000025a646400001e64640000",  # Early spring (colorfulAlwaysOn)
+    52: "e12100640b0001644b0000000000000200646400001e64640000",  # Volcanic Eruption (marquee)
+    53: "e1210064200001644b0000000000000378646400001e646400000000640000",  # Starry night sky (flickerTransform)
+    54: "e1210064070001644b000000000000025a646400000000640000",  # Thunder and lightning (syncStrobe)
+    55: "e1210064200001644b00000000000003006464000096646400000000640000",  # Game (flickerTransform)
+    56: "e1210064220001644b00000000000003006464000078646400009664640000",  # Party (colorAsyncFlicker)
+    57: "e12100640f0001644b00000000000007000064000000646400001e646400003c646400005a6464000078646400009664640000",  # Trend (cover)
+    58: "e12100640b0001644b00000000000007000064000000646400001e646400003c646400005a6464000078646400009664640000",  # Holiday (marquee)
+    59: "e1210064200001644b0000000000000400646400001e646400003c646400000000640000",  # Bonfire Party (flickerTransform)
+    60: "e1210064040001644b00000000000007000064000000646400001e646400003c646400005a6464000078646400009664640000",  # Neon world (asyncJump)
+    61: "e12100640a0001504b000000000000010000640000",  # Candlelight Dinner (blossom)
+    62: "e1210064050001644b0000000000000296646400000000640000",  # Confession Surprise (syncGradient)
+    63: "e1210064090001644b0000000000000200006400009664640000",  # Dating (starFlicker)
+    64: "e12100640f0005644b0000000000000296646400000000640000",  # Wedding Vow (cover)
+    65: "e1210064080001644b00000000000007000064000000646400001e646400003c646400005a6464000078646400009664640000",  # Music Box Beats (asyncStrobe)
+    66: "e1210064140001644b0000000000000200646400009664640000",  # Rose Petal (colorfulAlwaysOn)
+    67: "e1210064090001644b0000000000000496646400003c646400001e646400005a64640000",  # Garden Picnic (starFlicker)
+    68: "e1210064140001644b0000000000000200000000000000640000",  # Night Lamp (colorfulAlwaysOn)
+    69: "e12100641a0001644b0000000000000200000000000000640000",  # Sunlight (interval)
+    70: "e12100640b0005054b0000000000000300000000005a646400000000640000",  # Cozy (marquee)
+    71: "e12100641a0001644b0000000000000200000000000000640000",  # Sports (interval)
+    72: "e1210064050001644b0000000000000200000000000000640000",  # Work (syncGradient)
+    73: "e12100640b0001644b0000000000000200006400001e64640000",  # Dinner (marquee)
+    74: "e1210064140001504b000000000000013c64640000",  # Patio (colorfulAlwaysOn)
+    75: "e1210064140001644b0000000000000278646400000000640000",  # Night View (colorfulAlwaysOn)
+    76: "e1210064010001644b0000000000000200006400000000000000",  # Cloakroom (syncBreathe)
+    77: "e1210064090001644b000000000000025a646400003c64640000",  # Rest (starFlicker)
+    78: "e12100640a0001644b000000000000010000640000",  # Read (blossom)
+    79: "e1210064050001504b0000000000000200006400000000000000",  # Outdoor Lighting (syncGradient)
+    80: "e1210064230001644b00000000000007000064000000646400001e646400003c646400005a6464000078646400009664640000",  # Childlike (accumulation)
+    81: "e1210064010001644b0000000000000278646400000000640000",  # Camping (syncBreathe)
+    82: "e1210064230001504b000000000000023c646400000000640000",  # Meditation (accumulation)
+}
+
+IOTBT_E0_SCENES_BY_PRODUCT: Final = {
+    231: IOTBT_E0_SCENES_JUNXIN,
+    232: IOTBT_E0_SCENES_JUNXIN,
 }
 
 
+def iotbt_e0_scene_table(product_id: int | None) -> dict[int, str]:
+    """Return the E1 21 scene templates for a product (default table if no variant)."""
+    return IOTBT_E0_SCENES_BY_PRODUCT.get(product_id, IOTBT_E0_SCENES)
+
+
+def iotbt_e0_hidden_scenes(product_id: int | None) -> frozenset[int]:
+    """Return the effect IDs a product is not offered, worked out from fx.
+
+    A scene is hidden when the product's table has no template for it, when its
+    fx byte is above const.IOTBT_E0_MAX_FX_BY_PRODUCT, or when its fx byte is in
+    const.IOTBT_E0_UNSUPPORTED_FX_BY_PRODUCT. Working from the fx byte means
+    scenes added later are covered without listing IDs by hand. The EC 03 music
+    IDs are included for const.IOTBT_E0_NO_EC03_MUSIC_PRODUCT_IDS.
+    """
+    table = iotbt_e0_scene_table(product_id)
+    max_fx = IOTBT_E0_MAX_FX_BY_PRODUCT.get(product_id)
+    bad_fx = IOTBT_E0_UNSUPPORTED_FX_BY_PRODUCT.get(product_id, frozenset())
+    hidden = set()
+    if product_id in IOTBT_E0_NO_EC03_MUSIC_PRODUCT_IDS:
+        hidden.update(IOTBT_E0_MUSIC_EFFECTS)
+    if table is IOTBT_E0_SCENES and max_fx is None and not bad_fx:
+        return frozenset(hidden)
+    for eid in IOTBT_E0_SCENES:
+        template = table.get(eid)
+        if template is None:
+            hidden.add(eid)
+            continue
+        fx = int(template[8:10], 16)
+        if (max_fx is not None and fx > max_fx) or fx in bad_fx:
+            hidden.add(eid)
+    return frozenset(hidden)
+
+
 def build_iotbt_e0_effect_command(
-    effect_id: int, brightness: int = 100, speed: int | None = None
+    effect_id: int, brightness: int = 100, speed: int | None = None,
+    product_id: int | None = None,
 ) -> bytearray | None:
     """Scene command (E1 21) for the E0 01 string-light family, or None if unknown.
+
+    product_id selects a per-product scene table (IOTBT_E0_SCENES_BY_PRODUCT);
+    every other product, and None, uses IOTBT_E0_SCENES.
 
     brightness is 0-100 and goes in byte 3 (E1 21 00 <bright> <fx> ...), the field
     the issue #126 capture notes label as overall brightness. At 100 the payload is
@@ -424,13 +652,67 @@ def build_iotbt_e0_effect_command(
     sending different values and seeing the state reply echo each one. None keeps
     the captured value (0x50 in nearly every template).
     """
-    template = IOTBT_E0_SCENES.get(effect_id)
+    template = iotbt_e0_scene_table(product_id).get(effect_id)
     if template is None:
         return None
     raw_cmd = bytearray.fromhex(template)
     raw_cmd[3] = max(1, min(100, brightness))
     if speed is not None:
         raw_cmd[8] = max(1, min(100, speed))
+    return wrap_command(raw_cmd, cmd_family=0x0A)
+
+
+# Default colours of the app's music page (VoiceControlIIMusicBizState._getColor):
+# red, yellow, green, cyan, blue, magenta, as [hs_hi hs_lo V cct cctV].
+_IOTBT_E0_MUSIC_COLOURS: Final = bytes.fromhex(
+    "0064640000" "1e64640000" "3c64640000" "5a64640000" "7864640000" "9664640000"
+)
+
+
+def build_iotbt_e0_music_command(
+    mode: int, brightness: int = 100, sensitivity: int = 50
+) -> bytearray | None:
+    """Music mode (EC 03) for the E0 01 string-light family, device microphone.
+
+        EC 03 <micOpen> <brightness> <mode> <afterglow> <sensitivity> <n>
+              n*[hs_hi hs_lo V cct cctV]
+
+    Layout and field names are from the vendor app (Dazzle Bright):
+    buildMusicModeHEXCommand (app_common_command_lib/voice_control_ii/builder.dart)
+    and its caller VoiceControlIICommandHandlerMixin.sendMusicModeCommand, which
+    logs the arguments as micOpen, allBrightness, cmdMusicModeType,
+    remnantLightOpen, sensitivity and colors. mode is CmdMusicModeType 1-9 (see
+    const.IOTBT_E0_MUSIC_EFFECTS). The command goes out through the same
+    sendNoResponse path as E1 21, so cmd_family is 0x0A like the scenes.
+
+    Not confirmed against a device or a capture. What is taken from the app and
+    what is assumed:
+    - micOpen (byte 2): the app sends 0 for its "app music" and "phone mic"
+      sources and the device-mic switch state for the "device mic" source. 1 is
+      sent here because the device microphone is the only source Home Assistant
+      can use. That 1 means "listen on the built-in mic" is read from the field
+      name, not seen on the wire.
+    - afterglow (byte 5): the per-mode "enableAfterglow" flag, false in every
+      default mode of the app, so 0.
+    - brightness and sensitivity are 0-100; the app's defaults for the device
+      mic are 100 and 50.
+    - colours: the six default colours of the app's music page. Whether each
+      mode's own default list is those same six could not be read from the
+      binary (the list's initialiser is not in the disassembly).
+    Returns None for a mode outside 1-9.
+    """
+    if not 1 <= mode <= 9:
+        return None
+    colours = _IOTBT_E0_MUSIC_COLOURS
+    raw_cmd = bytearray([
+        0xEC, 0x03,
+        0x01,                               # micOpen: device microphone
+        max(1, min(100, brightness)),
+        mode,
+        0x00,                               # afterglow off
+        max(0, min(100, sensitivity)),
+        len(colours) // 5,
+    ]) + colours
     return wrap_command(raw_cmd, cmd_family=0x0A)
 
 
@@ -1386,6 +1668,7 @@ def build_effect_command(
     fg_rgb: tuple[int, int, int] | None = None,
     bg_rgb: tuple[int, int, int] | None = None,
     iotbt_effect_count: int = IOTBT_DEFAULT_EFFECT_COUNT,
+    iotbt_e0_product_id: int | None = None,
 ) -> bytearray | None:
     """
     Build effect command based on device effect type.
@@ -1401,6 +1684,8 @@ def build_effect_command(
         fg_rgb: Foreground RGB for static effects (optional)
         bg_rgb: Background RGB for static effects (optional)
         iotbt_effect_count: Highest 0xE0 0x02 effect ID for IOTBT devices
+        iotbt_e0_product_id: Advertised product ID of an E0 01 family device,
+            for products with their own E1 21 scene table
 
     Returns:
         Command packet or None if effect type is NONE
@@ -1416,7 +1701,13 @@ def build_effect_command(
           Speed parameter is used as mic sensitivity for music mode
     """
     if effect_type == EffectType.IOTBT_E0:
-        return build_iotbt_e0_effect_command(effect_id, brightness, speed)
+        if effect_id >= 0x100:
+            # EC 03 music mode (mode << 8); speed carries the mic sensitivity,
+            # as it does for the E1 05 music effects of the other IOTBT families.
+            return build_iotbt_e0_music_command(effect_id >> 8, brightness, speed)
+        return build_iotbt_e0_effect_command(
+            effect_id, brightness, speed, product_id=iotbt_e0_product_id
+        )
     if effect_type == EffectType.IOTBT_SEGMENT:
         # Standard IOTBT devices use different commands for regular effects vs music effects
         if effect_id >= 0x100:

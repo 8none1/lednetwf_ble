@@ -17,7 +17,7 @@ This integration supports various models of Zengge LEDnetWF devices, which may a
 - Magic Hue
 - Bluetooth full colors selfie ring light
 - Devices advertising as "iotb" prefix. Several IOTBT protocol families are supported: the older "Telink" style (hue colour + classic effects), the newer "segment" style (per-segment addressable colour + the full built-in scene/effect list, e.g. the "IOTBT6BA" USB corner lamp), and Christmas string lights with named scenes (e.g. Minetom / Aurelux and Surplife string lights). The integration auto-detects which family a device uses, and you can override it manually if needed (see [IOTBT Protocol](#iotbt-protocol-telink-vs-segment)).
-- IR + Bluetooth Christmas string lights sold with the Aurelux or Surplife apps (Minetom and similar): power, colour, brightness and the 42 named scenes. The Surplife Christmas tree star (`IOTBTAF1`) has trial support in the beta releases.
+- IR + Bluetooth Christmas string lights sold with the Aurelux or Surplife apps (Minetom and similar): power, colour, brightness, 82 named scenes and music modes that use the built-in microphone. The Surplife Christmas tree star (`IOTBTAF1`) has trial support in the beta releases.
 
 New devices using the Zengge platform are being released all the time.  We support as many of these as we can.  If you have a device which isn't supported, please log an issue and we will work with you to try and add support.
 
@@ -98,7 +98,7 @@ Devices whose name begins with `IOTBT` come in several protocol families that ad
 - **Telink** - hue-based colour and classic effects.
 - **Segment** - per-segment addressable colour and palette-based scenes.
 - **v3** - Telink-style power with a different colour command. Effects are not supported on this family.
-- **String lights** - Christmas string lights with 42 named scenes. These are recognised by their product ID, so there is no manual option for them; leave the setting on `auto`.
+- **String lights** - Christmas string lights with 82 named scenes. These are recognised by their product ID, so there is no manual option for them; leave the setting on `auto`.
 
 The integration auto-detects which family a device belongs to. Because the two can be genuinely hard to tell apart (and the distinguishing data can change after a device firmware update), you can override the choice:
 
