@@ -66,8 +66,11 @@ APP_SCENE_PAYLOADS = {
 }
 
 
-def test_every_effect_has_a_captured_payload():
-    assert set(APP_SCENE_PAYLOADS) == set(IOTBT_SEGMENT_EFFECTS)
+def test_every_captured_effect_has_a_payload():
+    # 1-46 are the captured scenes. 47 onwards come from the vendor app's preset
+    # table and are covered by tests/test_iotbt_segment_app_scenes.py.
+    assert set(APP_SCENE_PAYLOADS) == {eid for eid in IOTBT_SEGMENT_EFFECTS if eid <= 46}
+    assert set(APP_SCENE_PAYLOADS) == set(range(1, 47))
 
 
 @pytest.mark.parametrize("effect_id", sorted(APP_SCENE_PAYLOADS))

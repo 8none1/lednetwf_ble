@@ -1721,9 +1721,11 @@ class LEDNetWFDevice:
             from .const import IOTBT_E0_EFFECTS
             return IOTBT_E0_EFFECTS.get(effect_id)
         elif eff_type == EffectType.IOTBT_SEGMENT:
-            # IOTBT segment-based variant: 99 effects (1-99)
-            from .const import IOTBT_SEGMENT_EFFECTS
-            return IOTBT_SEGMENT_EFFECTS.get(effect_id)
+            # IOTBT segment variant: scenes (1-255) and music modes (0x100+)
+            from .const import IOTBT_SEGMENT_EFFECTS, IOTBT_SEGMENT_MUSIC_EFFECTS
+            if effect_id in IOTBT_SEGMENT_EFFECTS:
+                return IOTBT_SEGMENT_EFFECTS[effect_id]
+            return IOTBT_SEGMENT_MUSIC_EFFECTS.get(effect_id)
         return None
 
     def _log_identity_once(self) -> None:

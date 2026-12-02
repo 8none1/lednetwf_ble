@@ -863,3 +863,28 @@ Byte 3 of `E1 01` is scene brightness (1-100). Every one of the 46 captures has 
 but the #139 reporter tested by eye: Iceland Blue at 20 is clearly dimmer, and 100 restores
 full brightness. The builder now puts HA's brightness there (beta30), and a brightness
 change on a running scene re-sends the scene with the new byte 3.
+
+### IOTBT music modes 5, 6, 9, 10 and 11 do exist; `E1 01` field names
+
+**Date**: 2 December 2026 (vendor "Dazzle Bright" app, blutter asm)
+
+`build_iotbt_music_command` and `const.IOTBT_MUSIC_EFFECTS` said that only music modes
+1, 2, 3, 4, 7, 8, 12 and 13 exist and that 5, 6, 9, 10 and 11 "don't exist". That came
+from the old integration's list, not from the protocol. The app's `MusicTypeExt.value`
+defines wire modes 1-26 (`const.IOTBT_SEGMENT_MUSIC_MODE_NAMES`). Byte 4 of `E1 05` is
+that value, not the preset's list id: the page stores `MusicTypeExt.value(type)` in
+`CommandSymphonyMusicParams`, and `buildSymphonyMusicHEXCommand` writes it as the third
+byte after `E1 05`. The docstring also gave the payload as 46 bytes; the payload is 54.
+The segment family now lists all 26; modes outside the old eight have not been seen on a
+device. Bytes 5, 6 (direction 1-4 in the app) and 24 still go out as `0x00`.
+
+The `E1 01` scene bytes have app names: byte 4 `performMode`, byte 5 `otherMode` (our old
+`m1`), byte 6 `direction` (our old `m2`: 1 right, 2 left, 3 open, 4 close, 5 fRightLeft,
+6 fOpenClose), byte 7 `density` (the "fixed" `0x64`), byte 9 `rotate`. The app's preset
+table regenerates 44 of the 46 captured payloads byte for byte
+(`tests/test_iotbt_segment_app_scenes.py`). Game and Volcanic Eruption differ from the app
+table and keep the captured bytes. Scenes 47-77 come from that table alone, without a
+capture.
+
+Lesson: "does not exist" in an inherited comment usually means "was not in the list I
+copied". Check the app before repeating the claim.
