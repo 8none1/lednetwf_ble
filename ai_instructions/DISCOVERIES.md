@@ -1069,8 +1069,8 @@ IC index, 400 LEDs, wiring 01). That reading is inferred from the layout.
 
 **Date**: 2 December 2026
 
-**Products**: every IOTBT family keyed on the advertised product ID (segment 121 / 170 /
-173, v3 62 / 134, E0 01 100 / 197 / 253).
+**Products**: every IOTBT family keyed on the advertised product ID
+(`IOTBT_SEGMENT_PRODUCT_IDS`, `IOTBT_V3_PRODUCT_IDS`, `IOTBT_E0_PRODUCT_IDS`).
 
 The integration only learned the real product ID from service data. A connected device
 stops advertising, and a device added by name may not have been seen at all, so until the
