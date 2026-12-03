@@ -163,7 +163,7 @@ actions:
       effect: breath
 ```
 
-After the action, Home Assistant shows the light as on with no effect selected. Picking a colour, white or an effect replaces the zone pattern. A `static` pattern survives turning the light off and on. A `[0, 0, 0, 255]` entry only lights on strings with a warm-white LED (products 88 and 134); on the others the zone stays dark.
+After the action, Home Assistant shows the light as on with no effect selected. Picking a colour, white or an effect replaces the zone pattern. A `static` pattern survives turning the light off and on. The string may flicker briefly each time the zones change; the vendor app does the same. A `[0, 0, 0, 255]` entry only lights on strings with a warm-white LED (products 88 and 134); on the others the zone stays dark.
 
 ## Bluetooth scanning, connections and proxies
 

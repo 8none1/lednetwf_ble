@@ -224,7 +224,7 @@ EC 03 <micOpen> <allBrightness> <cmdMusicModeType> <remnantLightOpen> <sensitivi
 | Byte | Field | Integration sends |
 |---|---|---|
 | 2 | micOpen | `01`. The app sends 0 for its app-music and phone-mic sources and the switch state for the device-mic source. That 1 means "listen on the built-in microphone" is read from the name, not seen on the wire. |
-| 3 | allBrightness | Brightness 1-100 |
+| 3 | allBrightness | Brightness 1-100, the light's current brightness. The app sends its music slider's value, 100 by default. |
 | 4 | cmdMusicModeType | 1-9 |
 | 5 | remnantLightOpen (afterglow) | `00`. False in every default mode of the app. |
 | 6 | sensitivity | The Effect Speed slider, 0-100. Default 50. |
@@ -233,7 +233,7 @@ EC 03 <micOpen> <allBrightness> <cmdMusicModeType> <remnantLightOpen> <sensitivi
 
 Modes **[asm]**: 1 syncBreath, 2 asyncBreath, 3 gradient, 4 jump, 5 strobe, 6 bgColorFlicker, 7 columnarRhythm, 8 water, 9 spectrum.
 
-**Status:** **[capture]** issue #155: the Ollny app on product 134 sent modes 1-4 with this layout and six default colours, each preceded by `EC 04`. That capture used the app's own audio source, so micOpen was `00` and the lights did nothing; the integration's micOpen `01` (device microphone) is still untested. The colour list is an assumption. The contents of the app's own default colour list could not be read (the initialiser is not in the disassembly).
+**Status:** **[capture]** issue #155: the Ollny app on product 134 sent modes 1-4 with this layout and six default colours, each preceded by `EC 04`. That capture used the app's own audio source, so micOpen was `00` and the lights did nothing. **[device]** (134, 2.0.1-beta37): micOpen `01` listens on the built-in microphone. Modes 1-8 react to sound, 7 and 8 included although the Ollny app offers only 1-6. Mode 9 (spectrum) is accepted (state reply `23 62 09 64`) but lights nothing, so it is hidden on 134 (`const.IOTBT_E0_HIDDEN_MUSIC_BY_PRODUCT`). The colour list is an assumption. The contents of the app's own default colour list could not be read (the initialiser is not in the disassembly).
 
 **[asm]** `EC 03` is sent by the `voiceControlIIPage` music component only (`voice_control_ii_music_biz_component/effect.dart`). The `voiceControlPage` products (87, 88, 100, 195) and the `voiceControlSymphonyPage` products (253, 514) send `E1 24` instead and are not offered these modes (`const.IOTBT_E0_NO_EC03_MUSIC_PRODUCT_IDS`). An older version of this document said `EC 03` belonged to `voiceControlSymphonyPage` too; that was wrong. The E0 01 family is never sent `E1 05`.
 

@@ -92,12 +92,13 @@ async def _async_set_zones(entity: LightEntity, call: ServiceCall) -> None:
             f"{entity.entity_id} does not support zone colours: set_zones only "
             "works on E0 01 family string lights"
         )
-    ok = await device.set_zones(
-        list(call.data["colors"]),
-        call.data["effect"],
-        call.data["speed"],
-        call.data[ATTR_BRIGHTNESS],
-    )
+    async with device.command_lock:
+        ok = await device.set_zones(
+            list(call.data["colors"]),
+            call.data["effect"],
+            call.data["speed"],
+            call.data[ATTR_BRIGHTNESS],
+        )
     if not ok:
         raise HomeAssistantError(f"Sending zone colours to {entity.entity_id} failed")
     entity.async_write_ha_state()
@@ -301,6 +302,11 @@ class LEDNetWFLight(LightEntity):
         return next(iter(self._attr_supported_color_modes))
 
     async def async_turn_on(self, **kwargs: Any) -> None:
+        """Turn the light on, one command at a time (see device.command_lock)."""
+        async with self._device.command_lock:
+            await self._async_turn_on(**kwargs)
+
+    async def _async_turn_on(self, **kwargs: Any) -> None:
         """Turn the light on."""
         _LOGGER.debug("turn_on called with kwargs: %s", kwargs)
 
@@ -397,7 +403,8 @@ class LEDNetWFLight(LightEntity):
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the light off."""
-        await self._device.turn_off(kwargs.get(ATTR_TRANSITION))
+        async with self._device.command_lock:
+            await self._device.turn_off(kwargs.get(ATTR_TRANSITION))
 
 
 class LEDNetWFBackgroundLight(LightEntity):

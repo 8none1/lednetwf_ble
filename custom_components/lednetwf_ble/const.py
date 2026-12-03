@@ -191,18 +191,20 @@ IOTBT_E0_WARM_WHITE_PRODUCT_IDS: Final = frozenset({88, 134, 2456})
 
 # Effects of the lednetwf_ble.set_zones action (E0 01 family only).
 #
-# "static" is the paint command (E1 23, protocol.build_iotbt_e0_paint_command):
-# every zone holds its colour. Confirmed on product 134 (issue #155).
+# Every effect is the EC 13 command (protocol.build_iotbt_e0_smear_command),
+# byte 3. "static" is the app's eighth value, fixed 0x1A
+# (IOTBT_E0_ZONE_FIXED): every zone holds its colour. The Ollny app's eighth
+# button sends it, and direct writes on product 134 held still, through power
+# off/on (issue #155). Before 2.0.1-beta38 "static" sent E1 23, which the app
+# only sends as a live preview while its multi-frame page is edited.
 #
-# The rest are the per-zone animations of the EC 13 command
-# (protocol.build_iotbt_e0_smear_command), byte 3. Names and values are the
+# The rest are the per-zone animations. Names and values are the
 # vendor app's CmdSmearSingleEffectType enum (Dazzle Bright,
 # app_common_command_lib/voice_control_ii/bean/cmd_smear_effect_type.dart,
 # values in blutter objs.txt): loopRight 0x13, loopLeft 0x14, marqueeLeft 0x15,
 # marqueeRight 0x16, marqueeLeftRight 0x17, blink 0x18, breath 0x19. An Ollny
 # app capture on product 134 sent 0x13-0x19 for the page's seven animation
-# buttons in that order (issue #155). The enum's eighth value, fixed 0x1A, is
-# left out: it is untested, and "static" already holds the zones still.
+# buttons in that order (issue #155).
 IOTBT_E0_ZONE_EFFECTS: Final = {
     "static": None,
     "loop_right": 0x13,        # the app page's default
@@ -216,14 +218,23 @@ IOTBT_E0_ZONE_EFFECTS: Final = {
 # More zones than this would not fit one write at the 247-byte MTU these
 # controllers negotiate (8-byte header + 14 + 7 per zone).
 IOTBT_E0_SMEAR_MAX_ZONES: Final = 30
-# The static paint command (E1 23) carries one entry per zone; the app always
-# sends 16, the zone count these controllers report.
+# EC 13 byte 3 for "static": fixed in the app's CmdSmearSingleEffectType.
+IOTBT_E0_ZONE_FIXED: Final = 0x1A
+# Entries in a static (fixed) zone command and in the E1 23 paint command; the
+# app always sends 16, the zone count these controllers report.
 IOTBT_E0_PAINT_ZONES: Final = 16
-# Products whose white mode uses the paint command with every zone on the
-# warm-white channel. On product 134 (Ollny IOTBT226) that lights pure warm
-# white, while the app's own white (E0 01 00 C1, build_iotbt_e0_white_command)
-# mixes in blue. Confirmed by direct writes on that device only.
+# Products whose white mode uses the static zone command (EC 13 fixed) with
+# every zone on the warm-white channel. On product 134 (Ollny IOTBT226) that
+# lights pure warm white, while the app's own white (E0 01 00 C1,
+# build_iotbt_e0_white_command) mixes in blue. Confirmed by direct writes on
+# that device only. Brightness changes flicker briefly, as every zone update
+# does on that string.
 IOTBT_E0_PAINT_WHITE_PRODUCT_IDS: Final = frozenset({134})
+
+# EC 03 music modes a product accepts but shows nothing for, so they are hidden.
+# Product 134: Spectrum (9) gives a state reply but no light (issue #155); modes
+# 7 and 8 work there although the Ollny app offers only 1-6.
+IOTBT_E0_HIDDEN_MUSIC_BY_PRODUCT: Final = {134: frozenset({0x900})}
 
 # Scenes of the default E1 21 table that drive the warm-white channel alone
 # (protocol.IOTBT_E0_SCENES 119-127, from an Ollny app capture on product 134).

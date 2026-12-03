@@ -121,6 +121,22 @@ def test_device_rejects_unknown_animation():
 
 # Static paint (E1 23). M1 is byte-identical to the app's last preview write.
 PAINT_HEADER = "e123011a0000640010"
+FIXED_HEADER = "ec13011a00000000000000004b10"
+# Packet B from issue #155: every zone warm white at 100, EC 13 fixed. Written
+# from nRF Connect, the zones held still, survived power off/on, and lit pure
+# warm white.
+FIXED_RED_GREEN = (
+    "ec13011a00000000000000004b1001006464000000023c646400000003006464000000043c"
+    "646400000005006464000000063c646400000007006464000000083c6464000000090064"
+    "640000000a3c64640000000b0064640000000c3c64640000000d0064640000000e3c6464"
+    "0000000f006464000000103c6464000000"
+)
+FIXED_WHITE_100 = (
+    "ec13011a00000000000000004b100100000000640002000000006400030000000064000400"
+    "000000640005000000006400060000000064000700000000640008000000006400090000"
+    "000064000a0000000064000b0000000064000c0000000064000d0000000064000e000000"
+    "0064000f00000000640010000000006400"
+)
 OFF = "00" * 7
 
 
@@ -148,19 +164,21 @@ def _sent(d) -> list[str]:
     return [body(call.args[0]) for call in d._send_command.call_args_list]
 
 
-def test_static_zone_colours_use_paint():
+def test_static_zone_colours_use_fixed():
     import asyncio
     from unittest.mock import AsyncMock
 
     d = make_device()
     d._send_command = AsyncMock(return_value=True)
     assert asyncio.run(d.set_zones([(255, 0, 0), (0, 255, 0)]))
-    assert _sent(d)[0].startswith(PAINT_HEADER)
+    # Two colours repeat along 16 zones: packet A of issue #155 (red/green
+    # alternating, fixed), which held still on the string.
+    assert _sent(d)[0] == FIXED_RED_GREEN
     assert asyncio.run(d.set_zones([(255, 0, 0)], effect="breath", speed=11))
     assert _sent(d)[1].startswith("ec1301190000000000000000" + "0b01")
 
 
-def test_white_mode_on_134_is_paint_white():
+def test_white_mode_on_134_is_fixed_white():
     import asyncio
     from unittest.mock import AsyncMock
 
@@ -168,7 +186,7 @@ def test_white_mode_on_134_is_paint_white():
     assert d.has_e0_white
     d._send_command = AsyncMock(return_value=True)
     assert asyncio.run(d.set_white(255))
-    assert _sent(d)[0] == PAINT_HEADER + "00000000006400" * 16
+    assert _sent(d)[0] == FIXED_WHITE_100
 
 
 def test_action_effect_lists_agree():

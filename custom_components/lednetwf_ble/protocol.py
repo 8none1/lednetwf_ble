@@ -20,6 +20,7 @@ from .const import (
     IOTBT_E0_EFFECTS,
     IOTBT_E0_MAX_FX_BY_PRODUCT,
     IOTBT_E0_MUSIC_EFFECTS,
+    IOTBT_E0_HIDDEN_MUSIC_BY_PRODUCT,
     IOTBT_E0_MUSIC_V2_EFFECTS,
     IOTBT_E0_MUSIC_V2_SYMPHONY_EFFECTS,
     IOTBT_E0_MUSIC_V2_SYMPHONY_PRODUCT_IDS,
@@ -430,10 +431,32 @@ def build_iotbt_e0_smear_command(
     return wrap_command(raw_cmd, cmd_family=0x0A)
 
 
+def build_iotbt_e0_fixed_command(
+    colors: list[tuple[int, ...]], brightness: int = 100, zones: int = 16
+) -> bytearray:
+    """Static per-zone colours: EC 13 with the app's "fixed" effect (0x1A).
+
+    The vendor app's single-frame smear page applies its eighth effect, fixed,
+    with EC 13 (_onSendCommand -> sendSmearSingleFrameCommand ->
+    buildSmearSingleFrameBgHexCommand). The Ollny app's eighth button sent
+    EC 13 01 1A ... 4B 10 on product 134, and direct writes held the zones still
+    and through E0 01 power off/on, with pure warm white from cctV (issue #155).
+
+    A shorter colour list is repeated to fill the zones, like the pattern
+    repeating along the string. Speed is the app's default 75 (0x4B), which the
+    state reply echoes; it has no visible effect on a fixed pattern.
+    """
+    filled = [colors[idx % len(colors)] for idx in range(zones)]
+    return build_iotbt_e0_smear_command(filled, 0x1A, 75, brightness)
+
+
 def build_iotbt_e0_paint_command(
     colors: list[tuple[int, ...]], brightness: int = 100, zones: int = 16
 ) -> bytearray:
     """Static per-zone colours (E1 23, the app's multi-frame paint preview).
+
+    Not sent by the integration since 2.0.1-beta38 (build_iotbt_e0_fixed_command
+    replaced it); kept with its tests as the record of the captured layout.
 
         E1 23 01 1A 00 00 64 00 <n> n * [00 hs_hi hs_lo V cct cctV 00]
 
@@ -894,6 +917,7 @@ def iotbt_e0_hidden_scenes(
     bad_fx = IOTBT_E0_UNSUPPORTED_FX_BY_PRODUCT.get(product_id, frozenset())
     hidden = set(IOTBT_E0_MUSIC_EFFECTS) | set(IOTBT_E0_MUSIC_V2_EFFECTS)
     hidden.difference_update(iotbt_e0_music_effects(product_id))
+    hidden.update(IOTBT_E0_HIDDEN_MUSIC_BY_PRODUCT.get(product_id, frozenset()))
     versioned: frozenset[int] = frozenset()
     is_voice_control_table = (
         table is IOTBT_E0_SCENES_VOICE_CONTROL

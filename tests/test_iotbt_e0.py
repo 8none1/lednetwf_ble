@@ -339,8 +339,11 @@ def test_products_without_a_rule_hide_nothing():
             expected |= WHITE_SCENES
         assert hidden_scene_ids(pid) == expected
         # Their music is EC 03, so the E1 24 modes are what is left out.
+        # Product 134 also hides Spectrum (EC 03 mode 9), which lights nothing
+        # on that string (issue #155).
+        music = frozenset({0x900}) if pid == 134 else frozenset()
         assert protocol.iotbt_e0_hidden_scenes(pid) == (
-            expected | frozenset(IOTBT_E0_MUSIC_V2_EFFECTS)
+            expected | frozenset(IOTBT_E0_MUSIC_V2_EFFECTS) | music
         )
 
 
@@ -906,10 +909,12 @@ def test_product_2456_is_listed_but_not_routed():
 def test_set_white_on_product_134():
     d = capture_sends(make_product(134))
     assert asyncio.run(d.set_white(128))
-    # 134 (Ollny IOTBT226) whites through the static paint command: every zone on
-    # the warm-white channel, which lit pure warm white where E0 01 00 C1 mixed
-    # in blue (IOTBT_E0_PAINT_WHITE_PRODUCT_IDS).
-    assert d.sent[-1] == "e123011a0000640010" + "00000000003200" * 16
+    # 134 (Ollny IOTBT226) whites through the static zone command (EC 13 fixed):
+    # every zone on the warm-white channel, which lit pure warm white where
+    # E0 01 00 C1 mixed in blue (IOTBT_E0_PAINT_WHITE_PRODUCT_IDS).
+    assert d.sent[-1] == "ec13011a00000000000000004b10" + "".join(
+        f"{z:02x}0000000032" + "00" for z in range(1, 17)
+    )
     assert d.white_mode and d.brightness == 128 and d.rgb_color is None
     # A colour leaves white mode and sends cct / cctV as zero again.
     asyncio.run(d.set_rgb_color((255, 0, 0), 255))
