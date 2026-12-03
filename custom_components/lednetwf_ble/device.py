@@ -109,6 +109,11 @@ class LEDNetWFDevice:
         self._disconnect_timer: asyncio.TimerHandle | None = None
         self._seq: int = 0
         self._connect_lock = asyncio.Lock()
+        # Serialises Home Assistant's turn_on/turn_off/set_zones calls. The UI can
+        # send two calls back to back (white, then brightness). Without this the
+        # second ran while the first was still connecting, before the first had
+        # recorded its mode, and the brightness change was dropped (issue #155).
+        self.command_lock = asyncio.Lock()
         # Keep-alive (disconnect_delay == 0): hold the link and reconnect when it drops
         self._keepalive_task: asyncio.Task | None = None
         self._link_lost = asyncio.Event()
@@ -2128,9 +2133,9 @@ class LEDNetWFDevice:
 
         colors[0] goes to zone 1. Each colour is (r, g, b) or (r, g, b, w),
         0-255, where w is the warm-white LED. effect is a key of
-        IOTBT_E0_ZONE_EFFECTS: "static" sends the paint command (E1 23, 16
-        zones, a shorter list repeats along the string), the others the EC 13
-        animation with that effect byte. speed 1-100 (animations only),
+        IOTBT_E0_ZONE_EFFECTS: "static" sends EC 13 with the app's fixed
+        effect (16 zones, a shorter list repeats along the string), the others
+        the EC 13 animation with that effect byte. speed 1-100 (animations only),
         brightness 0-255.
         """
         from .const import IOTBT_E0_ZONE_EFFECTS
@@ -2147,7 +2152,7 @@ class LEDNetWFDevice:
         brightness_pct = round(max(0, min(255, brightness)) * 100 / 255)
         mode = IOTBT_E0_ZONE_EFFECTS[effect]
         if mode is None:
-            packet = protocol.build_iotbt_e0_paint_command(colors, brightness_pct)
+            packet = protocol.build_iotbt_e0_fixed_command(colors, brightness_pct)
         else:
             packet = protocol.build_iotbt_e0_smear_command(
                 colors, mode, speed, brightness_pct
@@ -2363,9 +2368,9 @@ class LEDNetWFDevice:
             return False
         brightness_pct = max(1, round(brightness * 100 / 255)) if brightness > 0 else 0
         if self.has_e0_white and self._advertised_product_id in IOTBT_E0_PAINT_WHITE_PRODUCT_IDS:
-            # Every zone on the warm-white channel via the static paint command:
-            # pure warm white, where the colour command mixes in blue.
-            packet = protocol.build_iotbt_e0_paint_command([(0, 0, 0, 255)], brightness_pct)
+            # Every zone on the warm-white channel via the static zone command
+            # (EC 13 fixed): pure warm white, where the colour command mixes in blue.
+            packet = protocol.build_iotbt_e0_fixed_command([(0, 0, 0, 255)], brightness_pct)
         elif self.has_e0_white:
             # E0 01 string lights with a warm-white channel: the colour command
             # with V 0 and the level in cctV.

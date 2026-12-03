@@ -4,6 +4,27 @@ This document tracks significant findings and corrections made during the revers
 
 ## Documentation Errors Found and Fixed
 
+### `static` zones and white on 134 move to `EC 13` fixed; Spectrum hidden on 134; turn-on race
+
+**Date**: 3 December 2026 (branch `feat/beta38-ec13-fixed`, for 2.0.1-beta38)
+
+Source: issue #155 tests on product 134 (Ollny IOTBT226) of beta37 and of hand-written `EC 13` packets.
+
+- **`EC 13` with fixed `0x1A` is the app's hold-still command [capture, device].** The Ollny smudge page has an
+  eighth button off the right-hand edge of the row; it sent `EC 13 01 1A ... 4B 10`. Direct writes held still,
+  survived power off/on and gave pure warm white from `cctV`. `set_zones` `static` and white on 134 now send it;
+  `E1 23` was the multi-frame editor's preview. The packets the integration builds are byte-identical to the
+  reporter's tested packets A and B (tests pin them).
+- **Not a decompile error.** The app was right; the 2 December decode read `voice_control_ii/builder.dart` for
+  `EC 03` only and the first captures showed only `E1 23`.
+- **Spectrum (EC 03 mode 9) lights nothing on 134 [device]**, so it is hidden there. Modes 7 and 8 work although
+  the Ollny app offers only 1-6. micOpen `01` (device microphone) confirmed.
+- **Turn-on race (integration bug).** The UI sent `white` then `brightness` back to back; the second ran while
+  the first was still connecting, before white mode was recorded, and was dropped. `device.command_lock` now
+  serialises turn_on, turn_off and set_zones.
+- **Controller behaviour, not changed:** every zone update flickers (either command), brightness on a running
+  scene restarts the scene (`E1 21` resent, app the same), power-on flashes cold white (app the same).
+
 ### Product 134 confirmed on E0 01; per-zone colours (`E1 23`, `EC 13`); a decode gap
 
 **Date**: 2 December 2026 (branch `feat/issue-155-zones`, for 2.0.1-beta37)
