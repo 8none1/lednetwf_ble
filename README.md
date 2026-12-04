@@ -1,5 +1,8 @@
 # LEDnetWF BLE
 
+> [!CAUTION]
+> **Upgrading from 1.x? Delete every light and add it again.** See [Upgrading from 1.x](#upgrading-from-1x-you-must-re-add-your-lights). Upgrading from 2.x? See [Upgrading from 2.x](#upgrading-from-2x).
+
 Home Assistant custom integration for Bluetooth LED lights built on the Zengge platform: strips, bulbs, controllers, ring lights and string lights that are set up with the Zengge, Surplife, MagicHome, Aurelux or Dazzle Bright phone apps. The integration talks to the light directly over Bluetooth Low Energy. No cloud account is needed.
 
 ## Supported devices
@@ -11,7 +14,8 @@ A light is picked up when its Bluetooth name starts with `LEDnetWF`, `IOTWF` or 
 - Magic Hue
 - Bluetooth full colour selfie ring lights
 - `IOTBT...` lamps, curtain lights and controllers sold with the Surplife and Briturn apps
-- IR + Bluetooth Christmas string lights and tree toppers sold with the Aurelux, Surplife and Dazzle Bright apps (Minetom and similar)
+- IR + Bluetooth Christmas string lights, trees and tree toppers sold with the Aurelux, Surplife, Dazzle Bright and Ollny apps (Minetom, Ollny and similar)
+- Philips Chromabright string lights
 
 Devices named `IOTBT...` come in several command families. The integration works out the family from the product ID the light advertises, see [IOTBT protocol](#iotbt-protocol).
 
@@ -21,7 +25,7 @@ New devices on this platform are released all the time. If your light is not sup
 
 - Automatic discovery
 - On / off, brightness, RGB colour
-- White and colour temperature, on lights with white LEDs
+- White and colour temperature, on lights with white LEDs. Lights with a single warm-white LED (for example the sunset lamp, product 0x27, and the IOTBTC68 floor lamp) get a **white** mode with brightness only, because they have no colour temperature to set. In `light.turn_on`, use `white: <0-255>`
 - Effects, with an **Effect Speed** slider. The effect list depends on the device family:
   - 20 classic effects on simple RGB controllers
   - numbered effects plus static two-colour effects on Symphony strip controllers, with a second light entity, **Background**, for the background colour. Background is available only while one of Static Effect 2 to 10 is running and shows as unavailable otherwise
@@ -29,6 +33,7 @@ New devices on this platform are released all the time. If your light is not sup
   - 77 named scenes and 26 music modes on IOTBT segment lamps and strips
   - 82 named scenes and 9 music modes on IOTBT string lights, plus 9 warm-white scenes on strings with a warm-white LED (some products are shown a shorter list, matching what the vendor app offers)
 - A different colour on each zone of a string light, held still or moving, with the `lednetwf_ble.set_zones` action. See [Zone colours](#zone-colours-string-lights).
+- On IOTBT string lights and segment lamps the brightness slider dims a running scene. On string lights the Effect Speed slider also changes the speed of a running scene.
 - Sound reactive mode on lights with a built-in microphone. While sound reactive mode is running, the Effect Speed slider sets the microphone sensitivity.
 - Candle mode on the lights that have one
 - Fade times (`transition`) on lights whose firmware fades natively
@@ -190,9 +195,32 @@ A connection is made only when the integration sends a command. Each connection 
 - Active scanning adds very little load on an ESP32. Connections are the expensive part.
 - The main reason to keep a proxy passive is battery-powered Bluetooth devices nearby: active scanning makes those devices answer scan requests, which drains their batteries. The scanning mode is set per proxy, so use active scanning near mains-powered lights and passive scanning near battery devices.
 
-## Upgrading from 1.x
+## Upgrading from 1.x: you must re-add your lights
 
-Version 2 was a rewrite. If a light stops working after the upgrade from a 1.x release, delete the device in Home Assistant and add the device again. Lights added with any 2.x release do not need to be re-added.
+> [!CAUTION]
+> **Every light added with a 1.x release must be deleted and added again.** There is no automatic migration from 1.x.
+
+Version 2 was a rewrite, and 3.x builds on it. A light added under 1.x is missing the device data the integration now relies on. If you skip this step the light is treated as an unknown device: controls are missing, and brightness, colour and effects may do nothing or send the wrong commands.
+
+Do this for **each** light, in this order:
+
+1. In **Settings** > **Devices & services** > **LEDnetWF BLE**, delete the light.
+2. Install the new release and restart Home Assistant.
+3. Add the light again when it is discovered, or with **Add integration** > **LEDnetWF BLE**.
+4. Fix any automations, scenes and dashboards that used the old entity IDs or effect names.
+
+Lights added with any 2.x release (including the betas) do not need to be re-added.
+
+## Upgrading from 2.x
+
+No re-adding is needed. Most lights keep working as they were. Check these if you have them:
+
+1. **Effect names changed on some lights.** IOTBT segment lamps have named scenes instead of "Effect 1" to "Effect N". IOTBT string lights 87, 88, 100 and 195 use the vendor app's scene list, so some scene names changed. Product 134 has the string-light scenes instead of "Effect 1" to "Effect 12". Re-pick effects in automations and scenes that use these lights.
+2. **About 60 IOTBT product IDs now detect their command set automatically.** If you set the [IOTBT protocol](#iotbt-protocol) option by hand, try setting it back to `auto`.
+3. **The sunset lamp (0x27)** has a white mode instead of a colour temperature slider. The lamp has a single warm-white LED, so the slider never changed anything.
+4. **IOTBT lights no longer list "Sound Reactive"**, which they ignored. Their own music modes are still there.
+5. **Products 0xA1, 0xA2, 0x06, 0x08, 0x3C, 0x44, 0x48 and 0x54** get the vendor app's own power and colour commands. If something worked on 2.0.0 and stops working, please [log an issue](#reporting-a-bug) with a debug log and your product ID.
+6. **The `led_version` attribute on IOTBT lights** shows the real LED version. The old value was the firmware version.
 
 ## Reporting a bug
 
