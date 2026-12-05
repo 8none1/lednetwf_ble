@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+import warnings
 from typing import Any, Callable
 
 from bleak import BleakClient
@@ -68,6 +69,24 @@ _LOGGER = logging.getLogger(__name__)
 # How long after the last command a state frame is treated as possibly stale.
 # Replies seen on product 0xA3 and 0x1D arrive 100-200 ms after their command.
 STATE_SETTLE_SECONDS = 0.5
+
+
+def _client_mtu(client: Any) -> int | None:
+    """Return the client's ATT MTU, or None if it cannot be read.
+
+    Used only for a debug log line, so this never raises. Bleak's BlueZ
+    backend warns and returns 23 when it has not acquired the MTU, so the
+    Python warning is suppressed here and the value is treated as a hint.
+    """
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            mtu = getattr(client, "mtu_size", None)
+    except Exception:  # noqa: BLE001 - any backend error just means "unknown"
+        return None
+    if isinstance(mtu, int) and not isinstance(mtu, bool) and mtu > 3:
+        return mtu
+    return None
 
 
 class LEDNetWFDevice:
@@ -2082,6 +2101,19 @@ class LEDNetWFDevice:
             pkt_hex = ' '.join(f'0x{b:02X}' for b in packet)
             _LOGGER.debug("Sending to %s: %s", self._name, pkt_hex)
 
+            # Writes are never split into smaller packets (the apps split at
+            # min(MTU - 4, 255/512) - 8). Log when one is longer than a single
+            # ATT write can carry, so a long frame that the device ignores
+            # (E1 03 segments, EC 13 zones) shows up in debug logs. Log only.
+            mtu = _client_mtu(client)
+            if mtu is not None and len(packet) > mtu - 3:
+                _LOGGER.debug(
+                    "Write to %s is %d bytes, longer than MTU %d - 3 = %d; "
+                    "sent unsplit (the MTU may be a backend default if the "
+                    "link has not reported one)",
+                    self._name, len(packet), mtu, mtu - 3,
+                )
+
             if not is_query:
                 self._last_command_time = time.monotonic()
             await client.write_gatt_char(
@@ -3259,6 +3291,24 @@ class LEDNetWFDevice:
 
         changed = False
 
+        # IOTBT device advertising Format B manufacturer data and no service
+        # data: the product ID comes from manufacturer bytes 8-9 instead. Set
+        # only for IOTBT names (parse_manufacturer_data reports it only there).
+        # Service data, when seen, sets the same field above.
+        mf_pid = result.get("advertised_product_id")
+        if self.is_iotbt and mf_pid is not None and mf_pid != self._advertised_product_id:
+            self._advertised_product_id = mf_pid
+            _LOGGER.info(
+                "[%s] Advertised product ID: 0x%02X (%d), from manufacturer "
+                "data (no service data). Capabilities still resolved as "
+                "product 0x00 for IOTBT devices.",
+                self._name, mf_pid, mf_pid,
+            )
+            # Same rule as the service-data path: a listed segment product is
+            # segment. _is_iotbt_segment also drives effect_type.
+            if mf_pid in IOTBT_SEGMENT_PRODUCT_IDS and not self._is_iotbt_segment:
+                self._is_iotbt_segment = True
+
         # Power state
         if result.get("power_state") is not None:
             if self._is_on != result["power_state"]:
@@ -3587,11 +3637,15 @@ class LEDNetWFDevice:
                     detected["has_cw"] = True
                     _LOGGER.debug("CW capability detected")
 
-            # Step 5: Restore original state
+            # Step 5: Restore original state, with the same 0x31 family the
+            # tests above used (the white case already does). The device
+            # answered those 0x31 frames, so it is known to take them, which is
+            # not true of 3B A1. 0x31 also puts back the exact channel levels
+            # read from the state reply, where 3B A1 at V=100 would not.
             _LOGGER.debug("Restoring original state...")
             if detected["has_rgb"] and (original_r or original_g or original_b):
-                restore_cmd = protocol.build_color_command_0x3B(
-                    original_r, original_g, original_b, 100
+                restore_cmd = protocol.build_color_command_0x31(
+                    original_r, original_g, original_b, original_ww, original_cw
                 )
                 await self._send_command(restore_cmd)
             elif detected["has_ww"] or detected["has_cw"]:

@@ -96,6 +96,16 @@ def _parse_discovery(discovery: BluetoothServiceInfoBleak) -> dict | None:
     elif manu_data:
         product_id = manu_data.get("product_id")
         fw_version = manu_data.get("fw_version")
+        if product_id is None:
+            # Only the iotbt_5axx format gets here: a state frame with no
+            # product ID in it (often a v7 light whose service data was not in
+            # this advert). Try the long LEDnetWF name, and probe if that gives
+            # nothing known.
+            product_id = protocol.product_id_from_name(name)
+            if product_id not in (None, 0x00):
+                caps = get_device_capabilities(product_id)
+                if not caps or str(caps.get("name", "")).startswith("Unknown"):
+                    product_id = None
     else:
         # No manufacturer data in this advertisement. This happens under passive
         # scanning (the manu data sits in a scan response we never see) and for
