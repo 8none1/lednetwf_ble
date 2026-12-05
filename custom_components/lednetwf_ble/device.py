@@ -1613,6 +1613,20 @@ class LEDNetWFDevice:
             self.has_ic_config, self.effect_type, self.effect_type == EffectType.SIMPLE,
             result["mode_type"]
         )
+        if self._product_id == 0xA1 and len(data) >= 5:
+            # ZENGGE RGBSymphonyDeviceInfo i0() reads 0xA1's mode as 16 bits,
+            # (byte 3 << 8) | byte 4, with 0x0061 for static colour. What a
+            # running effect shows there is uncaptured, so parsing is left as
+            # it is and this line records what a real device sends.
+            _LOGGER.debug(
+                "0xA1 state mode bytes: byte3=0x%02X byte4=0x%02X (u16=0x%04X); "
+                "derived mode_type=0x%02X sub_mode=0x%02X effect_mode=%s "
+                "rgb_mode=%s white_mode=%s; raw=%s",
+                data[3], data[4], (data[3] << 8) | data[4],
+                result["mode_type"], result["sub_mode"],
+                result.get("is_effect_mode"), result.get("is_rgb_mode"),
+                result.get("is_white_mode"), bytes(data).hex(" "),
+            )
 
         # Handle different modes
         if result.get("is_effect_mode"):
@@ -1694,6 +1708,28 @@ class LEDNetWFDevice:
             _LOGGER.debug("Effect mode: effect_id=%s, brightness=%d, speed=%d (value1=%d, r=%d, g=%d)",
                           result["effect_id"], self._brightness, self._effect_speed,
                           result["value1"], result["r"], result["g"])
+
+        elif self._product_id in (0x09, 0x1C) and result["mode_type"] == 0x61:
+            # CCT lamps 9 (Ctrl_Ceiling_CCT) and 28 (TableLamp_CCT), state
+            # protocol wifibleLightStandardV1_1. Byte 11 is brightness 0-100%
+            # and byte 9 the cool share 0-100% (0 = warm), whatever byte 4
+            # holds. ZENGGE StandardCCTDeviceInfo reads them with no mode test
+            # (fields filled in COMM/Protocol/b.java c()); Dazzle Bright
+            # DeviceLampsV2 brightness/cct read them when byte 3 is 0x61.
+            self._effect = None
+            self._rgb = None
+            bright_pct = min(100, result["cw"])
+            cool_pct = min(100, result["ww"])
+            self._brightness = round(bright_pct * 255 / 100)
+            self._color_temp_kelvin = int(
+                MIN_KELVIN + cool_pct * (MAX_KELVIN - MIN_KELVIN) / 100
+            )
+            _LOGGER.debug(
+                "CCT lamp 0x%02X: brightness=%d (byte 11=%d%%), color_temp=%dK "
+                "(byte 9=%d%%)",
+                self._product_id, self._brightness, bright_pct,
+                self._color_temp_kelvin, cool_pct,
+            )
 
         elif result.get("is_white_mode"):
             # White/CCT mode - brightness from value1 (byte 5), scaled 0-100 → 0-255
@@ -2476,9 +2512,24 @@ class LEDNetWFDevice:
                 # One white channel: the app's warm_value is 8 bytes,
                 # `31 00 00 00 <level> 0F 0F cks` (products 0x06, 0x44, 0x48,
                 # 0x54). The 9-byte form carries a cool byte these do not have.
+                level = max(0, min(255, brightness))
                 packet = self._app_template_packet(
-                    "warm_value", {"value": max(0, min(255, brightness))}, prefix="31"
+                    "warm_value", {"value": level}, prefix="31"
                 )
+                if packet is None:
+                    # One white channel and no warm_value template (0x04,
+                    # 0x20, 0x26). The kelvin split would put the level on a
+                    # cool byte these products lack, so 6500 K turned the
+                    # light off. Send the whole level on the warm byte.
+                    # ZENGGE also puts the level on the warm byte for 0x04
+                    # (8-byte `31 00 00 00 W 00 0F cks`, COMM/Protocol/g0.java);
+                    # the 9-byte form is kept here, as for colour on these
+                    # products.
+                    packet = protocol.build_color_command_0x31(0, 0, 0, level, 0)
+                    _LOGGER.debug(
+                        "Single white channel, no warm_value template: WW=%d, CW=0",
+                        level,
+                    )
             if packet is None:
                 packet = protocol.build_color_command_0x31(0, 0, 0, ww, cw)
         else:
