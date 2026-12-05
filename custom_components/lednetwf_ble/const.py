@@ -298,13 +298,16 @@ MAX_KELVIN: Final = 6500
 
 
 class LedType(IntEnum):
-    """LED chip types for addressable strips.
+    """LED chip types offered for Symphony products with no vendor IC table.
 
-    Values must match device protocol (0x63 IC settings response byte 5).
-    Confirmed via device testing and protocol documentation.
+    Used only for 0xAA-0xAD (170-173), where neither app has an IC name list
+    for the 62/63 commands. Products 0xA1-0xA9 take their names from
+    SYMPHONY_IC_TYPE_TABLES below instead. Most of these names do not match
+    any vendor table (WS2812B=1 is the one that agrees with A3+), so treat
+    them as unverified. The value is the wire byte (byte 6 of the 00 63
+    reply, byte 5 of the A3 0x62 write).
     """
-    SM16703 = 0
-    WS2812B = 1   # Confirmed: device returns 1 for WS2812B
+    WS2812B = 1   # Device returns 1 for WS2812B on A3+
     SM16716 = 2
     SK6812 = 3
     INK1003 = 4
@@ -315,6 +318,90 @@ class LedType(IntEnum):
     TM1914 = 9
     UCS1903 = 10
     UCS2904B = 11
+
+
+# IC chip names per Symphony product, as (wire value, name, min LED version).
+# The wire value is what the 0x62 write and the 0x63 reply carry; only the
+# names differ between products. Min LED version: the entry is only listed by
+# the app when the device's LED version (advert byte 11) is at least this.
+# Source: ZENGGE ue/i.java:162-225. A1 uses k() (ucPopupSymphonySetting.java:138),
+# A2 uses l() (NewSymphonyActivity.java:281), A3/A4/A6/A7/A9 use m(false)
+# (SymphonySettingForA3.java:371, RGB firmware). No vendor table has value 0.
+_SYMPHONY_IC_TYPES_A1: Final = (
+    (1, "UCS1903", 0), (2, "SM16703", 0), (3, "WS2811", 0), (4, "WS2812B", 0),
+    (5, "SK6812", 0), (6, "INK1003", 0), (7, "WS2801", 2), (8, "LB1914", 2),
+)
+_SYMPHONY_IC_TYPES_A2: Final = (
+    (1, "UCS1903", 0), (2, "SM16703", 0), (3, "WS2811", 0), (4, "WS2812B", 0),
+    (5, "SK6812", 0), (6, "INK1003", 0), (7, "WS2801", 0), (8, "WS2815", 0),
+    (9, "APA102", 0), (10, "TM1914", 0), (11, "UCS2904B", 2),
+)
+_SYMPHONY_IC_TYPES_A3: Final = (
+    (1, "WS2812B", 0), (2, "SM16703", 0), (3, "SM16704", 0), (4, "WS2811", 0),
+    (5, "UCS1903", 0), (6, "SK6812", 0), (7, "SK6812RGBW", 0), (8, "INK1003", 0),
+    (9, "UCS2904B", 0), (10, "JY1903", 2), (11, "WS2812E", 3), (38, "WS2815F", 3),
+)
+SYMPHONY_IC_TYPE_TABLES: Final = {
+    0xA1: _SYMPHONY_IC_TYPES_A1,
+    0xA2: _SYMPHONY_IC_TYPES_A2,
+    0xA3: _SYMPHONY_IC_TYPES_A3,
+    0xA4: _SYMPHONY_IC_TYPES_A3,
+    0xA6: _SYMPHONY_IC_TYPES_A3,
+    0xA7: _SYMPHONY_IC_TYPES_A3,
+    0xA9: _SYMPHONY_IC_TYPES_A3,
+}
+
+
+def symphony_ic_type_names(
+    product_id: int | None,
+    led_version: int | None = None,
+    current: int | None = None,
+) -> dict[int, str]:
+    """Return {wire value: name} of the LED chip types offered for a Symphony product.
+
+    led_version: the device's LED version; None lists every entry of the table.
+    current: a saved wire value. When it is not in the list it is added as
+    "IC <n>", so saving the form unchanged writes the same byte back.
+    Products with no vendor table (0xAA-0xAD) get the LedType names.
+    """
+    table = SYMPHONY_IC_TYPE_TABLES.get(product_id)
+    if table is None:
+        names = {t.value: t.name for t in LedType}
+    else:
+        names = {
+            value: name
+            for value, name, min_version in table
+            if led_version is None or led_version >= min_version
+        }
+    if current is not None and current not in names:
+        names[current] = f"IC {current}"
+    return names
+
+
+def symphony_ic_type_value(product_id: int | None, name: str) -> int:
+    """Return the wire value of an LED chip type name from symphony_ic_type_names."""
+    for value, known in symphony_ic_type_names(product_id).items():
+        if known == name:
+            return value
+    if name.startswith("IC ") and name[3:].isdigit():
+        return int(name[3:])
+    raise KeyError(name)
+
+
+# Symphony products whose LED settings reply is 00/01 63 with 16-bit points and
+# segments, and whose 0x62 write carries music points/segments (ZENGGE
+# NewSymphonyActivity.java:216-227 for A2, SymphonySettingForA3.java:126-140
+# for A3/A4/A6/A7/A9).
+SYMPHONY_A2_A9_PRODUCT_IDS: Final = frozenset(range(0xA2, 0xAA))
+
+# Old Symphony controller (0xA1): its 62/63 LED settings form (13-byte write
+# with IC timing, 12-byte reply) is not implemented, so the options form does
+# not offer LED settings for it.
+SYMPHONY_A1_PRODUCT_ID: Final = 0xA1
+
+# FillLight (0x1D): ZENGGE queries its LED settings with 63 12 21 <cks>
+# (comman_for_fill_light.dart:3471-3560), 4 bytes, not 63 12 21 F0 <cks>.
+FILL_LIGHT_PRODUCT_ID: Final = 0x1D
 
 
 class ColorOrder(IntEnum):

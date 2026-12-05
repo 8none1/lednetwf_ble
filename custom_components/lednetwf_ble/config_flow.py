@@ -45,6 +45,9 @@ from .const import (
     LedType,
     RingLedType,
     ColorOrder,
+    SYMPHONY_A1_PRODUCT_ID,
+    symphony_ic_type_names,
+    symphony_ic_type_value,
     SimpleColorOrder,
     EffectType,
     is_supported_device,
@@ -517,17 +520,23 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
                     NumberSelectorConfig(min=1, max=255, mode=NumberSelectorMode.BOX)
                 ),
             })
-        elif caps.get("has_ic_config"):
+        elif caps.get("has_ic_config") and product_id != SYMPHONY_A1_PRODUCT_ID:
+            # 0xA1 is left out: the app writes it a 13-byte 0x62 with IC timing
+            # and reads a 12-byte reply, neither of which is implemented, so the
+            # A3 form we would send writes the wrong bytes.
             current_led_count = options.get(CONF_LED_COUNT, DEFAULT_LED_COUNT)
             current_segments = options.get(CONF_SEGMENTS, DEFAULT_SEGMENTS)
             current_led_type = options.get(CONF_LED_TYPE, LedType.WS2812B.value)
             current_color_order = options.get(CONF_COLOR_ORDER, ColorOrder.GRB.value)
 
-            # Convert values back to names for display
-            led_type_name = next(
-                (t.name for t in LedType if t.value == current_led_type),
-                LedType.WS2812B.name,
+            # Chip names are per product (the same wire byte names a different
+            # chip on A2 and A3); the saved wire value is always kept.
+            ic_type_names = symphony_ic_type_names(
+                product_id,
+                device.led_version if device is not None else None,
+                current_led_type,
             )
+            led_type_name = ic_type_names[current_led_type]
             color_order_name = next(
                 (o.name for o in ColorOrder if o.value == current_color_order),
                 ColorOrder.GRB.name,
@@ -541,7 +550,7 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
                     NumberSelectorConfig(min=1, max=100, mode=NumberSelectorMode.BOX)
                 ),
                 vol.Optional(CONF_LED_TYPE, default=led_type_name): vol.In(
-                    [t.name for t in LedType]
+                    list(ic_type_names.values())
                 ),
                 vol.Optional(CONF_COLOR_ORDER, default=color_order_name): vol.In(
                     [o.name for o in ColorOrder]
@@ -579,7 +588,14 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
 
         # Color order for SIMPLE devices (0x33, etc.)
         elif caps.get("has_color_order"):
-            current_color_order = options.get(CONF_COLOR_ORDER, SimpleColorOrder.GRB.value)
+            # Show the order the device reports when it is known, so saving the
+            # form unchanged does not write the stored option over a change
+            # made in the vendor app.
+            current_color_order = (
+                device.color_order
+                if device is not None and device.color_order is not None
+                else options.get(CONF_COLOR_ORDER, SimpleColorOrder.GRB.value)
+            )
 
             # Convert value back to name for display
             color_order_name = next(
@@ -628,7 +644,9 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
 
         # Calculate total LEDs for display in description
         placeholders = {}
-        if caps.get("has_ic_config") or is_iotbt_segment:
+        if (
+            caps.get("has_ic_config") and product_id != SYMPHONY_A1_PRODUCT_ID
+        ) or is_iotbt_segment:
             total_leds = current_led_count * current_segments
             placeholders["total_leds"] = str(total_leds)
         elif is_ring:
@@ -661,9 +679,14 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
         if CONF_SEGMENTS in user_input:
             new_options[CONF_SEGMENTS] = int(user_input[CONF_SEGMENTS])
         if CONF_LED_TYPE in user_input:
-            # Ring / FillLight devices use the ring-specific chip-type numbering.
-            led_type_enum = RingLedType if is_ring else LedType
-            new_options[CONF_LED_TYPE] = led_type_enum[user_input[CONF_LED_TYPE]].value
+            # Ring / FillLight devices use the ring-specific chip-type numbering;
+            # Symphony products use their per-product chip names.
+            if is_ring:
+                new_options[CONF_LED_TYPE] = RingLedType[user_input[CONF_LED_TYPE]].value
+            else:
+                new_options[CONF_LED_TYPE] = symphony_ic_type_value(
+                    product_id, user_input[CONF_LED_TYPE]
+                )
         if CONF_COLOR_ORDER in user_input:
             color_order_name = user_input[CONF_COLOR_ORDER]
             # Check if it's a SimpleColorOrder (for SIMPLE devices) or ColorOrder (for addressable)

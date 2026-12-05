@@ -49,6 +49,9 @@ from .const import (
     IOTBT_PRODUCT_IDS_AMBIGUOUS_IN_0x81,
     IOTBT_SEGMENT_PRODUCT_IDS,
     IOTBT_SEGMENT_WHITE_PRODUCT_IDS,
+    SYMPHONY_A1_PRODUCT_ID,
+    SYMPHONY_A2_A9_PRODUCT_IDS,
+    FILL_LIGHT_PRODUCT_ID,
     IOTBT_DEFAULT_EFFECT_COUNT,
     IOTBT_EFFECT_COUNT_BY_PRODUCT,
     get_iotbt_effects,
@@ -143,6 +146,9 @@ class LEDNetWFDevice:
         # IOTBT segment family: IC chip type id from EA 81 byte 16 (read only)
         self._ic_type_id: int | None = None
         self._direction: int | None = None  # 0 = forward, 1 = reverse
+        # Music points/segments from the A2-A9 00/01 63 reply (bytes 8/9)
+        self._music_led_count: int | None = None
+        self._music_segments: int | None = None
         self._pending_led_settings_response: asyncio.Event | None = None
 
         # Firmware info (from manufacturer data or service data)
@@ -1239,6 +1245,12 @@ class LEDNetWFDevice:
             self._handle_state_frame(bytes(payload))
         elif payload[0] == 0x63:
             self._parse_led_settings_response(payload)
+        elif (len(payload) >= 10 and payload[0] in (0x00, 0x01) and payload[1] == 0x63
+                and self._product_id in SYMPHONY_A2_A9_PRODUCT_IDS):
+            # A2-A9 LED settings reply: [0] 00 (RGB firmware) or 01 (RGBW
+            # firmware), [1] 63, [2..3] points BE, [4..5] segments BE, [6] IC,
+            # [7] order, [8] music points, [9] music segments. Parsed whole.
+            self._parse_led_settings_response(payload)
         elif len(payload) >= 2 and payload[0] == 0x00 and payload[1] == 0x63:
             # LED settings response with leading status byte (0x00 = success)
             # Format: [0x00 status] [0x63 type] [data...]
@@ -1926,10 +1938,23 @@ class LEDNetWFDevice:
         self._notify_callbacks()
 
     def _parse_led_settings_response(self, data: bytes) -> None:
-        """Parse 0x63 LED settings response."""
+        """Parse an LED settings reply (0x63, or 00/01 63 on A2-A9)."""
         # Ring / FillLight (ADDRESSABLE_0x53) devices use a different 0x63 layout.
         if self.effect_type == EffectType.ADDRESSABLE_0x53:
             result = protocol.parse_ring_led_settings_response(data)
+        elif data[0] != 0x63:
+            # 00/01 63 reply, only routed here for A2-A9
+            result = protocol.parse_led_settings_response_a3(data)
+            if result:
+                self._music_led_count = result["music_led_count"]
+                self._music_segments = result["music_segments"]
+                _LOGGER.debug(
+                    "A2-A9 LED settings reply %s: rgbw_firmware=%s, music=%d/%d",
+                    data.hex(), result["has_rgbw"],
+                    result["music_led_count"], result["music_segments"],
+                )
+        elif self._product_id == SYMPHONY_A1_PRODUCT_ID:
+            result = protocol.parse_led_settings_response_a1(data)
         else:
             result = protocol.parse_led_settings_response(data)
         if not result:
@@ -2817,6 +2842,9 @@ class LEDNetWFDevice:
         if app_device is not None and "get_symp_config" in app_device.hex_cmd_forms:
             # Old Symphony (0xA1): the app's query is `63 12 23 36`, no checksum
             packet = protocol.build_led_settings_query_a1()
+        elif self._product_id == FILL_LIGHT_PRODUCT_ID:
+            # FillLight (0x1D): ZENGGE sends the 4-byte form 63 12 21 96
+            packet = protocol.build_fill_light_led_settings_query()
         else:
             packet = protocol.build_led_settings_query()
         return await self._send_command(packet)
@@ -2902,6 +2930,20 @@ class LEDNetWFDevice:
             packet = protocol.build_ring_led_settings_command(
                 led_count, led_type, color_order
             )
+        elif self.has_ic_config and self._product_id in SYMPHONY_A2_A9_PRODUCT_IDS:
+            # A2-A9: the app writes music points/segments = points/segments when
+            # they fit its limits, and otherwise keeps the device's own music
+            # layout (reply bytes 8/9). Never read back: ask the device first.
+            music = self._symphony_music_layout(led_count, segments)
+            if music is None:
+                await self.query_led_settings_and_wait(timeout=3.0)
+                music = self._symphony_music_layout(led_count, segments)
+            if music is None:
+                # The app's own fallback when the device reports no layout
+                music = (30, 10)
+            packet = protocol.build_led_settings_command_a3(
+                led_count, segments, led_type, color_order, music[0], music[1]
+            )
         elif self.has_ic_config:
             # A3+ format with segment support
             packet = protocol.build_led_settings_command_a3(
@@ -2918,6 +2960,23 @@ class LEDNetWFDevice:
             self._segments = segments
             return True
         return False
+
+    def _symphony_music_layout(
+        self, led_count: int, segments: int
+    ) -> tuple[int, int] | None:
+        """Return the music (points, segments) to write with an A2-A9 0x62.
+
+        Source: ZENGGE SymphonySettingForA3.java:190-203 V0() and
+        NewSymphonyActivity.java:255-266 N0(): music = points/segments when
+        points <= 150, segments <= 64 and points * segments <= 960, otherwise
+        the device's music layout from the last reply. None when that is not
+        known (never read, or the device reported 0).
+        """
+        if led_count <= 150 and segments <= 64 and led_count * segments <= 960:
+            return led_count, segments
+        if self._music_led_count and self._music_segments:
+            return self._music_led_count, self._music_segments
+        return None
 
     async def set_color_order(self, color_order: int) -> bool:
         """Set color order for SIMPLE devices (0x33, etc.).

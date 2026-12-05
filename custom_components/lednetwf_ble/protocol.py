@@ -2361,6 +2361,19 @@ def build_led_settings_query() -> bytearray:
     return wrap_command(raw_cmd, cmd_family=0x0a)
 
 
+def build_fill_light_led_settings_query() -> bytearray:
+    """
+    Build the LED settings query of the FillLight (product 0x1D).
+
+    Source: ZENGGE comman_for_fill_light.dart:3471-3560 (and
+    device_data_repository.dart:232-383): 63 12 21 plus checksum, 4 bytes
+    (63 12 21 96), without the F0 of build_led_settings_query.
+    """
+    raw_cmd = bytearray([0x63, 0x12, 0x21])
+    raw_cmd.append(calculate_checksum(raw_cmd))
+    return wrap_command(raw_cmd, cmd_family=0x0a)
+
+
 def build_led_settings_query_a1() -> bytearray:
     """
     Build the LED settings query of the old Symphony controller (product 0xA1).
@@ -2429,6 +2442,11 @@ def build_led_settings_command_a3(
 
     Format: [0x62, count_hi, count_lo, seg_hi, seg_lo, ic_type, color_order, music_count, music_seg, persist, checksum]
     Source: tc/b.java method C() lines 539-555
+
+    music_led_count / music_segments: the app writes points/segments here when
+    they fit its music limits and otherwise the device's own music layout
+    (see LEDNetWFDevice._symphony_music_layout). The 30/10 defaults are the
+    app's fallback for a device that reports no layout.
 
     Note: Java uses g2.c.c() which returns [lo, hi], then reverses order:
       bArr[1] = bArrC[1]  (high byte)
@@ -2752,10 +2770,11 @@ def parse_ring_led_settings_response(data: bytes) -> dict | None:
     """
     Parse the 0x63 LED settings response for ADDRESSABLE_0x53 ring / FillLight devices.
 
-    Source: v1 integration (RING_LIGHT_MODEL branch). The ring response packs the
-    values differently to the Symphony format below:
+    Source: v1 integration (RING_LIGHT_MODEL branch) and ZENGGE FillLight,
+    which reads the count as 16 bits. The ring response packs the values
+    differently to the Symphony format below:
         Byte 0: header (0x63)
-        Byte 2: led_count (single byte; these devices have one segment)
+        Byte 1-2: led_count, big-endian (these devices have one segment)
         Byte 3: chip_type (RingLedType numbering)
         Byte 4: color_order (ColorOrder numbering)
 
@@ -2764,7 +2783,7 @@ def parse_ring_led_settings_response(data: bytes) -> dict | None:
     if len(data) < 5 or data[0] != 0x63:
         return None
     return {
-        "led_count": data[2] & 0xFF,
+        "led_count": ((data[1] & 0xFF) << 8) | (data[2] & 0xFF),
         "ic_type": data[3] & 0xFF,
         "color_order": data[4] & 0xFF,
         "segments": 1,
@@ -2776,7 +2795,11 @@ def parse_led_settings_response(data: bytes) -> dict | None:
     Parse LED settings response (0x63 format - IC Settings).
 
     Source: protocol_docs/16_query_formats_0x63_vs_0x44.md
-    Used by Symphony devices (0xA1-0xAD) only.
+    Used only for a bare 63 reply from 0xAA-0xAD. 0xA1 replies are parsed by
+    parse_led_settings_response_a1 and the 00/01 63 replies of 0xA2-0xA9 by
+    parse_led_settings_response_a3. The layout below is unverified: the A2-A9
+    reply has big-endian points and segments, and its first byte is the RGBW
+    firmware flag, not a direction.
 
     Response format (10 bytes):
         Byte 0: Header (0x63)
@@ -2851,21 +2874,23 @@ def parse_led_settings_response(data: bytes) -> dict | None:
 
 def parse_led_settings_response_a3(data: bytes) -> dict | None:
     """
-    Parse LED settings response (A3+ format - 0x44 response).
+    Parse the A2-A9 LED settings reply (00/01 63, answer to 63 12 21 F0).
 
-    Source: SymphonySettingForA3.java inner class a, method c() lines 130-148
-    Source: protocol_docs/09_effects_addressable_led_support.md
+    Source: ZENGGE SymphonySettingForA3.java:126-140 and
+    NewSymphonyActivity.java:216-227. Capture (protocol_docs/17):
+    00 63 00 1E 00 0A 01 00 1E 0A B4 = 30 points x 10 segments, IC 1, order 0,
+    music 30 x 10.
 
-    Response format (10 bytes payload):
-        Byte 0: Has 4th channel (1 = RGBW, 0 = RGB)
-        Byte 1: LED count high byte (note: swapped in Java)
-        Byte 2: LED count low byte
-        Byte 3: Segments high byte (note: swapped)
-        Byte 4: Segments low byte
-        Byte 5: IC Type
-        Byte 6: Color Order
-        Byte 7: Music LED count
-        Byte 8: Music segments
+    Reply format (pass the whole payload, status byte included):
+        Byte 0: 00 = RGB firmware, 01 = RGBW firmware
+        Byte 1: 0x63
+        Byte 2-3: points (LEDs per segment), big-endian
+        Byte 4-5: segments, big-endian
+        Byte 6: IC Type (per-product names, const.symphony_ic_type_names)
+        Byte 7: Color Order
+        Byte 8: Music points
+        Byte 9: Music segments
+        Byte 10: checksum
 
     Returns dict with:
         - has_rgbw: bool
@@ -2876,20 +2901,17 @@ def parse_led_settings_response_a3(data: bytes) -> dict | None:
         - music_led_count: int
         - music_segments: int
     """
-    if len(data) < 9:
+    if len(data) < 10 or data[0] not in (0x00, 0x01) or data[1] != 0x63:
         return None
 
     has_rgbw = data[0] == 1
-    # LED count: byte 2 is low, byte 1 is high (Java swaps them)
-    # Actually: Java does g2.c.a(new byte[]{bArr[3], bArr[2]}) for led count
-    # which means bArr[3] is treated as first byte (high), bArr[2] as second (low)
-    # But indices in Java start after response header, so adjust
+    # Java: m2.c.a(new byte[]{bArr[3], bArr[2]}) takes [lo, hi], so byte 2 is high
     led_count = (data[2] << 8) | data[3]
     segments = (data[4] << 8) | data[5]
     ic_type = data[6] & 0xFF
     color_order = data[7] & 0xFF
-    music_led_count = data[8] & 0xFF if len(data) > 8 else 30
-    music_segments = data[9] & 0xFF if len(data) > 9 else 10
+    music_led_count = data[8] & 0xFF
+    music_segments = data[9] & 0xFF
 
     return {
         "has_rgbw": has_rgbw,
@@ -2899,6 +2921,35 @@ def parse_led_settings_response_a3(data: bytes) -> dict | None:
         "color_order": color_order,
         "music_led_count": music_led_count,
         "music_segments": music_segments,
+    }
+
+
+def parse_led_settings_response_a1(data: bytes) -> dict | None:
+    """
+    Parse the 12-byte LED settings reply of the old Symphony controller (0xA1).
+
+    Source: ZENGGE b.java:158-171 g() and r5.java:251-255:
+        Byte 0: 0x63
+        Byte 1-2: LED count, big-endian
+        Byte 3: IC type (const.symphony_ic_type_names, A1 table)
+        Byte 4-7: IC timing T1-T4
+        Byte 8-9: frequency, big-endian
+        Byte 10: colour order
+        Byte 11: checksum of bytes 0-10
+
+    No 0xA1 capture exists, and we send Dazzle's query (63 12 23 36), not
+    ZENGGE's (63 12 21 36), so a reply that does not checksum is ignored.
+    """
+    if len(data) < 12 or data[0] != 0x63:
+        return None
+    if calculate_checksum(data[:11]) != data[11]:
+        _LOGGER.debug("0xA1 LED settings reply checksum mismatch: %s", bytes(data).hex())
+        return None
+    return {
+        "led_count": (data[1] << 8) | data[2],
+        "segments": 1,
+        "ic_type": data[3] & 0xFF,
+        "color_order": data[10] & 0xFF,
     }
 
 
