@@ -64,6 +64,7 @@ Known leftovers from the 3.0.1 reviews:
 | `classic_effects-04` | 0x56/0x80 effect IDs <= 10 read back as Static Effect N |
 | `classic_effects-07` | Candle always `39`; Dazzle sends only `E0 03` for candle_data_v2 products |
 | `iotbt_e0-colour-voicecontrolpage` | 87/195 get C1 with a 200 ms fade; app sends A1 with no fade |
+| #160 IC type 52 | IOTBT279 (0xAA, ble 7, led 12, fw 89) reports `EA 81` byte 16 = 52 (confirmed by the reporter on 3.0.1). No IC table we hold names 52, and 0xAA falls back to the `LedType` names. Find which table the app uses for this value before adding a name or offering IC type writes on 0xAA |
 
 ## Won't fix (decided)
 
