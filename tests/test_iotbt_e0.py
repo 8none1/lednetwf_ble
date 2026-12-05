@@ -859,15 +859,25 @@ def test_scene_preset_speed_per_product_table():
     assert d.effect_speed == 60
 
 
-def test_music_mode_keeps_the_slider_as_sensitivity():
+def test_music_mode_sensitivity_is_not_the_scene_speed():
+    # EC 03 starts at the app's device-mic default, 50, and the slider shows it.
     d = capture_sends(make_device())
     asyncio.run(d.set_effect("Music: Spectrum"))
     assert bytes.fromhex(d.sent[-1])[6] == 50 and d.effect_speed == 50
+    # E1 24 starts at 100 (what the voice-control pages send when they hold
+    # no value), not at the 80 the scene before it left on the slider.
     d = capture_sends(make_product(100))
     asyncio.run(d.set_effect("Christmas"))
+    assert d.effect_speed == 80
     asyncio.run(d.set_effect("Music: Breathe"))
-    # The slider value in force (80, from the scene) is the sensitivity.
-    assert d.sent[-1].startswith("e12401640100" + "01" + "50")
+    assert d.sent[-1].startswith("e12401640100" + "01" + "64")
+    assert d.effect_speed == 100 and d.mic_sensitivity == 100
+    # The slider now moves the sensitivity, and the scene speed is kept.
+    asyncio.run(d.set_effect_speed(30))
+    assert d.sent[-1].startswith("e12401640100" + "01" + "1e")
+    assert d._effect_speed == 80 and d.mic_sensitivity == 30
+    asyncio.run(d.set_effect("Christmas"))
+    assert bytes.fromhex(d.sent[-1])[8] == 80 and d.effect_speed == 80
 
 
 # --- Warm white on the temp_warm products (88, 134) --------------------------------

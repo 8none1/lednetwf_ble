@@ -317,11 +317,14 @@ class LEDNetWFDevice:
     def effect_speed(self) -> int:
         """Return effect speed (0-100).
 
-        While Sound Reactive is running the speed slider stands in for the
-        mic sensitivity, so that is what is returned.
+        While Sound Reactive or an IOTBT music mode is running the speed
+        slider stands in for the mic sensitivity, so that is what is returned.
         """
         if self._effect == "Sound Reactive" and self._mic_sensitivity is not None:
             return self._mic_sensitivity
+        music_default = self._iotbt_music_default_sensitivity(self._effect)
+        if music_default is not None:
+            return self._mic_sensitivity if self._mic_sensitivity else music_default
         return self._effect_speed
 
     @property
@@ -2612,19 +2615,34 @@ class LEDNetWFDevice:
         if self._effect == "Sound Reactive" and self.has_builtin_mic:
             await self.set_sound_reactive(enable=False)
 
-        if speed is None:
-            # E0 01 family: a scene that is being selected starts at the speed
-            # its own preset carries, as it does in the vendor app, not at
-            # whatever the slider was left on. Re-sending the scene that is
-            # already running (same name) keeps the slider's speed, and so does
-            # any call that passes a speed (the Effect Speed entity, a
-            # brightness change). Music modes are not scenes: the slider is the
-            # mic sensitivity there and is left alone.
+        # IOTBT music modes (E1 05, EC 03, E1 24): the value sent in the speed
+        # argument is the mic sensitivity, which both apps keep apart from the
+        # effect speed. It comes from, and is stored in, _mic_sensitivity, so a
+        # scene's speed does not become the sensitivity and back again.
+        music_default_sensitivity = protocol.iotbt_music_default_sensitivity(
+            eff_type, effect_id
+        )
+
+        if speed is None and music_default_sensitivity is not None:
+            speed = (
+                self._mic_sensitivity
+                if self._mic_sensitivity
+                else music_default_sensitivity
+            )
+        elif speed is None:
+            # E0 01 and segment families: a scene that is being selected starts
+            # at the speed its own preset carries, as it does in the vendor app,
+            # not at whatever the slider was left on. Re-sending the scene that
+            # is already running (same name) keeps the slider's speed, and so
+            # does any call that passes a speed (the Effect Speed entity, a
+            # brightness change).
             preset_speed = None
             if eff_type == EffectType.IOTBT_E0 and effect_name != self._effect:
                 preset_speed = protocol.iotbt_e0_scene_speed(
                     effect_id, self._advertised_product_id
                 )
+            elif eff_type == EffectType.IOTBT_SEGMENT and effect_name != self._effect:
+                preset_speed = protocol.iotbt_segment_scene_speed(effect_id)
             if preset_speed is not None:
                 speed = max(1, min(100, preset_speed))
             else:
@@ -2712,22 +2730,52 @@ class LEDNetWFDevice:
 
         if await self._send_command(packet):
             self._effect = effect_name
-            self._effect_speed = speed
+            if music_default_sensitivity is not None:
+                self._mic_sensitivity = speed
+            else:
+                self._effect_speed = speed
             self._brightness = brightness
             self._notify_callbacks()
             return True
         return False
 
+    def _iotbt_music_default_sensitivity(self, effect_name: str | None) -> int | None:
+        """Default mic sensitivity if effect_name is an IOTBT music mode, else None.
+
+        Only the IOTBT families (E1 05, EC 03, E1 24) answer anything but None.
+        """
+        eff_type = self.effect_type
+        if not effect_name or eff_type not in (
+            EffectType.IOTBT, EffectType.IOTBT_SEGMENT, EffectType.IOTBT_E0
+        ):
+            return None
+        effect_id = get_effect_id(
+            effect_name, eff_type, self.has_bg_color, self.has_ic_config,
+            self.has_builtin_mic, self.has_candle_mode,
+            iotbt_effect_count=self.iotbt_effect_count,
+            iotbt_e0_hidden_scenes=self.iotbt_e0_hidden_scenes,
+        )
+        if effect_id is None:
+            return None
+        return protocol.iotbt_music_default_sensitivity(eff_type, effect_id)
+
     async def set_effect_speed(self, speed: int) -> bool:
         """Set effect speed (0-100).
 
-        If an effect is active, re-sends the effect with new speed.
+        If an effect is active, re-sends the effect with new speed. While
+        Sound Reactive or an IOTBT music mode runs, the value is the mic
+        sensitivity instead and the stored effect speed is left alone.
         """
         speed = max(0, min(100, speed))
 
         if self._effect == "Sound Reactive" and self.has_builtin_mic:
             # The slider is the mic sensitivity in this mode; the stored
             # effect speed is kept for the next real effect.
+            return await self.set_effect(self._effect, speed)
+
+        if self._iotbt_music_default_sensitivity(self._effect) is not None:
+            # Same for the IOTBT music modes: set_effect stores the value as
+            # the mic sensitivity.
             return await self.set_effect(self._effect, speed)
 
         self._effect_speed = speed
