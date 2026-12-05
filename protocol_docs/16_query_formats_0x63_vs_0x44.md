@@ -1,6 +1,6 @@
 # Query Formats: 0x63 vs 0x44
 
-**Last Updated**: 6 December 2025
+**Last Updated**: 5 December 2026 (`63` reply layout corrected from the command audit; see DISCOVERIES.md)
 **Status**: Research complete
 **Purpose**: Document the two query command formats for Symphony devices
 
@@ -15,7 +15,7 @@ Symphony devices (0xA1-0xAD) use two different query commands:
 | **0x63** | IC Settings Query | LED count, segments, IC type, color order | Symphony Settings UI |
 | **0x44** | Settled Mode Query | Current effect, FG/BG colors, speed, direction | Settled Mode Fragment |
 
-**Important**: Non-IC devices (0x1D, 0x53, 0x56, 0x80, etc.) do NOT use these queries.
+**Important**: 0x56, 0x80 and other non-IC devices do not use these queries. The ring and fill lights (0x53, 0x1D) have their own `63` reply, see [17_device_configuration.md](17_device_configuration.md).
 
 ---
 
@@ -41,6 +41,13 @@ Symphony devices (0xA1-0xAD) use two different query commands:
 - `SymphonySettingForA3.java:215` - For 0xA3+ devices
 - `NewSymphonyActivity.java:217` - For 0xA2 devices
 
+Other forms of the same query:
+
+| Products | Query | Source |
+|---|---|---|
+| 0xA1 | `63 12 23 36` (no `F0`, checksum `36`) | **[json]** Dazzle Bright `get_symp_config`. ZENGGE sends `63 12 21 36` (**[java]** `r5.java:363`). The integration sends the Dazzle form. |
+| FillLight 0x1D | `63 12 21 96` (4 bytes, no terminator) | **[asm]** ZENGGE `comman_for_fill_light.dart:3471-3560`, `device_data_repository.dart:232-383`. The integration sends `63 12 21 F0 86`. |
+
 ### 0x44 Query (Settled Mode State)
 
 **Source**: `tc/b.java:d0()`
@@ -65,37 +72,45 @@ Symphony devices (0xA1-0xAD) use two different query commands:
 
 ## Response Formats
 
-### 0x63 Response (IC Settings)
+### 0x63 Response (IC Settings), 0xA2-0xA9
 
-**Source**: `SymphonySettingForA3.java:132-144`
+**Source**: **[java]** ZENGGE `SymphonySettingForA3.java:126-140`, `NewSymphonyActivity.java:216-227`, decoded with `m2/c.java:15-17`.
 
-**Response structure** (10 bytes):
+**Response structure** (11 bytes):
 
 | Byte | Field | Description |
 |------|-------|-------------|
-| 0 | Direction | 0 or 1 (forward/reverse default) |
-| 1 | (unused) | Reserved/ignored |
-| 2-3 | LED Count | Little-endian uint16 (byte order: [3][2]) |
-| 4-5 | Segments | Little-endian uint16 (byte order: [5][4]) |
-| 6 | IC Type | IC configuration type (0-9+) |
-| 7 | Color Order | RGB order setting (0-5 for RGB variants) |
-| 8 | Music Point | Music mode LED point setting |
-| 9 | Music Part | Music mode part setting |
+| 0 | Status / RGBW flag | `00`, or `01` on 0xA3 RGBW firmware. The app reads `byte0 == 1` as "RGBW" and then uses a separate IC list ([17](17_device_configuration.md)). Older docs called this byte "direction". |
+| 1 | `63` | Reply opcode |
+| 2-3 | Points (LEDs per segment) | **Big-endian** uint16 |
+| 4-5 | Segments | **Big-endian** uint16 |
+| 6 | IC type | Index into the product's IC table |
+| 7 | Colour order | 0-5 for RGB |
+| 8 | Music points | Music mode LED points |
+| 9 | Music segments | Music mode segments |
+| 10 | Checksum | Sum of bytes 0-9 |
+
+**[capture]** `00 63 00 1E 00 0A 01 00 1E 0A B4`: 30 points, 10 segments, IC 1, order 0, music 30 x 10. The checksum is right.
+
+Older versions of this document gave bytes 2-3 and 4-5 as little-endian and byte 0 as a direction. Both were wrong. The integration's `parse_led_settings_response_a3` has the right layout; the parser it calls for `00 63` replies (`parse_led_settings_response`) reads the count from the wrong bytes, so 300 LEDs x 2 segments reads back as 44 (code fix pending).
 
 **Python parsing**:
 ```python
 def parse_ic_settings_response(data: bytes) -> dict:
-    """Parse 0x63 IC settings response."""
+    """Parse a 00/01 63 IC settings reply (0xA2-0xA9)."""
+    assert data[1] == 0x63
     return {
-        "direction": data[0] == 1,  # True = forward
-        "led_count": data[3] << 8 | data[2],  # Little-endian
-        "segments": data[5] << 8 | data[4],  # Little-endian
+        "rgbw_firmware": data[0] == 1,
+        "points": data[2] << 8 | data[3],    # big-endian
+        "segments": data[4] << 8 | data[5],  # big-endian
         "ic_type": data[6],
         "color_order": data[7],
-        "music_point": data[8],
-        "music_part": data[9],
+        "music_points": data[8],
+        "music_segments": data[9],
     }
 ```
+
+**0xA1 reply** (12 bytes) **[java]** ZENGGE `b.java:158-171 g()`, `r5.java:251-255`: `63 cH cL ic T1 T2 T3 T4 FH FL order cks`. Count big-endian at 1-2, IC at 3, four IC timing bytes, a 16-bit frequency, the colour order at 10. Not captured, and the integration sends the Dazzle query, so the shape is from ZENGGE only.
 
 ### 0x44 Response (Settled Mode State)
 
@@ -275,8 +290,11 @@ def identify_response(data: bytes) -> str:
     # Skip transport header if present
     payload = data[8:] if len(data) > 8 else data
 
-    if len(payload) >= 10 and payload[0] in (0x63, 0x00):
-        # Could be IC settings response
+    if len(payload) >= 11 and payload[0] in (0x00, 0x01) and payload[1] == 0x63:
+        # 0xA2-0xA9 IC settings reply
+        return "ic_settings"
+    if payload and payload[0] == 0x63:
+        # 0xA1 or ring / fill light reply
         return "ic_settings"
 
     if len(payload) >= 12:
@@ -298,7 +316,7 @@ def identify_response(data: bytes) -> str:
 |--------|-----------|-----------|
 | Purpose | IC settings | Settled mode state |
 | Command | `[0x63, 0x12, 0x21, term, chk]` | `[0x44, 0x4A, 0x4B, term, chk]` |
-| Response size | 10 bytes | 12+ bytes |
+| Response size | 11 bytes (0xA2-0xA9), 12 bytes (0xA1) | 12+ bytes |
 | Used by | All Symphony (0xA1-0xAD) | Symphony w/ SettledMode |
 | Timing | On settings UI open | On settled mode tab |
 | Non-IC devices | Not used | Not used |

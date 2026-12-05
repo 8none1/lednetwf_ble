@@ -39,6 +39,7 @@ Not flagged as having a microphone: 0xA1, **0xA4** and, when not named `IOTBT`, 
 
 - The Flutter apps have **no builder for the `73` commands**, 5-byte or 13-byte, and no template for them **[asm]** / **[json]**. Both forms rest on captures and the old Java app. They cannot be checked against the newer app.
 - For firmware with the `microphone_V2` function (version 3 and above on 0x08, 0x3C, 0x48) the app sends **`E0 10 <on 0/1> <style 0-4> <sensitivity>`** (5 bytes, no checksum) **[asm]** `magichome2_send_command/src/mic/builder.dart:121-206`. Query: `E0 12`. Reply: `E0 12 <playing 0/1> <style> <sensitivity>`, where a sensitivity of 0 means the default of 75. Colour list: `E0 11`. Not implemented.
+- ZENGGE agrees for product 60 (0x3C): its `rgbControllerPage` sends `E0 10 <open> 02 <sensitivity 0-200> 00 x7` **[asm]** `common2.0_E0.dart:859`. Note the longer frame and the 0-200 range. For 0x08 and 0x48 the evidence is the Dazzle Bright `microphone_V2` rule and the database minimum version 3. The integration sends `73` at every version (the issue #99 0x08 reports LED version 3). No capture shows which form such firmware accepts.
 - The app decides microphone support from the database, not by asking the device: the `microphone_V2` function, or a `musicMic` panel tab. There is no "do you have a microphone" query.
 
 ### Open items

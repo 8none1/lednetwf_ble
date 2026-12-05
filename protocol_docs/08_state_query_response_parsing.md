@@ -1,6 +1,6 @@
 # State Queries and State Frames
 
-**Updated**: 2 December 2026
+**Updated**: 5 December 2026 (command audit against Dazzle Bright and ZENGGE)
 
 There are two state frame formats. The vendor app calls them V1 and V2.
 
@@ -33,7 +33,7 @@ Evidence labels: **[asm]** blutter disassembly of the Dazzle Bright app (`state_
 | 1 | **Product ID** (8-bit) | **[asm]** `parserWifiBleV1LightStandardState`. **[capture]** 0xA3, 0x27, 0x33, 0x08. Older docs and the docstring of `parse_state_response` call this byte "mode". |
 | 2 | Power | `23` on, anything else off |
 | 3 | Mode type | See below |
-| 4 | Sub-mode | Depends on the device type, see below |
+| 4 | Sub-mode | Depends on the device type, see below. On SIMPLE controllers and bulbs: colour order (high nibble) and wiring type (low nibble), not a mode. |
 | 5 | Value 1 | White brightness 0-100 in white mode. Effect speed on SIMPLE devices. |
 | 6-8 | R, G, B | 0-255 |
 | 9 | Warm white | 0-255 |
@@ -46,7 +46,7 @@ The advertisement of a BLE v5 or v6 device carries bytes 2-12 of this frame ([02
 
 The integration uses byte 1 to learn the product ID when no advert has been seen (`_adopt_product_id_from_state`). Byte 1 is 8 bits. An `IOTBT` device can have a 16-bit product ID (the app's launchers list 257 to 641), and then byte 1 is the low byte: 595 (`0x0253`) reads as 83. For an `IOTBT` name the integration does not take the values 83, 86, 87, 88, 100, 104, 105 and 107 from this byte, because each is the low byte of a launcher-listed 16-bit ID (595, 598, 599, 600, 612, 616, 617, 619) and would select a command family. Those wait for the advert or an `EA 81` reply.
 
-**Effect mode on Symphony controllers.** Product 0xA1 runs effects by 16-bit number (100-399), which the one effect byte of this frame cannot name, so the integration keeps the effect that was set. For the `42` products (0xA2 and later), byte 5 in effect mode echoes the 0-100 speed exactly as sent and byte 6 the brightness **[device: 0xA3, 2 Dec 2026, `42 05 5A 4E` drew `81 A3 23 25 05 5A 4E ...`]**. 0xA1's scale is not captured.
+**Effect mode on Symphony controllers.** Product 0xA1 runs effects by 16-bit number (100-399). **[java]** ZENGGE reads the 0xA1 mode as 16 bits from bytes 3-4 (`RGBSymphonyDeviceInfo.java:109-115`, `(b3 << 8) OR b4`), and a static colour is `0x0061`, so a static frame is `81 A1 23 00 61 ...`. What a running effect shows there is not captured, and the app does not decode it. The integration keeps the effect that was set. For the `42` products (0xA2 and later), byte 5 in effect mode echoes the 0-100 speed exactly as sent and byte 6 the brightness **[device: 0xA3, 2 Dec 2026, `42 05 5A 4E` drew `81 A3 23 25 05 5A 4E ...`]**. 0xA1's scale is not captured.
 
 ### Mode type (byte 3)
 
@@ -64,7 +64,7 @@ The last two rows overlap: effect 37 is `0x25`. The device type decides which re
 | Byte | Solid colour | Effect running |
 |---|---|---|
 | 3 | `61` | Effect ID 37-56 |
-| 4 | Echo of the power state (`23`/`24`) | Echo of the power state |
+| 4 | Colour order and wiring (`23` here) | Colour order and wiring |
 | 5 | Effect speed, kept from the last effect | **Effect speed** |
 | 6-8 | The solid colour, scaled by brightness | The colour the effect shows at that instant |
 
@@ -75,6 +75,7 @@ Example frames, checksums verified:
 81 08 23 25 23 10 57 FF 03 00 03 00 F0 50   effect 37 running
 ```
 
+- Byte 4 is the colour order in the high nibble and the wiring type in the low nibble **[java]** ZENGGE `Ctrl_Mini_RGBCW_0x07.java:269-272`, and the same nibble split on 0x06, 0x08 and 0x33. Dazzle Bright's V1 parser does not read byte 4 **[asm]**. Older notes (and comments in `device.py`) called the `23` an echo of the power state; that it equals the power byte in this capture is a coincidence **[inferred]**.
 - Brightness is **not reported** while an effect runs. Keep the last commanded value.
 - In solid colour mode, brightness is the HSV value of the reported RGB.
 - Byte 5 echoes the speed byte that was sent. For `61` and `38` effects that byte is the inverted 1-31 scale. For `E0 02` effects (`scene_data_v3`) the byte is read as a percentage; what such firmware reports has not been captured. See "Speed scales" in [06_effect_commands.md](06_effect_commands.md).
@@ -92,6 +93,8 @@ Sub-mode (byte 4) when the mode type is `61`:
 
 In effect mode (`25`) on these devices the integration reads the effect ID from byte 4, brightness from byte 6 (0-100) and speed from byte 7.
 
+On the Symphony controllers 0xA1-0xA9, bytes 11-12 are the LED count, big-endian, not the cool white level and the colour type **[java]** (ZENGGE `RGBSymphonyDeviceInfo.java`). That is why byte 12 of an 0xA3 frame does not follow the colour mode.
+
 ### Byte 12 by product
 
 | Device | Observed | Meaning |
@@ -103,13 +106,25 @@ In effect mode (`25`) on these devices the integration reads the effect ID from 
 
 The app treats `5A` as a steady state, "colour and white both on" **[asm]**. Older notes described `5A` as a transitional value seen while fading. The integration only decodes byte 12 on product 0x27.
 
-### White state in the app **[asm]**
+### White state in the app
 
-The app's V1 parser derives white state from the two white levels: `cct% = CW / (WW + CW) x 100` and `brightness% = (WW + CW) / 255 x 100`. The integration reads byte 5 as the white brightness and byte 9 as the temperature, which matches devices driven with `3B B1`. For SIMPLE RGBCW devices, which are driven with white levels in the `31` command, the app's formulas are the better fit. Not checked against a capture. Open item.
+The app's V1 parser derives white state from the two white levels: `cct% = CW / (WW + CW) x 100` and `brightness% = (WW + CW) / 255 x 100` **[asm]**. The integration reads byte 5 as the white brightness and byte 9 as the temperature, which matches devices driven with `3B B1`. Both apps read white per product family:
+
+| Products | White read-back in the apps | Evidence |
+|---|---|---|
+| Other SIMPLE RGBW / RGBCW products (4, 14, 30, 32, 37, 38, 41, 53, 59, 68, 84) | In static modes 61/62/63, WW (byte 9) > 0 or CW (byte 11) > 0 means white. Brightness and cct from WW and CW with the formulas above. | **[java]** ZENGGE `RGBCWBulbDeviceInfo.java:192-193`, `RGBWBulbDeviceInfo.java:80-81`; **[asm]** Dazzle WW b9, CW b11 |
+| Controllers 0x06 and 0x07 (0x48 probably as 0x06 **[inferred]**) | The WW/CW rule applies only when the wiring nibble of byte 4 is the exclusive "RGB / W (CCT)" type (2 on 0x06, 4 on 0x07). With "RGB & W/CCT" wiring the app keeps the RGB brightness and adds the white state. | **[java]** `Ctrl_Mini_RGBW_0x06.java:202-211`, `Ctrl_Mini_RGBCW_0x07.java:222-235` |
+| CCT-only, state protocol `wifibleCCT` (22, 54, 55, 70, 82; 98 below LED version 4) | WW = byte 6, CW = byte 7, brightness = (WW + CW) / 255. No byte 4 test. | **[asm]** Dazzle `parserWifiBleLightCCTState`; **[java]** ZENGGE `CCTDeviceInfo.java:19-47, 157-166` |
+| CCT lamps 9 and 28 (`wifibleLightStandardV1_1`) | Brightness = byte 11, cool share = byte 9, in modes 61/62/63, no byte 4 test. | **[java]** ZENGGE `StandardCCTDeviceInfo.java:16-62`; **[asm]** Dazzle `base_device.dart:2333, 2837` |
+| Dimmers (23, 33, 65; move to V2 at LED version 4) | Brightness = byte 6, no mode test. | **[asm]**, **[java]** |
+
+The integration does not follow these rules yet: it takes white only when byte 4 is `0F`, reads CCT-only products as HSV of bytes 6-8, and reads 9 and 28 from byte 5. After a `31 00 00 00 WW CW` white command the reply carries RGB `00 00 00`, so a SIMPLE RGBCW device reads back at brightness 0 **[inferred]**. No capture of SIMPLE RGBW/RGBCW white, CCT-only, 9/28 or dimmer replies exists.
+
+**Checksum.** ZENGGE's legacy Java checks the byte 13 checksum of `81` replies and the last byte of `63` replies (`b.java:44-51, 157-159`) **[java]**. The integration accepts them unchecked; every capture in the repository passes the check.
 
 ### Products with no V1 parser in the Flutter app
 
-`wifibleRGBSymphony` (161), `wifibleNewRGBSymphony` (162, 163, 164, 166), `wifibleLightStandardV1_1` (9, 28) and `wifibleChristmasLight` (16, 26) have no parser in the Dazzle Bright build **[asm]**. Nothing in that app confirms or refutes the layouts used for those products. Products 0, 29, 39 and 253 have no database row.
+`wifibleRGBSymphony` (161), `wifibleNewRGBSymphony` (162, 163, 164, 166), `wifibleLightStandardV1_1` (9, 28) and `wifibleChristmasLight` (16, 26) have no parser in the Dazzle Bright build **[asm]**. For those products the ZENGGE Java parsers above are the only app source. Products 0, 29, 39 and 253 have no database row.
 
 ---
 
@@ -171,10 +186,13 @@ The app never interprets byte 7 for the E0 01 family **[asm]**, so the values ar
 
 | State protocol | Products (examples) | Byte | Field |
 |---|---|---|---|
-| `wifibleSymphony` | segment family: 83, 86, 121, 170, 171 | 16 | Read and dropped by the app. Segment count in the issue #83 capture **[capture]**. |
-| | | 17-18 | **LED count**, big-endian |
-| | | 19-22 | Scene default parameters (u32) |
-| | | 23 | Light part |
+| `wifibleSymphony` | segment family: 83, 86, 121, 170, 171 | 16 | **IC type id** (`icType`). The home-data parser drops this byte; `SymphonyDeviceInfo.formData` reads it. |
+| | | 17-18 | **LED count** per segment (`icNumber`), big-endian |
+| | | 19-22 | Scene default parameters, u32 bitmask (pairs with `E1 09`) |
+| | | 23 | **Segment count** (`steps`). 1 when the frame is 23 bytes or shorter. |
+| | | 24 | Order / flash version |
+| | | 25 | Connect option |
+| | | 26 | Wiring type |
 | `wifibleSymphonyCurtainLight` | 97, 111, 172, 173, 194 | 16 | Read and dropped |
 | | | 17-18 | **LED count** |
 | | | 22 | Flash state |
@@ -186,6 +204,8 @@ The app never interprets byte 7 for the E0 01 family **[asm]**, so the values ar
 | `wifibleSymphonyCeilingLamp` | 61 | 16 | Bit 0 main power, bit 1 secondary power |
 | | | 17-18 | LED count |
 
+The `wifibleSymphony` rows 16 and 23-26 are from `SymphonyDeviceInfo.formData` (Dazzle Bright `magichome2_control_page/src/bean/symphony_device_info.dart:1673-1924`), the parser behind the app's LED settings page **[asm]**. ZENGGE reads bytes 16, 17-18 and 23 the same way. Byte 16 was read as the segment count until issue #160.
+
 The CarrierWave tail has not been checked against a device. Product 253 has no database row, so its use of this layout is **[inferred]** from captures.
 
 ### What the integration reads
@@ -193,7 +213,7 @@ The CarrierWave tail has not been checked against a device. Product 253 has no d
 | Family | Read from `EA 81` |
 |---|---|
 | All `IOTBT` | Power (byte 6). Product ID (bytes 3-4), when no advert has given one. |
-| Segment | Segment count (16), LEDs per segment (17-18), white mode and white brightness (15), scene speed (9) |
+| Segment | Segment count (23), LEDs per segment (17-18), IC type id (16, as the `ic_type_id` attribute), white mode and white brightness (15), scene speed (9) |
 | E0 01, curtain-light, v3 | Nothing else. Changes made with a remote or the app are not followed, apart from power. |
 
 Segment colour bytes (11-13) are not applied: the bytes lag by one command **[capture]** (issue #114), so applying them would make the colour picker jump back. The scene is not mapped back to a name, because several scenes share a `performMode`.
@@ -209,7 +229,8 @@ Dimming a running scene with the IR remote changes no byte of the E0 01 reply **
 
 ## Open items
 
-- White state read-back on SIMPLE RGBCW devices (see "White state in the app").
+- White state read-back on SIMPLE RGBW/RGBCW, CCT-only, 9/28 and dimmer products (see "White state in the app"). One capture of each is worth having before the code changes.
+- What the 0xA1 frame shows in bytes 3-4 while an effect runs.
 - Parsing the E0 01 family's `EA 81` frame: speed, colour, white, point count and the shape bitmask. Needs one full-length reply from a product 197 and a product 253 first.
 - Applying the LED count from bytes 17-18 for curtain and ceiling-lamp products.
 - Whether a ring light or fill light (products 0x53, 0x1D) answers `EA 81 8A 8B`.

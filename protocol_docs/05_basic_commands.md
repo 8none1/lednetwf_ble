@@ -43,7 +43,7 @@ All `3B` commands are 13 bytes and share one layout. The vendor app calls this t
 | Byte | Field | Notes |
 |---|---|---|
 | 0 | `3B` | |
-| 1 | Mode | `23` on, `24` off, `25` toggle, `A1` colour, `B1` white, `01` brightness |
+| 1 | Mode | `23` on, `24` off, `A1` colour, `B1` white, `01` brightness. `25` is unresolved: ZENGGE's common-controller power code and Dazzle Bright's `buildSendDelayGradientHEXCommand` both use it, for different purposes **[asm]**. Not sent by the integration. |
 | 2-3 | Hue and saturation | `(hue << 7) OR sat`, big-endian. Hue 0-360, saturation 0-100. |
 | 4 | Value | 0-100 |
 | 5 | Colour temperature | 0-100, mode `B1` |
@@ -83,7 +83,7 @@ Product 0x27 stores the colour pre-scaled by the brightness byte: (255, 43, 0) a
 3B B1 00 00 00 <cct> <bright> <fade x3> 00 00 <cks>
 ```
 
-**[asm]** `buildCCTHEXCommand`, `magichome2_send_command/src/cct/builder.dart:6`, byte for byte. **[json]** `temp_value_v2` = `3bb1000000{cct}{bright}00001e0000`: the app's default fade is `0x1E` (300 ms).
+**[asm]** `buildCCTHEXCommand`, `magichome2_send_command/src/cct/builder.dart:6`, byte for byte. **[json]** `temp_value_v2` = `3bb1000000{cct}{bright}00001e0000`: the template's fade is `0x1E` (300 ms), as in ZENGGE's Java builders. Dazzle Bright's `buildCCTHEXCommand` defaults to `0x14` (200 ms) **[asm]**.
 
 `cct` is 0 for the warm end and 100 for the cool end. **[asm]** The state parser computes the same percentage as `CW / (WW + CW)`. On product 0x27, which has one white channel, a `cct` of 0 lights that channel **[device]**.
 
@@ -154,7 +154,7 @@ CCT and dimmer products also list `switch_led_v1` = `72{open}{delay}{delay}0f{gr
 
 **[json]** the product's own `colour_data` template. **[capture]** issue #24, the app to a product 0x08: `31 ff 00 00 00 00 0f 3f`.
 
-**[asm]** `buildColorHEXCommand` (`magichome2_send_command/src/color/builder.dart:2653`) hard-codes a slightly different split: 9 bytes for 0x35, 0x07, 0x1E, 0x0E and 0x25; `31 R G B 00 00 0F` for 0x33, 0x08, 0x04 and 0xA1; `31 R G B 00 F0 0F` for every other product. Where the two disagree (0x29 and 0x3C) the product's template is taken as right, because the template matches the product's channels.
+**[asm]** `buildColorHEXCommand` (`magichome2_send_command/src/color/builder.dart:2653`) hard-codes a slightly different split: 9 bytes for 0x35, 0x07, 0x1E, 0x0E and 0x25; `31 R G B 00 00 0F` for 0x33, 0x08, 0x04 and 0xA1; `31 R G B 00 F0 0F` for every other product. Where the two disagree (0x29 and 0x3C, and also 0x3E, 0x4D, 0x4F and 0x55, whose templates give the 9-byte form where the asm gives `31 R G B 00 F0 0F`) the product's template is taken as right, because the template matches the product's channels. **[java]** ZENGGE's per-product builder (`v.java:24-49`) sides with the JSON on 0x29 (9 bytes) and with the asm on 0x3C (`31 R G B 00 F0 0F`).
 
 White:
 
@@ -165,7 +165,7 @@ White:
 | CCT only, below the `temp_value_v2` version (`temp_value`) | `31 <warm> <cool> 00 03 01 0F cks` |
 | Dimmer, below the `bright_value_v2` version (`bright_value`) | `31 <level> 00 00 03 00 0F cks` |
 
-**[json]** for all four.
+**[json]** for all four. The `31` white forms are the templates and the ZENGGE Java forms (`b.f()`, `x()`). **[asm]** Dazzle Bright's live white control on the RGBCW (`rgb_cct`) page sends `3B B1` (default fade `0x14`) at every version, so on that page there is no version split between `31` and `3B B1`.
 
 On product 0x27 with BLE v5 firmware, `31` commands are accepted over BLE and do nothing **[device]**. That firmware needs the `3B` forms.
 
