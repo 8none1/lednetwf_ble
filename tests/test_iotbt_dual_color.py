@@ -37,6 +37,14 @@ EXPECTED_NAMES = {
     16: "C1&C2 Gradation wave", 6: "C1 Shift twinkle", 7: "C2 Shift twinkle",
     12: "C1&C2 Shift gradation wave",
 }
+# The app's device-mic music modes (christmas_cc music_effect_mode.dart:543), mode << 8
+EXPECTED_MUSIC = {
+    0x600: "Music C1 Twinkle", 0x700: "Music C2 Twinkle",
+    0x800: "Music C1 Steady on C2 Twinkle", 0x900: "Music C1 Twinkle C2 Steady on",
+    0xA00: "Music C1&C2 Flash", 0xB00: "Music C1 Breath", 0xC00: "Music C2 Breath",
+    0xD00: "Music C1 Steady on C2 Breath", 0xE00: "Music C1 Breath C2 Steady on",
+    0xF00: "Music C1&C2 Breath",
+}
 
 
 def make_device(advert: bytes = IOTBTDEF_ADVERT) -> LEDNetWFDevice:
@@ -106,12 +114,50 @@ def test_sets_hold_product_73():
 
 # --- Effects ------------------------------------------------------------------------
 
-def test_device_effect_list_is_the_app_list_without_e105_music():
+def test_device_effect_list_is_the_app_effects_then_its_music_modes():
     d = make_device()
-    # The app drives this family's music with music_data_v3, not E1 05
-    assert d.effect_list == list(EXPECTED_NAMES.values())
-    assert d.iotbt_offers_music is False
+    assert d.effect_list == list(EXPECTED_NAMES.values()) + list(EXPECTED_MUSIC.values())
+    # The E1 05 "Music N" effects of the other curtain products are not offered
     assert not asyncio.run(capture_sends(d).set_effect("Music 1"))
+
+
+def test_music_mode_sends_e010_with_default_sensitivity_100():
+    d = capture_sends(make_device())
+    assert asyncio.run(d.set_effect("Music C1&C2 Flash"))
+    # E0 10 <on> <mode 10> <sensitivity 100> 00 x7
+    assert d.sent == ["e010010a6400000000000000"]
+    assert d.effect == "Music C1&C2 Flash"
+    assert d.effect_speed == 100
+
+
+def test_music_sensitivity_from_the_speed_slider():
+    d = capture_sends(make_device())
+    asyncio.run(d.set_effect("Music C1 Breath"))
+    d.sent.clear()
+    asyncio.run(d.set_effect_speed(40))
+    assert d.sent == ["e010010b2800000000000000"]
+    assert d.effect_speed == 40
+
+
+def test_leaving_music_turns_the_mic_off_first():
+    d = capture_sends(make_device())
+    asyncio.run(d.set_effect("Music C1 Breath"))
+    d.sent.clear()
+    asyncio.run(d.set_effect("C1 Steady on", speed=50, brightness=255))
+    assert d.sent[0].startswith("e01000")
+    assert d.sent[1] == "e00200013264"
+
+
+def test_music_ids_round_trip():
+    d = make_device()
+    for eid, name in EXPECTED_MUSIC.items():
+        assert get_effect_id(name, EffectType.IOTBT, iotbt_product_id=73) == eid
+        assert d._effect_id_to_name(eid) == name
+
+
+def test_mic_e010_builder_clamps_sensitivity():
+    assert protocol.build_iotbt_mic_e010_command(6, 250)[8:].hex() == "e0100106c800000000000000"
+    assert protocol.build_iotbt_mic_e010_command(6, 50, mic_on=False)[8:].hex() == "e010000632" + "00" * 7
 
 
 def test_names_round_trip_to_ids():

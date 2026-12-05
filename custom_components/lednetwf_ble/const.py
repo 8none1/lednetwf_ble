@@ -803,9 +803,45 @@ IOTBT_NAMED_EFFECTS_BY_PRODUCT: Final = {
 # 31; see protocol_docs/19). Brightness is the only control: effect 1 is
 # plain warm white, so a brightness change with no effect running sends
 # E0 02 00 01 <speed> <brightness>. Product 73: IOTBTDEF, tested on hardware.
-# The vendor app gives this family its own music modes (music_data_v3, not
-# E1 05), so the E1 05 Music effects are not offered on these products.
+# Music uses the light's own mic with E0 10, not E1 05: see
+# IOTBT_NAMED_MUSIC_BY_PRODUCT.
 IOTBT_DUAL_COLOR_PRODUCT_IDS: Final = frozenset({73})
+
+# IOTBT products whose music modes are the vendor app's device-mic modes sent
+# with E0 10 <on 01/00> <mode> <sensitivity 0-200> 00x7 (12 bytes), not E1 05.
+# Keys are mode << 8, like IOTBT_MUSIC_EFFECTS, so they cannot collide with the
+# effect IDs. Names are the app's, prefixed "Music " because several match
+# effect names.
+#
+# Product 73: christmas_cc music page, device-mic source (needs DP
+# microphone_V2, which 73 has and 71 does not). Dazzle Bright asm:
+# christmas_cc_biz_component/bean/music_effect_mode.dart:543 (getModeList),
+# christmas_cc_music_biz_component/effect.dart:1027 (_onModeItemClick sends
+# E0 10 01 <mode> <sens>), :4359 / :1267 (mic off), buildMicCommand
+# command_protocol_lib/wifi&ble/common2.0_E0.dart:1770. Default sensitivity 100.
+# Not yet tested on hardware.
+IOTBT_NAMED_MUSIC_BY_PRODUCT: Final = {
+    73: {
+        0x600: "Music C1 Twinkle",
+        0x700: "Music C2 Twinkle",
+        0x800: "Music C1 Steady on C2 Twinkle",
+        0x900: "Music C1 Twinkle C2 Steady on",
+        0xA00: "Music C1&C2 Flash",
+        0xB00: "Music C1 Breath",
+        0xC00: "Music C2 Breath",
+        0xD00: "Music C1 Steady on C2 Breath",
+        0xE00: "Music C1 Breath C2 Steady on",
+        0xF00: "Music C1&C2 Breath",
+    },
+}
+IOTBT_MIC_E010_DEFAULT_SENSITIVITY: Final = 100
+
+
+def get_iotbt_music_effects(product_id: int | None = None) -> dict[int, str]:
+    """Return the IOTBT music effects (mode << 8 -> name) for a device."""
+    if product_id in IOTBT_NAMED_MUSIC_BY_PRODUCT:
+        return dict(IOTBT_NAMED_MUSIC_BY_PRODUCT[product_id])
+    return dict(IOTBT_MUSIC_EFFECTS)
 
 
 def get_iotbt_effects(
@@ -1511,7 +1547,7 @@ def get_effect_list(
         # Plus the music reactive effects via 0xE1 0x05 command, except on v3
         effects = list(get_iotbt_effects(iotbt_effect_count, iotbt_product_id).values())
         if iotbt_music:
-            effects.extend(list(IOTBT_MUSIC_EFFECTS.values()))
+            effects.extend(list(get_iotbt_music_effects(iotbt_product_id).values()))
     elif effect_type == EffectType.IOTBT_E0:
         effects = [
             name for eid, name in IOTBT_E0_EFFECTS.items()
@@ -1646,7 +1682,7 @@ def get_effect_id(
                 return eid
         # Music reactive effects (encoded as effect_num << 8)
         if iotbt_music:
-            for eid, name in IOTBT_MUSIC_EFFECTS.items():
+            for eid, name in get_iotbt_music_effects(iotbt_product_id).items():
                 if name == effect_name:
                     return eid  # Already encoded (e.g., 0x100 for Music 1)
     elif effect_type == EffectType.IOTBT_E0:

@@ -56,6 +56,8 @@ from .const import (
     IOTBT_DEFAULT_EFFECT_COUNT,
     IOTBT_EFFECT_COUNT_BY_PRODUCT,
     IOTBT_NAMED_EFFECTS_BY_PRODUCT,
+    IOTBT_NAMED_MUSIC_BY_PRODUCT,
+    IOTBT_MIC_E010_DEFAULT_SENSITIVITY,
     IOTBT_DUAL_COLOR_PRODUCT_IDS,
     get_iotbt_effects,
 )
@@ -408,12 +410,16 @@ class LEDNetWFDevice:
 
     @property
     def iotbt_offers_music(self) -> bool:
-        """Return True if the E1 05 Music effects are offered.
+        """Return True if IOTBT music effects are offered (not on v3 devices)."""
+        return not self.is_iotbt_v3
 
-        Not on v3 devices, and not on dual-colour lights, which the vendor app
-        drives with their own music command (music_data_v3).
-        """
-        return not (self.is_iotbt_v3 or self.is_iotbt_dual_color)
+    @property
+    def uses_iotbt_mic_e010(self) -> bool:
+        """Return True if this device's music modes are E0 10 device-mic modes."""
+        return (
+            self.is_iotbt_dual_color
+            and self._advertised_product_id in IOTBT_NAMED_MUSIC_BY_PRODUCT
+        )
 
     @property
     def is_iotbt_dual_color(self) -> bool:
@@ -2137,15 +2143,13 @@ class LEDNetWFDevice:
         elif eff_type == EffectType.IOTBT:
             # IOTBT devices: regular effects (1-12, more on some products)
             # and music effects (0x100+)
-            from .const import IOTBT_MUSIC_EFFECTS
+            from .const import get_iotbt_music_effects
             iotbt_effects = get_iotbt_effects(
                 self.iotbt_effect_count, self._advertised_product_id
             )
             if effect_id in iotbt_effects:
                 return iotbt_effects[effect_id]
-            elif effect_id in IOTBT_MUSIC_EFFECTS:
-                return IOTBT_MUSIC_EFFECTS[effect_id]
-            return None
+            return get_iotbt_music_effects(self._advertised_product_id).get(effect_id)
         elif eff_type == EffectType.IOTBT_E0:
             from .const import (
                 IOTBT_E0_EFFECTS, IOTBT_E0_MUSIC_EFFECTS, IOTBT_E0_MUSIC_V2_EFFECTS,
@@ -2779,6 +2783,22 @@ class LEDNetWFDevice:
         music_default_sensitivity = protocol.iotbt_music_default_sensitivity(
             eff_type, effect_id
         )
+        if music_default_sensitivity is not None and self.uses_iotbt_mic_e010:
+            music_default_sensitivity = IOTBT_MIC_E010_DEFAULT_SENSITIVITY
+
+        # Device-mic music (E0 10): leaving music for an effect turns the mic off
+        # first, as the app does when music is stopped (effect.dart:1267).
+        if (
+            self.uses_iotbt_mic_e010
+            and music_default_sensitivity is None
+            and self._iotbt_music_default_sensitivity(self._effect) is not None
+        ):
+            await self._send_command(
+                protocol.build_iotbt_mic_e010_command(
+                    0, self._mic_sensitivity or IOTBT_MIC_E010_DEFAULT_SENSITIVITY,
+                    mic_on=False,
+                )
+            )
 
         if speed is None and music_default_sensitivity is not None:
             speed = (
@@ -2879,6 +2899,7 @@ class LEDNetWFDevice:
                 iotbt_named_effect=(
                     self._advertised_product_id in IOTBT_NAMED_EFFECTS_BY_PRODUCT
                 ),
+                iotbt_mic_e010=self.uses_iotbt_mic_e010,
             )
         if packet is None:
             return False
@@ -2921,7 +2942,10 @@ class LEDNetWFDevice:
         )
         if effect_id is None:
             return None
-        return protocol.iotbt_music_default_sensitivity(eff_type, effect_id)
+        default = protocol.iotbt_music_default_sensitivity(eff_type, effect_id)
+        if default is not None and self.uses_iotbt_mic_e010:
+            return IOTBT_MIC_E010_DEFAULT_SENSITIVITY
+        return default
 
     async def set_effect_speed(self, speed: int) -> bool:
         """Set effect speed (0-100).

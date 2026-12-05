@@ -1350,6 +1350,29 @@ def iotbt_music_default_sensitivity(effect_type: EffectType, effect_id: int) -> 
     return None
 
 
+def build_iotbt_mic_e010_command(
+    mode: int, sensitivity: int = 100, mic_on: bool = True
+) -> bytearray:
+    """
+    Build the device-mic music command (0xE0 0x10), 12 bytes, no checksum.
+
+        E0 10 <01 on / 00 off> <mode> <sensitivity 0-200> 00 00 00 00 00 00 00
+
+    Source: Dazzle Bright buildMicCommand,
+    command_protocol_lib/wifi&ble/common2.0_E0.dart:1770 [asm]; sent with no
+    response by the christmas_cc music page for product 73
+    (christmas_cc_music_biz_component/effect.dart:1027 on a mode tap, :4359 and
+    :1267 for mic off). cmd_family 0x0A, as the E0 02 effects that work on 73.
+    Not yet tested on hardware.
+    """
+    sensitivity = max(0, min(200, sensitivity))
+    raw_cmd = bytearray([
+        0xE0, 0x10, 0x01 if mic_on else 0x00, mode & 0xFF, sensitivity & 0xFF,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    ])
+    return wrap_command(raw_cmd, cmd_family=0x0a)
+
+
 def build_iotbt_state_query() -> bytearray:
     """
     Build IOTBT state query command (0xEA format for firmware >= 11).
@@ -2287,6 +2310,7 @@ def build_effect_command(
     iotbt_effect_count: int = IOTBT_DEFAULT_EFFECT_COUNT,
     iotbt_e0_product_id: int | None = None,
     iotbt_named_effect: bool = False,
+    iotbt_mic_e010: bool = False,
 ) -> bytearray | None:
     """
     Build effect command based on device effect type.
@@ -2342,6 +2366,9 @@ def build_effect_command(
             return build_iotbt_segment_effect_command(effect_id, speed, brightness)
     elif effect_type == EffectType.IOTBT:
         # Standard IOTBT devices use different commands for regular effects vs music effects
+        if effect_id >= 0x100 and iotbt_mic_e010:
+            # Device-mic music (product 73): E0 10, speed carries the sensitivity
+            return build_iotbt_mic_e010_command(effect_id >> 8, speed)
         if effect_id >= 0x100:
             # Music reactive effect (encoded as effect_num << 8)
             # Decode the effect ID and use music command

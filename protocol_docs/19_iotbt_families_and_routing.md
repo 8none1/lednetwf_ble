@@ -165,7 +165,13 @@ Effects: Home Assistant uses the app's IDs and names, in the app's order **[asm]
 
 ID 17 (seen as "as 1") and IDs 18-20 are not in the app's list and are not offered.
 
-Music: the app gives this family its own 10 music modes (IDs 6-15, `christmas_cc_biz_component/bean/music_effect_mode.dart:543`) sent with `music_data_v3`, not `E1 05` **[asm]**, so the `E1 05` Music effects are not offered on 73. On IOTBTDEF "Music 1" (`E1 05`) made the string look switched off **[device]**.
+Music: the app gives this family its own 10 music modes (IDs 6-15, `christmas_cc_biz_component/bean/music_effect_mode.dart:543`) **[asm]**. The music page has three sources: phone music and phone mic stream `E0 0F` frames from the phone (`music_data_v3`, not usable from HA), and the light's own mic, which needs DP `microphone_V2` (73, 96 and 99 have it, 71 does not). The device-mic source sends, with no response:
+
+```
+E0 10 <01 on / 00 off> <mode 6-15> <sensitivity 0-200, default 100> 00 00 00 00 00 00 00
+```
+
+Sent on a mode tap (`christmas_cc_music_biz_component/effect.dart:1027`), on the mic switch (:4359) and the sensitivity slider (:4576); mic off on stop or source change (:1267, :4883). Builder: `buildMicCommand`, `command_protocol_lib/wifi&ble/common2.0_E0.dart:1770` **[asm]**. Home Assistant offers the 10 modes as effects named "Music C1 Twinkle" and so on, the Effect Speed slider sets the sensitivity, and choosing a normal effect after music sends mic off first. Not yet tested on hardware. The `E1 05` "Music N" effects of the other curtain products are not offered on 73: on IOTBTDEF "Music 1" made the string look switched off **[device]**. `E0 24` / `E0 25` (per-mode "peripheral vision" toggle and query, behind DP `music_peripheral_vision`) are not used.
 
 Static levels: the app has `E3 01 00 <a> <b>` (5 bytes, no checksum, `command_protocol_lib/wifi&ble/christmas_cc_e3.dart:513`, `buildChristmasCCStaticHexCommand`) **[asm]**, probably the C1 and C2 levels. Not tested yet; if it works it is a better brightness-only command than switching to effect 1.
 
@@ -176,7 +182,7 @@ Integration (`IOTBT_DUAL_COLOR_PRODUCT_IDS`, `device.is_iotbt_dual_color`):
 - No RGB colour mode; the entity offers brightness only.
 - A brightness change with no effect running sends effect 1: `E0 02 00 01 <speed> <bright>`.
 - The `EA 81` reply is read for power, effect, speed and brightness (`protocol.parse_iotbt_dual_color_state2`). Other curtain-light products are unchanged. The app's ChristmasCC parser reads bytes 10-11 as the C1 and C2 levels **[asm]** (`parserChristmasCCState`, see [08](08_state_query_response_parsing.md)); the integration reads byte 10 as the brightness, which matches every reply seen, where the two bytes were equal.
-- No `E1 05` Music effects (see above).
+- Music: the app's 10 device-mic modes via `E0 10` (see above), not `E1 05`.
 - The light's adverts carry no state, so changes made with the remote are only seen on the next state reply.
 
 ### The `E2 0B` colour word
