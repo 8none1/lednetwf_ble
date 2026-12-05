@@ -1,11 +1,11 @@
 # Device Configuration (Color Order & LED Count)
 
-**Updated**: 2 December 2026
+**Updated**: 5 December 2026 (command audit: `63` reply layout, IC tables, ZENGGE FillLight builders)
 **Purpose**: LED settings (colour order, LED count, IC type) and the queries that read them. The IOTBT sections of this document are historical; the current IOTBT reference is [19_iotbt_families_and_routing.md](19_iotbt_families_and_routing.md).
 
 > **What the integration implements from this document:** the `63` query and `62` write for Symphony controllers, the 6-byte `62` write for ring lights, the `62` colour order write for SIMPLE controllers, and `E1 08` + `E0 14` for the IOTBT segment family (doc 19). The `66` LED count command and the `22` query are not implemented.
 >
-> **The vendor's Flutter apps have no `62` builder of any kind.** For product 0x53 the app sends `E1 08`, `E0 14` and `E1 0A`, and product 0x1D is not in the app's database. The `62` forms below rest on the old Java app and the v1 integration.
+> **Dazzle Bright has no `62` builder of any kind.** For product 0x53 it sends `E1 08`, `E0 14` and `E1 0A`, and product 0x1D is not in its database. **ZENGGE does have `62` builders for the FillLight** (0x1D) **[asm]** `set_light_data_usecase.dart:253-500`, `comman_for_fill_light.dart:3316-3464`, and the ring `62` form is sourced from those. The Symphony `62` forms rest on ZENGGE's Java activities and the v1 integration.
 
 ---
 
@@ -76,7 +76,7 @@ For the simple controllers listed above, the old Java app reads the wiring from 
 
 | Reply byte | Field |
 |---|---|
-| 4 | Upper nibble = colour order, lower nibble = IC type |
+| 4 | Upper nibble = colour order, lower nibble = wiring type **[java]** `Ctrl_Mini_RGBCW_0x07.java:269-272` |
 | 11-12 | LED count, big-endian (firmware that supports the `66` command) |
 
 On other products the same bytes mean something else (byte 4 is the sub-mode, byte 11 the cool white level). Not verified on hardware since the v2 rewrite.
@@ -117,57 +117,52 @@ Or with 0x0F terminator:
 
 ### Response Format - Ring Light (0x53) and FillLight (0x1D)
 
-**10-byte response** (same structure as Symphony):
+```
+63 <count_hi> <count_lo> <ic> <sort> ...
+```
 
-| Byte | Field | Description |
-|------|-------|-------------|
-| 0 | 0x63 | Response identifier |
-| 1 | 0x00 | Reserved/unused |
-| 2 | **LED count** | Number of LEDs (single byte, NOT 16-bit!) |
-| 3 | 0x00 | Reserved/unused |
-| 4 | **Segments** | Number of segments (single byte) |
-| 5 | **IC Type** | Chip type (see IC Type table below) |
-| 6 | **Color Order** | RGB ordering (0-5: RGB, RBG, GRB, GBR, BRG, BGR) |
-| 7 | Music LED count | LED count for music mode |
-| 8 | Music segments | Segments for music mode |
-| 9 | Checksum | Sum of bytes 0-8, & 0xFF |
+**[asm]** ZENGGE FillLight code reads the count as 16 bits, `(b1 << 8) OR b2`, then the IC type and the colour order (`sort`). This layout is from the ZENGGE gap sweep of the command audit and was not verified a second time. No ring reply has been captured. The integration reads the count from byte 2 only, which is the same for counts up to 255. Ring IC numbering is `const.RingLedType` (1 WS2812B, 2 SM16703, 3 WS2811, 4 UCS1903, 5 SK6812, 6 INK1003), which matches ZENGGE exactly.
 
-**IC Type Values** (confirmed via device testing):
+An older version of this section gave a 10-byte ring reply with the count at byte 2 and the segments at byte 4. That table described the capture below, which is a Symphony (0xA2-0xA9) reply, not a ring reply.
 
-| Value | IC Type | Notes |
-|-------|---------|-------|
-| 0 | SM16703 | |
-| 1 | WS2812B | Confirmed via 0xA3 device testing |
-| 2 | SM16716 | |
-| 3 | SK6812 | |
-| 4 | INK1003 | |
-| 5 | WS2811 | |
-| 6 | WS2801 | |
-| 7 | WS2815 | |
-| 8 | SK6812_RGBW | RGBW variant |
-| 9 | TM1914 | |
-| 10 | UCS1903 | |
-| 11 | UCS2904B | |
+### IC type tables (0xA1-0xA9)
 
-**Example response** (with status prefix):
+The IC byte is an index into a per-product table. **[java]** ZENGGE `ue/i.java:162-225`, chosen by `r5.java:356-363`, `ucPopupSymphonySetting.java:138`, `NewSymphonyActivity.java:281` (`i.l(v0())`) and `SymphonySettingForA3.java:371` (`i.m(rgbw, v0())`). `v0()` is a device version; some entries appear only from a version. Dazzle Bright has no IC name strings for this family **[asm]**, and its JSON caps product 162 at `ic` 1-11 **[json]**.
+
+| Value | 0xA1, `k()` | 0xA2, `l()` | 0xA3/A4/A6/A7/A9, `m(false)` | 0xA3 RGBW firmware, `m(true)` |
+|---|---|---|---|---|
+| 1 | UCS1903 | UCS1903 | WS2812B | WS2812B |
+| 2 | SM16703 | SM16703 | SM16703 | WS2811 |
+| 3 | WS2811 | WS2811 | SM16704 | UCS1903 |
+| 4 | WS2812B | WS2812B | WS2811 | SK6812 |
+| 5 | SK6812 | SK6812 | UCS1903 | SK6812RGBW |
+| 6 | INK1003 | INK1003 | SK6812 | INK1003 |
+| 7 | WS2801 (version > 1) | WS2801 | SK6812RGBW | UCS2904B |
+| 8 | LB1914 (version > 1) | WS2815 | INK1003 | |
+| 9 | | APA102 | UCS2904B | |
+| 10 | | TM1914 | JY1903 (version >= 2) | |
+| 11 | | UCS2904B (version > 1) | WS2812E (version >= 3) | |
+| 38 | | | WS2815F (version >= 3) | |
+
+There is no value 0 in any table. The RGBW table applies when byte 0 of the `00/01 63` reply is `01`. The 0xA1 table also carries IC timing (T1-T4 and a frequency, for example WS2812B 14, 12, 6, 18, 1000), which the 13-byte 0xA1 write sends.
+
+> **Integration note.** `const.LedType` (0 SM16703, 1 WS2812B, ..., 11 UCS2904B) matches none of these tables. Only WS2812B = 1 (0xA3 and later) and UCS2904B = 11 (0xA2) agree; for example, WS2811 = 5 in `LedType` is UCS1903 on an 0xA3 and SK6812 on an 0xA1. The wire value is what the device uses, so only the names are wrong. Code fix pending.
+
+**Example response** (0xA2-0xA9 Symphony reply, with status prefix):
 ```
 0x00 0x63 0x00 0x1E 0x00 0x0A 0x01 0x00 0x1E 0x0A 0xB4
  │    │    │    │    │    │    │    │    │    │    └── Checksum
  │    │    │    │    │    │    │    │    │    └─────── Music segments (10)
  │    │    │    │    │    │    │    │    └──────────── Music LED count (30)
  │    │    │    │    │    │    │    └───────────────── Color order (0 = RGB)
- │    │    │    │    │    │    └────────────────────── IC Type (1 = WS2812B)
- │    │    │    │    │    └─────────────────────────── Segments (10)
- │    │    │    │    └──────────────────────────────── Reserved (0)
- │    │    │    └───────────────────────────────────── LED count (30)
- │    │    └────────────────────────────────────────── Reserved (0)
+ │    │    │    │    │    │    └────────────────────── IC type index (1; the name depends on the product table)
+ │    │    │    │    └────┴─────────────────────────── Segments, big-endian (10)
+ │    │    └────┴───────────────────────────────────── Points (LEDs per segment), big-endian (30)
  │    └─────────────────────────────────────────────── 0x63 header
- └──────────────────────────────────────────────────── Status prefix (strip this!)
+ └──────────────────────────────────────────────────── Status / RGBW flag (00)
 ```
 
-**CRITICAL**: The old `model_0x53.py` code used wrong offsets:
-- It parsed IC type from [3] → got 0x00 (wrong, should be [5])
-- It parsed color order from [4] → got 0x0A=10 (invalid! should be [6])
+The old `model_0x53.py` read the ring's IC type from byte 3 and colour order from byte 4. Those positions fit ZENGGE's ring layout above. An older note here called them wrong, by applying them to the Symphony capture.
 
 ### Response Format - Strip Light (0x56)
 
@@ -193,22 +188,37 @@ Or with 0x0F terminator:
 |--------|---------------|-----------------|
 | 0x53 (Ring Light) | Byte 0 | 0x63 (response ID) |
 | 0x56 (Strip Light) | Byte 1 | Status byte (0x00 = success) |
-| Symphony (0xA1+) | N/A | Direction (0 or 1) - no 0x63 in response |
+| Symphony (0xA2-0xA9) | Byte 1 | Status / RGBW flag (`00` or `01`) |
+| Symphony 0xA1 | Byte 0 | 0x63 (12-byte reply, see doc 16) |
 
-### Response Format - Symphony (0xA1-0xAD)
+### Response Format - Symphony (0xA2-0xA9)
 
-**Parsing from `SymphonySettingForA3.java:132-144`**
+**[java]** ZENGGE `SymphonySettingForA3.java:126-140`, `NewSymphonyActivity.java:216-227`
 
 | Byte | Field | Description |
 |------|-------|-------------|
-| 0 | Direction | 0 or 1 (effect direction) |
-| 1 | ? | Reserved |
-| 2-3 | **LED count** | Little-endian uint16 |
-| 4-5 | **Segments** | Little-endian uint16 |
-| 6 | **IC type** | IC configuration type (0-9+) |
+| 0 | Status / RGBW flag | `00`; `01` on 0xA3 RGBW firmware. Not a direction. |
+| 1 | `63` | Reply opcode |
+| 2-3 | **Points** | LEDs per segment, big-endian uint16 |
+| 4-5 | **Segments** | Big-endian uint16 |
+| 6 | **IC type** | Index into the product's IC table (above) |
 | 7 | **Color order** | RGB ordering (0-5) |
-| 8 | Music point | Music mode LED point |
-| 9 | Music part | Music mode part setting |
+| 8 | Music points | Music mode LED points |
+| 9 | Music segments | Music mode segments |
+| 10 | Checksum | Sum of bytes 0-9 |
+
+0xA1 replies with a different 12-byte layout, see [16_query_formats_0x63_vs_0x44.md](16_query_formats_0x63_vs_0x44.md).
+
+### Symphony `62` write
+
+| Products | Form | Source |
+|---|---|---|
+| 0xA2-0xA9 | `62 pH pL sH sL ic order mP mS F0 cks` (11 bytes) | **[java]** ZENGGE `SymphonySettingForA3.java`, `NewSymphonyActivity.java` |
+| 0xA1 | `62 cH cL ic T1 T2 T3 T4 FH FL order F0 cks` (13 bytes): IC timing T1-T4 and frequency F from the 0xA1 IC table | **[java]** ZENGGE `r5.java:460-480`, `b.java:430-447` (`B()`) |
+
+Music points and segments (`mP`, `mS`): ZENGGE sets them to the points and segments when points <= 150, segments <= 64 and points x segments <= 960, and otherwise keeps the values read from reply bytes 8-9 (`SymphonySettingForA3.java:190-203`, `NewSymphonyActivity.java:255-266`) **[java]**. It falls back to 30 x 10 only when the device reports 0. The app caps points x segments at 2048, and the 0xA2 JSON caps points at 300 **[json]**.
+
+> **Integration note.** The integration sends the 11-byte form to every product from 0xA1 to 0xAD, always with music `1E 0A` (30 x 10), so a save overwrites the device's music layout. 0xA1 gets the 11-byte form, not its 13-byte one. No 0xA1 capture exists. Code fixes pending.
 
 ---
 
@@ -357,12 +367,14 @@ LED count is returned in the 0x81 state response at bytes 11-12 (big-endian).
 - Write: `62 00 <count> <chip> <order> <cks>`, sent with cmdId `0x0A`. Chip numbering is `const.RingLedType` (1 WS2812B, 2 SM16703, 3 WS2811, 4 UCS1903, 5 SK6812, 6 INK1003), which differs from the strip numbering above. Colour order 0-5 as for strips.
 - The write happens only when an LED field is changed in the options form. Before 2.0.1-beta33 any options save wrote the form defaults (60 LEDs, WS2812B, GRB) to the light.
 - Known limit: a ring whose own configuration is not 60 LEDs / WS2812B / GRB cannot be given those values by saving the untouched form, because the form defaults are the baseline the save is compared with and the ring is not asked for its settings. Change one value, save, change it back and save: the second save writes the defaults. Writing on the first save instead would bring back the pre-beta33 behaviour.
-- The count is one byte (1-255). Byte 1 of the command is probably the high byte of a 16-bit count (**inferred** from the 13-byte Symphony form). Not tested.
+- The count is one byte (1-255). ZENGGE reads the reply count as 16 bits (bytes 1-2), so byte 1 of the write is the count's high byte **[asm]** (ZENGGE FillLight builders, see the note at the top). Counts above 255 are not supported by the integration.
+- The integration's query is `63 12 21 F0 86`. ZENGGE sends `63 12 21 96` to the FillLight (0x1D) **[asm]**. Nothing shows a ring answering either form.
 - The settings are read with the `63` query during setup only.
 
 ## Open items
 
-- Product 0xA1: the app's query is `63 12 23 36` with no checksum (**[json]** `get_symp_config`), and the integration sends that since 2.0.1-beta35. The reply layout for 0xA1 has not been captured; the reply is read with the same parser as the `63 12 21 F0` reply.
+- Product 0xA1: Dazzle Bright's query is `63 12 23 36` with no checksum (**[json]** `get_symp_config`), and the integration sends that since 2.0.1-beta35. ZENGGE sends `63 12 21 36` (**[java]** `r5.java:363`). ZENGGE gives a 12-byte reply (doc 16); no 0xA1 reply has been captured, and the integration reads it with the `63 12 21 F0` reply parser, which does not fit.
 - `build_led_settings_query_a3` (`44 4A 4B F0 cks`) has no caller. The app's template is `44 4A 4B 0F cks`, and the query returns the settled-effect data, not LED settings.
-- Symphony `62` (11-byte form): the JSON declares `ic` from 1 on product 162, while `const.LedType` starts at 0.
-- Newer firmware of the simple controllers uses `E0 16 00 <wiringType>` in the app.
+- Symphony `62` (11-byte form): the JSON declares `ic` from 1 on product 162, and none of the ZENGGE IC tables has a value 0, while `const.LedType` starts at 0 (see "IC type tables").
+- Newer firmware of the simple controllers uses `E0 16 00 <wiringType>` in the app. Dazzle Bright has only `E0 16`; ZENGGE switches 0x33 from `62` to `E0 16 00 <type>` at module version 11 and above (**[java]** `r5.java:264-275`, `c.java:27-29`). The integration's `62 00 <order> 0F cks` for 0x33 matches ZENGGE's `SetSortTypeCmdUseCase` bytes (**[asm]** `set_sort_type_usecase.dart:79-400`).
+- The IOTBT `E1 0A` IC preview and the `E0 14` mode `00` IC save are in [19](19_iotbt_families_and_routing.md).

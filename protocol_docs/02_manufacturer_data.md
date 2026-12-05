@@ -79,14 +79,14 @@ Newer firmware sends both. Identity is in the service data. The manufacturer dat
 
 | Byte | Field | Notes |
 |---|---|---|
-| 0 | Low byte of the manufacturer code | `0x80`, `0x52`, `0x56`, `0x5B` seen. Older notes called this byte a status byte ("IOTBT = 0x80"). The byte is not a status and not a product ID. |
+| 0 | Low byte of the manufacturer code | `0x80`, `0x52`, `0x56`, `0x5B` seen. Older notes called this byte a status byte ("IOTBT = 0x80"). The byte is not a status and not a product ID. ZENGGE calls it the chip ID and uses it only to pick OTA files (**[java]** `FlutterOTAPlugin.java:212`). Neither app routes on it. |
 | 1 | BLE version | |
 | 2-7 | MAC address | On some chips this is the Wi-Fi MAC, and the BLE MAC is one higher |
 | 8-9 | **Product ID**, big-endian | Once mislabelled "mesh address" |
 | 10 | Firmware version, low byte | Once mislabelled "led_version". Moved from 14 to 29 across a firmware update on an IOTBT812. |
 | 11 | LED version | Once mislabelled "mode". Equals byte 5 of the `EA 81` state frame. |
 | 12 | Bits 0-1 check key. On BLE v6+, bits 2-7 are the high bits of the firmware version. | **[asm]** `fwVersion = ((b12 >> 2) << 8) OR b10`. The integration reads the low byte only for this form. |
-| 13 | `flags2` | Bit `0x08` is the integration's last-resort hint for the segment family, see [19_iotbt_families_and_routing.md](19_iotbt_families_and_routing.md). The two app layers disagree about where the firmware tag is (byte 12 in Dart, byte 13 in Java). |
+| 13 | `flags2` | Bit `0x08` is the integration's last-resort hint for the segment family, see [19_iotbt_families_and_routing.md](19_iotbt_families_and_routing.md). The two app layers disagree about where the firmware tag is (byte 12 in Dart, byte 13 in Java). ZENGGE reads this byte as `firmwareFlag`, for OTA files only (**[java]** `FlutterOTAPlugin.java:212`); neither app routes on it. |
 
 Captures:
 

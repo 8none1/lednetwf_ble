@@ -4,6 +4,54 @@ This document tracks significant findings and corrections made during the revers
 
 ## Documentation Errors Found and Fixed
 
+### Command audit against Dazzle Bright and ZENGGE (docs only)
+
+**Date**: 5 December 2026 (branch `docs/command-audit-2026-12`)
+
+Every command builder and parser of the integration (3.0.0 + #161) was compared with two apps: Dazzle Bright and
+ZENGGE (`com.zengge.blev2`, the app that pairs `LEDnetWF`-named devices), with a verification pass per cluster.
+Report: `/home/will/source/jadx/projects/lednetwf/analysis/COMMAND_AUDIT.md` (section 3 confirmed mistakes,
+section 4 refuted claims, section 7 doc corrections). Nothing was sent to hardware. This entry covers the doc fixes;
+the code fixes are separate.
+
+Headline corrections to the protocol docs:
+- **cmdId rules differ between the apps.** Dazzle: template opcode, default `0x0A`. ZENGGE: `0x0B` no reply,
+  `0x0A` reply, `0x0A` forced for `81..` (`FlutterBleControl.java:200-245`). Device pushes use cmdId `0x0C` (JSON)
+  and `0x16` (binary). Doc 04, doc 19.
+- **MTU**: requested in `onServicesDiscovered` (186, or 512 at BLE version 8+), CCCD written in `onMtuChanged`.
+  255/512 are packet-size caps. Doc 04.
+- **`63` reply on 0xA2-0xA9** is `[0] status/RGBW flag, [1] 63, [2..3] points BE, [4..5] segments BE, [6] IC,
+  [7] order, [8] music points, [9] music segments, [10] cks` (ZENGGE `SymphonySettingForA3.java:126-140`). Docs 16
+  and 17 had little-endian counts and a "direction" byte 0. The doc 17 "ring" capture was a Symphony reply. 0xA1
+  has its own 12-byte reply and 13-byte write with IC timing (`b.java:158-171`, `:430-447`).
+- **IC tables are per product** (ZENGGE `ue/i.java:162-225`: A1 `k()`, A2 `l()`, A3+ `m()`, A3 RGBW
+  `m(true)`). The old "confirmed" 0-11 table in doc 17 matched none of them. Doc 17 now carries the tables.
+- **SIMPLE `81` byte 4 is colour order (high nibble) plus wiring (low nibble)**, not a power echo
+  (`Ctrl_Mini_RGBCW_0x07.java:269-272`). White read-back rules per family (SIMPLE WW/CW, CCT-only bytes 6/7, 9/28
+  bytes 9/11) added to doc 08. On 0xA1-0xA9, `81` bytes 11-12 are the LED count; 0xA1 bytes 3-4 are a 16-bit mode.
+- **`EA 81` SymphonyDeviceInfo tail** (16 IC, 17-18 count, 19-22 bitmask, 23 segments, 26 wiring) carried into
+  doc 08 from the #160 fix.
+- **`EC 13`**: byte 2 = preview | isRandomCode << 1, bytes 4-8 background, byte 9 page flag. Both apps send `EC 13`
+  only at device-state version 6+, else the committed `E1 23`. Doc 19 table repaired.
+- **`E1 03`**: byte 3 is a constant `0x14`, the count is byte 6 (max 20). `E1 0A 01 ic wiring` and `E0 14` mode
+  `00` documented; `E0 0E 01` is sent by Dazzle's points page and only by ZENGGE's calibration page.
+- **ZENGGE routes 170/173/584 to its Symphony (E1/E0) page and 172 to its curtain page with no name test**
+  (`control_router.dart:469-531`). INDEX item 9. Product 0x3C opens `rgbControllerPage` in both apps (INDEX item 20,
+  unverified).
+- **Neither app routes on service-data byte 0 (chip ID) or byte 13 (`flags2`, ZENGGE `firmwareFlag`)**; both are
+  OTA inputs only (`FlutterOTAPlugin.java:212`). Docs 02 and 19.
+- **Product 0x54's candle and `38` flags came from the misnamed 0x08** (#24, see the v1 "models" entry). The
+  database disagrees with our `41` / `42` use on 0xA1, 0x56 and 0xAA-0xAD (`classic_effects-09`): 0xA1 has no
+  `symp_fixed_data`, and 86/170/171 are `symphonyE1`, 172/173 `curtainLightE2`. Of those IDs only 86, 170, 171 and 173
+  are in `IOTBT_SEGMENT_PRODUCT_IDS`.
+
+Line fixes in this file: the ring `62` source note (ZENGGE FillLight builders), the v3 envelope (the 14-byte
+`buildNewColorHEXCommand` form, not `switch_led_v3`), the `0x31` disagreement list, the issue #99 byte 4 rows, and a
+"superseded" marker on the October 2026 "delay in ms" entry.
+
+Refuted by the audit, do not re-raise: `3B` bytes 7-9 are not milliseconds (the 10 ms entry stands); the 16-colour
+`static` limit matches the app; the warm_value comment is fair (Dazzle has a generic template engine).
+
 ### Segment count is `EA 81` byte 23, not byte 16 (byte 16 is the IC type)
 
 **Date**: 5 December 2026 (branch `fix/iotbt-segment-count-byte23`, issue #160)
@@ -250,7 +298,9 @@ now describe the app's protocol; the list of remaining differences is in
 - **`buildColorHEXCommand` and the JSON disagree on two products.** The asm hard-codes 9 bytes
   for 0x35, 0x07, 0x1E, 0x0E, 0x25, `31 R G B 00 00 0F` for 0x33, 0x08, 0x04, 0xA1 and
   `31 R G B 00 F0 0F` for everything else; the JSON gives 0x29 the 9-byte form and 0x3C the
-  RGB-only form. The integration takes the product's JSON template.
+  RGB-only form. The integration takes the product's JSON template. (5 December 2026: the
+  disagreement also covers 0x3E, 0x4D, 0x4F and 0x55, whose templates are 9-byte. ZENGGE
+  `v.java:24-49` sides with the JSON on 0x29 and with the asm on 0x3C.)
 
 **Changed to the app's form**: segment colour packing; candle bytes; `deviceMinVer` against the
 LED version; `71` power where the product has no `switch_led_v2` at its version; 8-byte `31`
@@ -361,7 +411,8 @@ confirmed by eye and by the 0x81 state notifications):
   confirmed) but do nothing. `0x3B 0x23/0x24` power works, so the device is on
   the unified ("common 2.0") command set, matching the app's switch for the
   sibling product 6 at newer firmware.
-- In `0x3B 0xA1`, bytes 7-9 are a **24-bit big-endian delay in ms**, the same
+- (Superseded: bytes 7-9 are a fade in 10 ms units, see the 30 October 2026 entry above.)
+  In `0x3B 0xA1`, bytes 7-9 are a **24-bit big-endian delay in ms**, the same
   layout as `bright_value_v2`, not redundant RGB. With RGB there:
   `00 00 FF` (blue) applied after 255 ms, `00 FF 00` (green) crept in over about
   65 s, and any colour with red (`FF xx xx`) waited hours, which looked
@@ -447,7 +498,7 @@ Effect running (`mode_type` = effect ID, 37-56):
 | Byte | Meaning |
 |------|---------|
 | 3 | Effect ID (37-56). NOT a 0x25 mode marker |
-| 4 | Sub-mode: echo of the power state (0x23=ON, 0x24=OFF) |
+| 4 | Colour order (high nibble) and wiring (low nibble); `23` here. Read as a power echo until the 5 December 2026 audit |
 | 5 | **Effect speed, inverted 1-31** |
 | 6-8 | The colour the effect is showing *right now*, changes constantly |
 
@@ -456,7 +507,7 @@ Solid colour:
 | Byte | Meaning |
 |------|---------|
 | 3 | 0x61 |
-| 4 | Echo of the power state (0x23/0x24), NOT a colour-mode marker |
+| 4 | Colour order and wiring (see above), NOT a colour-mode marker and not a power echo |
 | 5 | Effect speed, retained from the last effect |
 | 6-8 | The solid RGB colour |
 
@@ -993,7 +1044,8 @@ encoding, since both bytes happened to match that reading for these two
 (fully-saturated, even-degree) test colours. Turned out to be the same
 packed `(hue << 7) | saturation` encoding already used by
 `build_color_command_0x3B`, just wrapped in the vendor app's "v3" envelope
-(`e0 01 00 a1 ...`, matching `switch_led_v3` in `wifi_dp_cmd.json`) rather
+(`e0 01 00 a1 ...`, the 14-byte `buildNewColorHEXCommand` / `buildV3HEXCommand` form; not
+`switch_led_v3`, which keeps a `3B` byte and is 15 bytes) rather
 than the plain `3b a1 ...` form. Confirmed by testing the plain 0x3B
 command directly (byte-for-byte what the existing builder produces) - it
 does **not** work on this device, so the v3 envelope itself is load-bearing,
@@ -1312,9 +1364,10 @@ values are unknown (the rule the IOTBT segment branch already had), and
 `_seed_ring_led_settings` takes the saved options as the baseline at setup. A write happens
 only when the user changes an LED field in the form. The `62` command bytes are unchanged.
 
-The app has no `62` builder at all (it sends `E1 08` / `E0 14` / `E1 0A` to product 83, and
-product 29 is not in its database), so the ring command itself is still only backed by the
-v1 integration.
+Dazzle Bright has no `62` builder at all (it sends `E1 08` / `E0 14` / `E1 0A` to product 83, and
+product 29 is not in its database). ZENGGE does have `62` builders for the FillLight
+(`set_light_data_usecase.dart:253-500`, `comman_for_fill_light.dart:3316-3464`), which are the app
+source for the ring `62` form (correction from the 5 December 2026 audit).
 
 ### Sound Reactive sensitivity read through the effect-speed decoder
 

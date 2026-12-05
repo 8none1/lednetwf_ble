@@ -17,6 +17,7 @@ Before starting work, read the detailed context files in `ai_instructions/`:
 - `DISCOVERIES.md`: corrections log (documentation errors found and fixed). The most current source for recent findings
 - `instructions_doc_review.md`: guidelines for maintaining protocol documentation
 - `iotbt_variant_findings.md`: historical investigation log for the IOTBT families
+- `AUDIT_BACKLOG.md`: December 2026 command audit, what was not fixed and the decision for each item
 
 Finished task briefs and old plans are in `ai_instructions/archive/`. Do not treat them as current.
 
