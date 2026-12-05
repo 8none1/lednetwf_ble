@@ -1,6 +1,6 @@
 # IOTBT Command Families and Product Routing
 
-**Updated**: 2 December 2026
+**Updated**: 5 December 2026
 
 This document is the reference for devices whose Bluetooth name starts with `IOTBT`. It covers how the vendor app picks a command family for a product, the four families the integration implements, the product ID sets in `const.py`, and the command layouts shared by those families.
 
@@ -83,6 +83,8 @@ The sets only affect devices named `IOTBT*`. A device with another name and the 
 | `IOTBT_E0_MUSIC_V2_VOICE_CONTROL_PRODUCT_IDS` | 87, 88, 100, 195 | **[asm]** `voiceControlPage` sends `E1 24` |
 | `IOTBT_E0_MUSIC_V2_SYMPHONY_PRODUCT_IDS` | 253, 514 | **[asm]** `voiceControlSymphonyPage` sends `E1 24` |
 | `IOTBT_EFFECT_COUNT_BY_PRODUCT` | 194: 17 effects | **[capture]** `pcap/surplife.pcapng` |
+| | 73: 17 effects | **[device]** IOTBTDEF: ids 1-17 run, 18-20 are accepted and do nothing |
+| `IOTBT_DUAL_COLOR_PRODUCT_IDS` | 73 | **[device]** IOTBTDEF. Curtain-light family, no colour command, brightness only |
 
 Held back as **[inferred]** only: 223 and 2456 (database only, no launcher), 594 and 595 (`symphonyCarrierPage`), 624 and 636 (`voiceControlSymphonyIIPage`).
 
@@ -103,13 +105,13 @@ The `cmdId` byte (byte 7 of the wrapper, `cmd_family` in the code) is the templa
 
 ## Family 1: curtain-light set ("telink")
 
-Default for an `IOTBT` device with no other match. Product 194 (IOTBT812, IOTBT925: LED curtain light) is the confirmed member.
+Default for an `IOTBT` device with no other match. Product 194 (IOTBT812, IOTBT925: LED curtain light) is the confirmed member. Product 73 (IOTBTDEF) takes power and effects from this family but has no colour command; see "Dual-colour lights" below.
 
 | Action | Payload | Evidence |
 |---|---|---|
 | Power | `71 23` (on) / `71 24` (off). Two bytes, no terminator, no checksum. | **[asm]** `buildPowerHEXCommand`, `magichome2_send_command/src/power/builder.dart:1173`. **[capture]** |
 | Colour | `E2 0B <word_hi> <word_lo>`. The word is `(H7 << 9) OR (S4 << 5) OR V5`: 7-bit hue, 4-bit saturation, 5-bit value. See "The `E2 0B` colour word" below. | **[asm]** `buildHEXColorFulSingleColorCmd`, `magichome2_send_command/src/curtain_light/builder.dart:6952-7210`. **[capture]** IOTBT812: `e2 0b 51 ff`, `e2 0b a1 ff`, `e2 0b 01 e0` to `e2 0b 01 ff` |
-| Effect | `E0 02 <preview> <id> <speed> <bright>`. id 1-12 (1-17 on product 194), speed 1-100, brightness 1-100. | **[json]** `scene_data_v3`. **[asm]** `buildPresetHEXCommand`, `command_protocol_lib/wifi&ble/common2.0_E0.dart:219-319`. **[capture]** |
+| Effect | `E0 02 <preview> <id> <speed> <bright>`. id 1-12 (1-17 on products 73 and 194), speed 1-100, brightness 1-100. | **[json]** `scene_data_v3`. **[asm]** `buildPresetHEXCommand`, `command_protocol_lib/wifi&ble/common2.0_E0.dart:219-319`. **[capture]** |
 | Music | `E1 05`, modes 1, 2, 3, 4, 7, 8, 12, 13 offered | See doc 20 |
 | State query | `EA 81 8A 8B` | **[json]** `state_upload_v2` |
 
@@ -120,6 +122,35 @@ Notes:
 - The app has 36 named RGB modes (ids 1-36) and 8 CCT modes (37-44) for `E0 02` on ordinary bulbs **[asm]** (`magichome2_control_page/src/common/save_local_data.dart:7367`, `:5788`). The integration offers 12 unnamed effects. Whether a curtain-light device accepts ids above 17 is not known.
 - **[asm]** The app also has a full-RGB private-mesh colour command, `E2 <preview> 01 R G B <LE16> <LE16> 00`. Whether a curtain-light device accepts that form is untested.
 - The state reply has byte 7 = `0x67` while an effect runs and `0x66` for a static colour, with the effect id in byte 8 and the speed in byte 9 **[capture]**.
+
+### Dual-colour lights (product 73)
+
+Product 73 (`0x49`) is a "Dual color" string light: one channel of warm-white LEDs and one of fixed-colour LEDs, no cool white **[json]** (`ble_devices.json`: stateProtocol `wifibleChristmasCC`, "Dual colorState"; functions `scene_data_v3`, `bright_value_v3`, `temp_value_v3`, `music_data_v3` and others). Which launcher the vendor app opens for 73 was not checked.
+
+The confirmed device is IOTBTDEF, a Starway SW-LSL-80-800 outdoor string light sold with the Surplife app. Service data `21 07 08 65 F0 88 BD EF 00 49 09 09 01 00`: product `0x0049`, firmware 9, BLE version 7, flags2 `0x00`, so auto-detection picks this family. Tested on hardware **[device]**, partly through the integration (v3.0.0 debug log, with the **IOTBT protocol** option set to `auto`, `v3` and `segment`) and partly by writing payloads directly from a Mac with bleak:
+
+| Payload | cmdId | Result | Sent by |
+|---|---|---|---|
+| `71 23` / `71 24` | `0x0A` | On / off | both |
+| `E0 02 00 <id> <speed> <bright>`, id 1-17 | `0x0A` | Runs the effect. Speed and brightness both act (id 3 at 100, 30 and 5 %; id 1 at 100 and 20 %; id 6 at speed 10 and 100) | both |
+| `E0 02 00 <id> ...`, id 18-20 | `0x0A` | Accepted, nothing changes | bleak |
+| `E2 0B <word>` | `0x0A` | Ignored | integration (`auto`) |
+| `E0 01 00 A1 ...` (v3 colour) | `0x0A` | Ignored | integration (`v3`) |
+| `3B 23 ...`, `E1 03 ...` (segment colour) | `0x0B` | Ignored; `EA 81` got no reply in that run | integration (`segment`) |
+| `E0 01 00 B1 <cct 0/50/100> <level 100/20> ...` | `0x0A`, `0x0B` | Ignored | bleak |
+| `3B B1 <cct 0/50/100> <bright 100/20> ...` | `0x0A`, `0x0B` | Ignored | bleak |
+| `31 <warm> <cool> ...` (four warm/cool pairs) | `0x0B` | Ignored | bleak |
+
+Effects by eye (Home Assistant shows them as "Effect 1" to "Effect 17", see [07_effect_names.md](07_effect_names.md)): 1 warm white steady, 2 colour steady and dimmer, 3 colour steady, 4 warm white fading out and in, 5 colour fading, 6 warm white fast strobe, 7 colour fast strobe, 8 fade with warm white and colour taking turns, 9 both with a twinkle, 10 flashing with warm white and colour taking turns, 11 warm white and colour taking turns with no fade, 12 both breathing, 13 warm white flashing, 14 colour flashing, 15 as 13, 16 cross-fade between warm white and colour, 17 as 1 **[device]**. Effect 1 is what button C1 on the bundled (radio, not IR) remote selects.
+
+The `EA 81` reply has mode byte `0x70` with the effect, speed and brightness; layout in [08_state_query_response_parsing.md](08_state_query_response_parsing.md#mode-bytes-by-family-capture).
+
+Integration (`IOTBT_DUAL_COLOR_PRODUCT_IDS`, `device.is_iotbt_dual_color`):
+
+- No RGB colour mode; the entity offers brightness only.
+- A brightness change with no effect running sends effect 1: `E0 02 00 01 <speed> <bright>`.
+- The `EA 81` reply is read for power, effect, speed and brightness (`protocol.parse_iotbt_dual_color_state2`). Other curtain-light products are unchanged.
+- The light's adverts carry no state, so changes made with the remote are only seen on the next state reply.
 
 ### The `E2 0B` colour word
 
@@ -355,4 +386,5 @@ The device reports the values in its `EA 81` state: byte 16 is the IC chip type 
 - Whether `symphonyCarrierPage` (594, 595) and `voiceControlSymphonyIIPage` (624, 636) belong with the E0 01 family.
 - Colour temperature for v3 products (product 62). No E0 01 product has `temp_cct` in the database, so the `cct` byte is always sent as zero.
 - Colour and white together ("Mixed light") on products 88 and 134.
+- Product 73: the vendor app's effect names, and whether the `E1 05` music modes the family is offered work on it (`music_data_v3` in the database suggests another command). Other products with stateProtocol `wifibleChristmasCC` may belong in `IOTBT_DUAL_COLOR_PRODUCT_IDS`; none is added without a device.
 - State from adverts: for BLE version 6 and above the advert carries the whole V2 state. The integration reads power only for `IOTBT` devices.

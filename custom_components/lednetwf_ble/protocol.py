@@ -4205,3 +4205,38 @@ def parse_iotbt_segment_state2(data: bytes) -> dict | None:
         "value": data[13] & 0xFF,
         "white_brightness": data[15] & 0xFF,
     }
+
+
+# Byte 7 of the 0xEA 0x81 state frame of a dual-colour IOTBT light (product 73)
+IOTBT_DUAL_COLOR_STATE_MODE = 0x70
+
+
+def parse_iotbt_dual_color_state2(data: bytes) -> dict | None:
+    """
+    Parse the state fields of a dual-colour IOTBT 0xEA 0x81 frame (product 73).
+
+    Layout from IOTBTDEF on hardware, for example
+    EA 81 01 00 49 09 23 70 01 32 64 64 after E0 02 00 01 32 64:
+
+        [0:2]   EA 81
+        [3:5]   product ID (big-endian), 0x0049
+        [5]     version
+        [6]     power: 0x23 on, 0x24 off
+        [7]     0x70
+        [8]     running 0xE0 0x02 effect ID
+        [9]     effect speed 1-100
+        [10]    brightness 1-100
+        [11]    0x64 in every frame seen; not read
+
+    Returns None if the frame is too short or byte 7 is not 0x70.
+    """
+    if len(data) < 11 or data[0] != 0xEA or data[1] != 0x81:
+        return None
+    if data[7] != IOTBT_DUAL_COLOR_STATE_MODE:
+        return None
+    return {
+        "is_on": data[6] == 0x23,
+        "effect_id": data[8] & 0xFF,
+        "speed": data[9] & 0xFF,
+        "brightness": data[10] & 0xFF,
+    }

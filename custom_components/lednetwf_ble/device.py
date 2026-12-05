@@ -55,6 +55,7 @@ from .const import (
     FILL_LIGHT_PRODUCT_ID,
     IOTBT_DEFAULT_EFFECT_COUNT,
     IOTBT_EFFECT_COUNT_BY_PRODUCT,
+    IOTBT_DUAL_COLOR_PRODUCT_IDS,
     get_iotbt_effects,
 )
 from . import protocol
@@ -404,6 +405,19 @@ class LEDNetWFDevice:
         )
 
     @property
+    def is_iotbt_dual_color(self) -> bool:
+        """Return True for a curtain-light family product with no settable colour.
+
+        Warm-white plus fixed-colour string lights (product 73). Brightness and
+        the 0xE0 0x02 effects are the only controls; effect 1 is warm white.
+        """
+        return (
+            self.is_iotbt
+            and not (self.is_iotbt_segment or self.is_iotbt_e0 or self.is_iotbt_v3)
+            and self._advertised_product_id in IOTBT_DUAL_COLOR_PRODUCT_IDS
+        )
+
+    @property
     def iotbt_e0_hidden_scenes(self) -> frozenset[int]:
         """Return the scene and music IDs this product is not offered (E0 01 family).
 
@@ -455,6 +469,10 @@ class LEDNetWFDevice:
     @property
     def has_rgb(self) -> bool:
         """Return True if device supports RGB."""
+        if self.is_iotbt_dual_color:
+            # IOTBT capabilities are product 0x00's, which has RGB; product 73
+            # ignores every colour command (see IOTBT_DUAL_COLOR_PRODUCT_IDS).
+            return False
         return bool(self._capabilities.get("has_rgb"))
 
     @property
@@ -1484,6 +1502,27 @@ class LEDNetWFDevice:
                 self._white_mode = False
             elif seg_state["is_scene_mode"] and 1 <= seg_state["speed"] <= 100:
                 self._effect_speed = seg_state["speed"]
+
+        # Dual-colour lights (product 73) report mode 0x70 with the running
+        # effect, its speed and its brightness (layout in
+        # protocol.parse_iotbt_dual_color_state2).
+        dual_state = (
+            protocol.parse_iotbt_dual_color_state2(data)
+            if self.is_iotbt_dual_color else None
+        )
+        if dual_state:
+            name = self._effect_id_to_name(dual_state["effect_id"])
+            if name:
+                self._effect = name
+            if 1 <= dual_state["speed"] <= 100:
+                self._effect_speed = dual_state["speed"]
+            if 1 <= dual_state["brightness"] <= 100:
+                self._brightness = round(dual_state["brightness"] * 255 / 100)
+            _LOGGER.debug(
+                "DeviceState2 dual-colour state: effect=%d (%s), speed=%d, brightness=%d%%",
+                dual_state["effect_id"], name, dual_state["speed"],
+                dual_state["brightness"],
+            )
 
         # NOTE: DeviceState2 format (IOTBT devices) does NOT use standard RGB encoding
         # in bytes 7-9. IOTBT devices use hue-based color commands (0xE2) not RGB.
@@ -2651,6 +2690,18 @@ class LEDNetWFDevice:
             self._notify_callbacks()
             return True
         return False
+
+    async def set_dual_color_brightness(self, brightness: int) -> bool:
+        """Set brightness on a dual-colour IOTBT light with no effect running.
+
+        These lights have no colour or white command, so the brightness goes
+        out as effect 1 (plain warm white): E0 02 00 01 <speed> <brightness>.
+        """
+        if not self.is_iotbt_dual_color:
+            return False
+        return await self.set_effect(
+            get_iotbt_effects(self.iotbt_effect_count)[1], brightness=brightness
+        )
 
     async def set_effect(
         self, effect_name: str, speed: int | None = None, brightness: int | None = None

@@ -760,7 +760,20 @@ IOTBT_DEFAULT_EFFECT_COUNT: Final = 12
 # E0 02 00 <id> <speed> <brightness> (pcap/surplife.pcapng and
 # pcap/surplife_after_upgrade.pcapng), and the device echoes the running ID in
 # byte 8 of its 0xEA 0x81 state. 17 is the highest ID seen in those captures.
-IOTBT_EFFECT_COUNT_BY_PRODUCT: Final = {194: 17}
+#
+# Product 73 (0x49): two-channel string light (warm-white LEDs plus fixed-colour
+# LEDs; database stateProtocol wifibleChristmasCC, "Dual color"), advertises as
+# IOTBTDEF. On hardware E0 02 00 <id> <speed> <brightness> runs IDs 1-17 with
+# speed and brightness; 18-20 are accepted but change nothing.
+IOTBT_EFFECT_COUNT_BY_PRODUCT: Final = {194: 17, 73: 17}
+
+# Products of the curtain-light ("telink") family that have a warm-white channel
+# and a fixed-colour channel and no settable colour. They ignore every colour
+# and white command tried on hardware (E2 0B, E0 01 00 A1 / B1, E1 03, 3B B1,
+# 31; see protocol_docs/19). Brightness is the only control: effect 1 is
+# plain warm white, so a brightness change with no effect running sends
+# E0 02 00 01 <speed> <brightness>. Product 73: IOTBTDEF, tested on hardware.
+IOTBT_DUAL_COLOR_PRODUCT_IDS: Final = frozenset({73})
 
 
 def get_iotbt_effects(effect_count: int = IOTBT_DEFAULT_EFFECT_COUNT) -> dict[int, str]:
