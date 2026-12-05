@@ -40,9 +40,14 @@ def test_warm_white_frame_is_v7_state_not_iotbt():
         assert result["brightness_percent"] == 100
 
 
-def test_no_service_data_keeps_the_old_iotbt_branch():
-    # Without service data the frame cannot be v7 state-only; unchanged.
-    result = parse_manufacturer_data({0x5A02: WARM_WHITE_ON}, "LEDnetWF02")
-    assert result["format"] == "iotbt_5axx"
-    assert result["product_id"] == 0x00
-    assert result["power_state"] is True
+def test_no_service_data_reports_no_product_id():
+    # Without service data the old IOTBT-with-0x5Axx branch still parses the
+    # frame (power from byte 1), but the zero in bytes 8-9 is not a product ID:
+    # the same v7 light whose service data was missed from this advert would
+    # otherwise be stored as IOTBT product 0x00 by the config flow (audit M23,
+    # adverts_routing-01).
+    for frame, power in ((WARM_WHITE_OFF, False), (WARM_WHITE_ON, True)):
+        result = parse_manufacturer_data({0x5A02: frame}, "LEDnetWF02")
+        assert result["format"] == "iotbt_5axx"
+        assert result["product_id"] is None
+        assert result["power_state"] is power

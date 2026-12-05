@@ -3252,8 +3252,39 @@ def parse_manufacturer_data(
                     power_state = False
                     break
 
+        # Format B manufacturer data (byte 1 is the BLE version, not a power
+        # marker) carries the device's own product ID in bytes 8-9. When the
+        # advert has no service data, this is the only place the ID can come
+        # from. ZENGGE's ZGHBDevice.newDevice takes the identity from the
+        # 29-byte manufacturer entry when there is no service data (bleak drops
+        # the 2-byte company ID, so its offsets 3/10-11/16 are our 1/8-9/14),
+        # and reads the state block (power at our byte 14) when BLE version >= 5.
+        # product_id stays 0x00, because IOTBT capabilities are resolved as
+        # product 0; the ID is reported separately for the family tables.
+        advertised_product_id = None
+        if not has_service_data:
+            for manu_id, data in manu_data.items():
+                if not (0x5A00 <= manu_id <= 0x5AFF) or len(data) != 27:
+                    continue
+                if (data[1] & 0xFF) in (0x23, 0x24):
+                    continue  # State-only frame, no identity in it
+                pid = (data[8] << 8) | data[9]
+                if pid:
+                    advertised_product_id = pid
+                if power_state is None and data[1] >= 5:
+                    if data[14] == 0x23:
+                        power_state = True
+                    elif data[14] == 0x24:
+                        power_state = False
+                _LOGGER.debug(
+                    "%sIOTBT Format B manufacturer data: product_id=%s, power=%s",
+                    log_prefix, advertised_product_id, power_state,
+                )
+                break
+
         return {
             "product_id": 0x00,  # IOTBT device
+            "advertised_product_id": advertised_product_id,
             "power_state": power_state,
             "format": "iotbt_name",  # Detected by device name prefix
             "manu_id": list(manu_data.keys())[0] if manu_data else None,
@@ -3379,9 +3410,10 @@ def parse_manufacturer_data(
             )
             continue
 
-        # Check for IOTBT device advertising with 0x5Axx company ID
-        # Source: old integration model_iotbt_0x80.py
-        # IOTBT format has power marker (0x23/0x24) at byte 1 and product_id=0x00
+        # Old "IOTBT with a 0x5Axx company ID" layout (from the old integration's
+        # model_iotbt_0x80.py): power marker (0x23/0x24) at byte 1 and zero in
+        # bytes 8-9. IOTBT-named devices never get here (the name branch above
+        # returns first), so only non-IOTBT names reach this branch.
         byte1 = data[1] & 0xFF
         bytes8_9_product = (data[8] << 8) | data[9]
 
@@ -3389,10 +3421,19 @@ def parse_manufacturer_data(
         # (handled next), where bytes 8-9 are the colour value and the colour
         # temperature %, and both are 0 for a light in warm white.
         if bytes8_9_product == 0x00 and byte1 in (0x23, 0x24) and not has_service_data:
-            # IOTBT device using 0x5Axx company ID with IOTBT data format
             # Byte 1 = power state (0x23=ON, 0x24=OFF)
             # Byte 2 = mode (0x66=solid, 0x67=effect, 0x69=music)
             # Byte 3 = effect_id
+            #
+            # The zero in bytes 8-9 is not a product ID. A BLE v7 light (for
+            # example 0x41 IOTWF1BB) sends state-only manufacturer data in which
+            # bytes 8-9 are the colour value and the colour temperature %, both 0
+            # in warm white. When the service data that normally comes with it is
+            # missing from the advert, that frame lands here. Neither vendor app
+            # routes on product 0 from such a frame (the Dazzle Bright scanner
+            # needs 14-byte service data), so report no product ID and let the
+            # config flow fall back to the name or to probing, instead of setting
+            # the light up as an IOTBT lamp.
             power_on = (byte1 == 0x23)
             mode = data[2] & 0xFF if len(data) > 2 else 0
             iotbt_effect_id = data[3] & 0xFF if len(data) > 3 else None
@@ -3413,7 +3454,7 @@ def parse_manufacturer_data(
             )
 
             return {
-                "product_id": 0x00,  # IOTBT device
+                "product_id": None,  # Not in this frame, see above
                 "power_state": power_on,
                 "format": "iotbt_5axx",  # IOTBT format with 0x5Axx company ID
                 "manu_id": manu_id,
