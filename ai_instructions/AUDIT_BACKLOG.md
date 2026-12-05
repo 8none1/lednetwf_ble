@@ -17,6 +17,13 @@ M15 E1 05 on v3, M19 single-white CCT, M23 v7 light stored as 0x00, `classic_eff
 `inline_probe_restore_family`, debug logging for M18 and for writes longer than the MTU.
 Check the 3.0.1 PR for anything an implementer dropped on re-checking.
 
+Known leftovers from the 3.0.1 reviews:
+- `convert_speed_from_inverted_31` still floors at 1%, so a stored 0% reads back as 1% and is then sent as 0x1E, not 0x1F. Changing the floor changes every inverted product's read-back; leave unless reported.
+- 0x33 colour order is read only from a static-mode 0x81 reply. If the light is running an effect the order is not sent, and a warning says so.
+- Ring/FillLight: a 16-bit LED count is read but capped at 255, because the `62 00 cnt` write and the form hold one byte.
+- A3-A9 RGBW firmware (`01 63` replies) still gets the `m(false)` IC names; the app uses the 7-entry `m(true)` table (`ue/i.java:196-205`).
+- The MTU debug line shows 23 on most BlueZ hosts (bleak does not acquire the MTU), so it only tells something on other backends.
+
 ## Deferred to a beta (worth doing, needs hardware confirmation)
 
 | ID | What | Why deferred |

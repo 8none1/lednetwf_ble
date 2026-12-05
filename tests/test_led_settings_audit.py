@@ -260,8 +260,11 @@ def test_ring_0x53_query_is_unchanged():
 @pytest.mark.parametrize("product_id", [0x1D, 0x53])
 def test_ring_reply_count_is_16_bit(product_id):
     d = make_device(product_id, 1)
-    notify(d, bytes.fromhex("63 01 2C 01 02"))
-    assert (d.led_count, d._led_type, d._color_order) == (300, 1, 2)
+    reply = bytes.fromhex("63 01 2C 01 02")
+    assert protocol.parse_ring_led_settings_response(reply)["led_count"] == 300
+    notify(d, reply)
+    # The device caps at 255: the ring write and the options form hold one byte.
+    assert (d.led_count, d._led_type, d._color_order) == (255, 1, 2)
 
 
 @pytest.mark.parametrize("product_id", [0x1D, 0x53])

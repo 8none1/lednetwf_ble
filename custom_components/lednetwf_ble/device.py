@@ -2001,6 +2001,12 @@ class LEDNetWFDevice:
         # Ring / FillLight (ADDRESSABLE_0x53) devices use a different 0x63 layout.
         if self.effect_type == EffectType.ADDRESSABLE_0x53:
             result = protocol.parse_ring_led_settings_response(data)
+            # The ring write (62 00 cnt) and the options form carry one byte,
+            # so cap a 16-bit count here; otherwise the stored value would sit
+            # above the form maximum and block every options save.
+            if result and result.get("led_count", 0) > 255:
+                _LOGGER.debug("Ring LED count %d above 255, capped", result["led_count"])
+                result["led_count"] = 255
         elif data[0] != 0x63:
             # 00/01 63 reply, only routed here for A2-A9
             result = protocol.parse_led_settings_response_a3(data)
@@ -2814,7 +2820,9 @@ class LEDNetWFDevice:
         if await self._send_command(packet):
             self._effect = effect_name
             if music_default_sensitivity is not None:
-                self._mic_sensitivity = speed
+                # The music builders send at least 1, so store what was sent;
+                # a stored 0 would read as "unset" and fall back to the default.
+                self._mic_sensitivity = max(1, min(100, speed))
             else:
                 self._effect_speed = speed
             self._brightness = brightness

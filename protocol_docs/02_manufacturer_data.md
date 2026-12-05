@@ -139,11 +139,11 @@ What the integration decodes from this format:
 | Device | Decoded |
 |---|---|
 | Not named `IOTBT`, with service data (`format: "v7_state"`) | Power, and dimmer brightness from `data[10]` |
-| Named `IOTBT` | Power only |
+| Named `IOTBT` | Power only. With no service data and a 27-byte Format B entry, also the product ID from bytes 8-9 (and power from byte 14 at BLE v5+), as ZENGGE `ZGHBDevice.newDevice` does (3.0.1) |
 
 Colour, effect, white and LED count are in the advert but are not decoded yet. Open item.
 
-An older branch treats manufacturer data with zero in bytes 8-9 and a power marker in byte 1 as an `IOTBT` device without service data (`format: "iotbt_5axx"`). Since 2.0.1-beta33 that branch does not run when service data is present, because bytes 8-9 of a V2 state are the colour value and colour temperature and are both zero for a light in warm white.
+An older branch treats manufacturer data with zero in bytes 8-9 and a power marker in byte 1 as an `IOTBT` device without service data (`format: "iotbt_5axx"`). Since 2.0.1-beta33 that branch does not run when service data is present, because bytes 8-9 of a V2 state are the colour value and colour temperature and are both zero for a light in warm white. Since 3.0.1 that branch reports no product ID (it used to store 0x00), and the config flow falls back to the product ID in the long `LEDnetWF` name, or probes.
 
 ## Telink format (company ID `0x1102`)
 

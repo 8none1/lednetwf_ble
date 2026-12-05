@@ -367,7 +367,11 @@ async def async_options_updated(hass: HomeAssistant, entry: ConfigEntry) -> None
             except Exception:  # noqa: BLE001 - an options save must not fail on a BLE read
                 _LOGGER.debug("Could not read the colour order of %s", device.name)
         if device.color_order is None:
-            _LOGGER.debug("Colour order of the device not known yet, not applying")
+            _LOGGER.warning(
+                "Colour order of %s could not be read (the light may be running an "
+                "effect), so the new order was not sent. Set a static colour and "
+                "save the options again.", device.name,
+            )
         elif device.color_order != new_color_order:
             _LOGGER.info("Colour order changed, applying: order=%d", new_color_order)
             if not await device.set_color_order(new_color_order):
