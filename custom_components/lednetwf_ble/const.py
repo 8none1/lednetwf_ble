@@ -231,10 +231,19 @@ IOTBT_E0_PAINT_ZONES: Final = 16
 # does on that string.
 IOTBT_E0_PAINT_WHITE_PRODUCT_IDS: Final = frozenset({134})
 
-# EC 03 music modes a product accepts but shows nothing for, so they are hidden.
-# Product 134: Spectrum (9) gives a state reply but no light (issue #155); modes
-# 7 and 8 work there although the Ollny app offers only 1-6.
-IOTBT_E0_HIDDEN_MUSIC_BY_PRODUCT: Final = {134: frozenset({0x900})}
+# Music modes hidden per product.
+# Product 134: EC 03 Spectrum (9) gives a state reply but no light (issue #155);
+# modes 7 and 8 work there although the Ollny app offers only 1-6.
+# Product 195 ("p3_no_order"): the music page drops the E1 24 entries whose
+# performMode is in SymphonyControl.removeTypeList, as the scene page does
+# (IOTBT_E0_UNSUPPORTED_FX_BY_PRODUCT above):
+# voice_control_music_biz_component/effect.dart:6184-6232 calls isP3NoOrder()
+# then removeTypeModel() on musicDefaultList, in both Dazzle Bright and ZENGGE.
+# That removes Relax (performMode 28) and Brisk (30). Not confirmed on hardware.
+IOTBT_E0_HIDDEN_MUSIC_BY_PRODUCT: Final = {
+    134: frozenset({0x900}),
+    195: frozenset({0x2406, 0x2407}),
+}
 
 # Scenes of the default E1 21 table that drive the warm-white channel alone
 # (protocol.IOTBT_E0_SCENES 119-127, from an Ollny app capture on product 134).
@@ -298,13 +307,16 @@ MAX_KELVIN: Final = 6500
 
 
 class LedType(IntEnum):
-    """LED chip types for addressable strips.
+    """LED chip types offered for Symphony products with no vendor IC table.
 
-    Values must match device protocol (0x63 IC settings response byte 5).
-    Confirmed via device testing and protocol documentation.
+    Used only for 0xAA-0xAD (170-173), where neither app has an IC name list
+    for the 62/63 commands. Products 0xA1-0xA9 take their names from
+    SYMPHONY_IC_TYPE_TABLES below instead. Most of these names do not match
+    any vendor table (WS2812B=1 is the one that agrees with A3+), so treat
+    them as unverified. The value is the wire byte (byte 6 of the 00 63
+    reply, byte 5 of the A3 0x62 write).
     """
-    SM16703 = 0
-    WS2812B = 1   # Confirmed: device returns 1 for WS2812B
+    WS2812B = 1   # Device returns 1 for WS2812B on A3+
     SM16716 = 2
     SK6812 = 3
     INK1003 = 4
@@ -315,6 +327,90 @@ class LedType(IntEnum):
     TM1914 = 9
     UCS1903 = 10
     UCS2904B = 11
+
+
+# IC chip names per Symphony product, as (wire value, name, min LED version).
+# The wire value is what the 0x62 write and the 0x63 reply carry; only the
+# names differ between products. Min LED version: the entry is only listed by
+# the app when the device's LED version (advert byte 11) is at least this.
+# Source: ZENGGE ue/i.java:162-225. A1 uses k() (ucPopupSymphonySetting.java:138),
+# A2 uses l() (NewSymphonyActivity.java:281), A3/A4/A6/A7/A9 use m(false)
+# (SymphonySettingForA3.java:371, RGB firmware). No vendor table has value 0.
+_SYMPHONY_IC_TYPES_A1: Final = (
+    (1, "UCS1903", 0), (2, "SM16703", 0), (3, "WS2811", 0), (4, "WS2812B", 0),
+    (5, "SK6812", 0), (6, "INK1003", 0), (7, "WS2801", 2), (8, "LB1914", 2),
+)
+_SYMPHONY_IC_TYPES_A2: Final = (
+    (1, "UCS1903", 0), (2, "SM16703", 0), (3, "WS2811", 0), (4, "WS2812B", 0),
+    (5, "SK6812", 0), (6, "INK1003", 0), (7, "WS2801", 0), (8, "WS2815", 0),
+    (9, "APA102", 0), (10, "TM1914", 0), (11, "UCS2904B", 2),
+)
+_SYMPHONY_IC_TYPES_A3: Final = (
+    (1, "WS2812B", 0), (2, "SM16703", 0), (3, "SM16704", 0), (4, "WS2811", 0),
+    (5, "UCS1903", 0), (6, "SK6812", 0), (7, "SK6812RGBW", 0), (8, "INK1003", 0),
+    (9, "UCS2904B", 0), (10, "JY1903", 2), (11, "WS2812E", 3), (38, "WS2815F", 3),
+)
+SYMPHONY_IC_TYPE_TABLES: Final = {
+    0xA1: _SYMPHONY_IC_TYPES_A1,
+    0xA2: _SYMPHONY_IC_TYPES_A2,
+    0xA3: _SYMPHONY_IC_TYPES_A3,
+    0xA4: _SYMPHONY_IC_TYPES_A3,
+    0xA6: _SYMPHONY_IC_TYPES_A3,
+    0xA7: _SYMPHONY_IC_TYPES_A3,
+    0xA9: _SYMPHONY_IC_TYPES_A3,
+}
+
+
+def symphony_ic_type_names(
+    product_id: int | None,
+    led_version: int | None = None,
+    current: int | None = None,
+) -> dict[int, str]:
+    """Return {wire value: name} of the LED chip types offered for a Symphony product.
+
+    led_version: the device's LED version; None lists every entry of the table.
+    current: a saved wire value. When it is not in the list it is added as
+    "IC <n>", so saving the form unchanged writes the same byte back.
+    Products with no vendor table (0xAA-0xAD) get the LedType names.
+    """
+    table = SYMPHONY_IC_TYPE_TABLES.get(product_id)
+    if table is None:
+        names = {t.value: t.name for t in LedType}
+    else:
+        names = {
+            value: name
+            for value, name, min_version in table
+            if led_version is None or led_version >= min_version
+        }
+    if current is not None and current not in names:
+        names[current] = f"IC {current}"
+    return names
+
+
+def symphony_ic_type_value(product_id: int | None, name: str) -> int:
+    """Return the wire value of an LED chip type name from symphony_ic_type_names."""
+    for value, known in symphony_ic_type_names(product_id).items():
+        if known == name:
+            return value
+    if name.startswith("IC ") and name[3:].isdigit():
+        return int(name[3:])
+    raise KeyError(name)
+
+
+# Symphony products whose LED settings reply is 00/01 63 with 16-bit points and
+# segments, and whose 0x62 write carries music points/segments (ZENGGE
+# NewSymphonyActivity.java:216-227 for A2, SymphonySettingForA3.java:126-140
+# for A3/A4/A6/A7/A9).
+SYMPHONY_A2_A9_PRODUCT_IDS: Final = frozenset(range(0xA2, 0xAA))
+
+# Old Symphony controller (0xA1): its 62/63 LED settings form (13-byte write
+# with IC timing, 12-byte reply) is not implemented, so the options form does
+# not offer LED settings for it.
+SYMPHONY_A1_PRODUCT_ID: Final = 0xA1
+
+# FillLight (0x1D): ZENGGE queries its LED settings with 63 12 21 <cks>
+# (comman_for_fill_light.dart:3471-3560), 4 bytes, not 63 12 21 F0 <cks>.
+FILL_LIGHT_PRODUCT_ID: Final = 0x1D
 
 
 class ColorOrder(IntEnum):
@@ -421,11 +517,6 @@ STATIC_EFFECTS_WITH_BG: Final = {
 # Regular effects for 0x56/0x80 devices (0x42 command) - IDs 1-99
 STRIP_EFFECTS: Final = {
     i: f"Effect {i}" for i in range(1, 100)
-}
-
-# Sound reactive effects for 0x56/0x80 devices (0x73 command)
-SOUND_REACTIVE_EFFECTS: Final = {
-    i: f"Sound Reactive {i}" for i in range(1, 16)
 }
 
 # Symphony Function Mode effects (0x42 command) - IDs 1-100
@@ -1084,7 +1175,8 @@ SYMP_SCENE_EFFECT_COUNT: Final = 300
 # Product IDs with special speed encoding (inverted 0x01-0x1F scale)
 # Source: model_0x54.py, protocol_docs/07a_effect_commands_by_device.md
 # These devices use inverted speed where 0x01=fastest, 0x1F=slowest
-# Note: Symphony devices (0xA1-0xA9) do NOT use inverted speed - they use 1=slow, 31=fast
+# Note: Symphony devices (0xA1-0xAD) do NOT use inverted speed: the 0x42
+# command (and 0xA1's 0x61) carries speed 1-100 (symp_scene_v2 / symp_scene)
 INVERTED_SPEED_PRODUCT_IDS: Final = {
     0x54, 0x55, 0x62, 0x5B,  # Strip controllers
     # Ctrl_Mini_RGB_Mic. ble_devices.json declares scene_data_v2 with
@@ -1314,6 +1406,7 @@ def get_effect_list(
     has_candle_mode: bool = False,
     iotbt_effect_count: int = IOTBT_DEFAULT_EFFECT_COUNT,
     iotbt_e0_hidden_scenes: frozenset[int] = frozenset(),
+    iotbt_music: bool = True,
 ) -> list[str]:
     """Get list of effect names for the given effect type.
 
@@ -1327,6 +1420,11 @@ def get_effect_list(
             (see IOTBT_EFFECT_COUNT_BY_PRODUCT)
         iotbt_e0_hidden_scenes: E1 21 scene and EC 03 / E1 24 music IDs to
             leave out for this product (see protocol.iotbt_e0_hidden_scenes)
+        iotbt_music: IOTBT (Telink) only. If False, leave out the E1 05
+            "Music N" effects. False for v3 devices (product 62 or the 'v3'
+            override): their database row has no symphonyE1, music_data_hc3
+            or microphone_V2, and the app sends E1 05 only from the symphony
+            music pages.
 
     Returns:
         List of effect names
@@ -1343,10 +1441,11 @@ def get_effect_list(
             effects = list(SYMPHONY_SETTLED_EFFECTS.values())
             effects.extend(list(SYMPHONY_EFFECTS.values()))
         elif has_bg_color:
-            # 0x56/0x80 devices: Static effects + Regular effects + Sound reactive
+            # 0x56/0x80 devices: Static effects + Regular effects. There are
+            # no "Sound Reactive N" entries: no app has a 0x73 form for these
+            # products, and the 15 that were listed sent nothing.
             effects = list(STATIC_EFFECTS_WITH_BG.values())
             effects.extend(list(STRIP_EFFECTS.values()))
-            effects.extend(list(SOUND_REACTIVE_EFFECTS.values()))
             effects.append("Cycle Modes")
         else:
             # Fallback for unknown Symphony-type devices: numbered effects
@@ -1357,9 +1456,10 @@ def get_effect_list(
     elif effect_type == EffectType.IOTBT:
         # IOTBT devices have 12 effects via 0xE0 0x02 command (more on some
         # products, see IOTBT_EFFECT_COUNT_BY_PRODUCT)
-        # Plus 8 music reactive effects via 0xE1 0x05 command
+        # Plus the music reactive effects via 0xE1 0x05 command, except on v3
         effects = list(get_iotbt_effects(iotbt_effect_count).values())
-        effects.extend(list(IOTBT_MUSIC_EFFECTS.values()))
+        if iotbt_music:
+            effects.extend(list(IOTBT_MUSIC_EFFECTS.values()))
     elif effect_type == EffectType.IOTBT_E0:
         effects = [
             name for eid, name in IOTBT_E0_EFFECTS.items()
@@ -1416,6 +1516,7 @@ def get_effect_id(
     has_candle_mode: bool = False,
     iotbt_effect_count: int = IOTBT_DEFAULT_EFFECT_COUNT,
     iotbt_e0_hidden_scenes: frozenset[int] = frozenset(),
+    iotbt_music: bool = True,
 ) -> int | None:
     """Get effect ID from name.
 
@@ -1430,6 +1531,11 @@ def get_effect_id(
             (see IOTBT_EFFECT_COUNT_BY_PRODUCT)
         iotbt_e0_hidden_scenes: E1 21 scene and EC 03 / E1 24 music IDs to
             leave out for this product (see protocol.iotbt_e0_hidden_scenes)
+        iotbt_music: IOTBT (Telink) only. If False, leave out the E1 05
+            "Music N" effects. False for v3 devices (product 62 or the 'v3'
+            override): their database row has no symphonyE1, music_data_hc3
+            or microphone_V2, and the app sends E1 05 only from the symphony
+            music pages.
 
     Returns:
         Effect ID or None if not found.
@@ -1461,7 +1567,7 @@ def get_effect_id(
                 if name == effect_name:
                     return eid
         elif has_bg_color:
-            # 0x56/0x80 devices: Check static effects, strip effects, sound reactive
+            # 0x56/0x80 devices: Check static effects and strip effects
             for eid, name in STATIC_EFFECTS_WITH_BG.items():
                 if name == effect_name:
                     # Static effects use ID << 8 to distinguish from regular effects
@@ -1469,10 +1575,6 @@ def get_effect_id(
             for eid, name in STRIP_EFFECTS.items():
                 if name == effect_name:
                     return eid
-            for eid, name in SOUND_REACTIVE_EFFECTS.items():
-                if name == effect_name:
-                    # Sound reactive effects use (eid + 0x32) << 8
-                    return (eid + 0x32) << 8
             if effect_name == "Cycle Modes":
                 return 255
         else:
@@ -1490,9 +1592,10 @@ def get_effect_id(
             if name == effect_name:
                 return eid
         # Music reactive effects (encoded as effect_num << 8)
-        for eid, name in IOTBT_MUSIC_EFFECTS.items():
-            if name == effect_name:
-                return eid  # Already encoded (e.g., 0x100 for Music 1)
+        if iotbt_music:
+            for eid, name in IOTBT_MUSIC_EFFECTS.items():
+                if name == effect_name:
+                    return eid  # Already encoded (e.g., 0x100 for Music 1)
     elif effect_type == EffectType.IOTBT_E0:
         for eid, name in IOTBT_E0_EFFECTS.items():
             if name == effect_name and eid not in iotbt_e0_hidden_scenes:
@@ -1611,8 +1714,9 @@ def convert_speed_from_inverted_31(raw_value: int) -> int:
     """
     raw_value = max(0x01, min(0x1F, raw_value))
     speed_pct = int(100 - 10 * (raw_value - 1) / 3)
-    # Floor at 1: set_effect() treats a stored speed of 0 as "unset" and
-    # substitutes 50, which would undo the slowest setting
+    # Floor at 1, kept from when set_effect() treated a stored speed of 0 as
+    # "unset". It no longer does, but changing the floor changes what every
+    # inverted product reads back, so it is left for a separate fix.
     return max(1, min(100, speed_pct))
 
 

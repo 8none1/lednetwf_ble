@@ -6,10 +6,11 @@
 2. Initiate GATT connection: `bluetoothDevice.connectGatt()`
 3. Wait for `onConnectionStateChange` with `STATE_CONNECTED`
 4. Call `gatt.discoverServices()`
-5. Wait for `onServicesDiscovered`
-6. Enable notifications on notify characteristic (CCCD)
-7. Request MTU (512 if bleVersion >= 8, else 255)
-8. Device ready for commands
+5. In `onServicesDiscovered`, request the MTU: 186, or 512 when the BLE version is 8 or above
+6. In `onMtuChanged`, enable notifications on the notify characteristic (CCCD write)
+7. Device ready for commands
+
+**[java]** Dazzle Bright `com/zengge/hagallbjarkan/gatt/impl/HBConnectionImpl.java:53` (default 186), `:500-523` (MTU request in `onServicesDiscovered`), `:460-478` (CCCD in `onMtuChanged`). ZENGGE does the same. The values 255 and 512 that older notes gave here are the packet-size caps used when splitting long writes (see "Longer frames"), not the MTU request.
 
 ## Notification Enable (CCCD)
 
@@ -47,9 +48,10 @@ Single-segment packet (most common):
 
 ### The cmdId byte
 
-Older notes described `0x0A` as "expects a response" and `0x0B` as "no response". What is known:
+Older notes described `0x0A` as "expects a response" and `0x0B` as "no response". The two vendor apps use different rules:
 
-- In the vendor app the byte is the `opcode` of the command's template, with a default of 10 (`0x0A`). Only `bright_value_v2` sets 11 (blutter asm, `command_generated.dart:2941-2990`, and `ble_dp_cmd.json`).
+- **Dazzle Bright**: the byte is the `opcode` of the command's template, with a default of 10 (`0x0A`). Only `bright_value_v2` sets 11 **[asm]** `command_generated.dart:2941-2990`, **[json]** `ble_dp_cmd.json`.
+- **ZENGGE** (`com.zengge.blev2`, the app that pairs `LEDnetWF` names): `0x0B` for a write that expects no reply, `0x0A` for a write that expects one, and `0x0A` forced for any payload that starts `81` **[java]** `FlutterBleControl.java:200-245`. The 0x0B on state-changing writes in older captures fits this rule.
 - Captures of the IOTBT segment family show `0x0B` on every state-changing write and `0x0A` on the state query (issues #83, #97). On an IOTBT4B0 an `E1 01` scene sent with `0x0A` did nothing.
 - Captures of the IOTBT curtain-light set, the E0 01 family and the v3 family show `0x0A` on every write.
 - The integration sends `0x0B` for most writes to non-IOTBT devices and `0x0A` for queries.
@@ -58,7 +60,7 @@ Take the byte from a capture of the device in question. If a device ignores a wr
 
 ### Longer frames
 
-The app's header has a two-byte length when the device BLE version is 8 or above, and the app splits long payloads across several writes by MTU. The integration always sends the 8-byte version-0 header in one write. This has not caused a known fault. The longest commands are `E1 03` with 20 entries (87 bytes) and `E1 21` with 8 colours (56 bytes).
+The app's header has a two-byte length when the device BLE version is 8 or above (9-byte v1 header `01 SS 80 00 LH LL (L+1)H (L+1)L CC`, **[java]** `ZGHBWriteUtils.java:26-34` in both apps), and the app splits a payload longer than packetSize - 8 across several writes, where packetSize = min(MTU - 4, 255), or 512 at BLE version 8 and above. The integration always sends the 8-byte version-0 header in one write. This has not caused a known fault. The longest commands are `EC 13` with 30 entries (224 payload bytes, 232 with the header), `E1 03` with 20 entries (87 bytes) and `E1 21` with 8 colours (56 bytes). They depend on the link MTU being large enough.
 
 ### Header Byte Structure
 
@@ -82,6 +84,10 @@ Bit Position: 7 6 5 4 3 2 1 0
 
 **Warning**: Type bits are unreliable for JSON detection. Only type=2 (ACK) is reliably used.
 Detect JSON by inspecting payload for `{` (0x7B) or `[` (0x5B).
+
+**cmdId of device frames.** Both apps key device-initiated pushes on the cmdId byte: `0x0C` for a JSON push and `0x16` for a binary state upload. A reply to a query comes back with cmdId `0x0A`, so the content test above (`{` at the start of the payload) is still what tells a JSON reply from a binary one. **[java]** `LowerTransportLayerDecoder.java` and the receive callbacks in both apps. Dazzle drops a JSON frame whose `code` is not 0; ZENGGE does not check `code`.
+
+**Headers on replies.** Both apps' decoders take the payload from byte 9 when `(byte0 AND 3) == 1` (v1 header), and treat bit 6 as segmented (Dazzle `LowerTransportLayerDecoder.java:104-184`, ZENGGE `:99-170`) **[java]**. No capture has shown a v1-header or segmented reply yet; 27-byte `EA 81` replies have arrived whole.
 
 ---
 

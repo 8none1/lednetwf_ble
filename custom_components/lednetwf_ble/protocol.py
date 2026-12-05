@@ -32,6 +32,8 @@ from .const import (
     MIN_KELVIN,
     MAX_KELVIN,
     SYMPHONY_BG_COLOR_EFFECTS,
+    SOUND_REACTIVE_MARKER,
+    CANDLE_MODE_MARKER,
     convert_speed_to_inverted_31,
 )
 
@@ -1310,6 +1312,44 @@ def build_iotbt_music_command(effect_id: int, brightness: int = 100, sensitivity
     return wrap_command(raw_cmd, cmd_family=0x0a)
 
 
+# Device-mic sensitivity each IOTBT music command starts at when nothing has
+# been sent yet, as the vendor apps do:
+# - E1 05: 80. The device-mic page's SymphonyMicInfo starts at brightness 80
+#   and sensitivity 80 in both apps (Dazzle Bright music_mic_v2_page/symphony/
+#   mic/device/state.dart:539 and symphony_music_dao.dart:352; ZENGGE
+#   symphony_rhythm_page/mic/device/rgb/state.dart:203).
+# - EC 03: 50, the app's default for the device mic (see
+#   build_iotbt_e0_music_command).
+# - E1 24: 100, what both voice-control pages send when they hold no value
+#   (see build_iotbt_e0_music_v2_command).
+IOTBT_MUSIC_DEFAULT_SENSITIVITY: Final = 80
+IOTBT_E0_MUSIC_DEFAULT_SENSITIVITY: Final = 50
+IOTBT_E0_MUSIC_V2_DEFAULT_SENSITIVITY: Final = 100
+
+
+def iotbt_music_default_sensitivity(effect_type: EffectType, effect_id: int) -> int | None:
+    """Return the default mic sensitivity of an IOTBT music effect, or None.
+
+    None when effect_id is not a music effect of the family, so this also
+    tells music apart from scenes. The ID ranges are the ones
+    build_effect_command routes to E1 05, EC 03 and E1 24. In those commands
+    the sensitivity travels in the speed argument, but it is a separate value
+    in both apps and must not be taken from, or written back to, the effect
+    speed.
+    """
+    if effect_id in (SOUND_REACTIVE_MARKER, CANDLE_MODE_MARKER):
+        return None
+    if effect_type == EffectType.IOTBT_E0:
+        if effect_id in IOTBT_E0_MUSIC_V2_MODES:
+            return IOTBT_E0_MUSIC_V2_DEFAULT_SENSITIVITY
+        if effect_id >= 0x100:
+            return IOTBT_E0_MUSIC_DEFAULT_SENSITIVITY
+        return None
+    if effect_type in (EffectType.IOTBT, EffectType.IOTBT_SEGMENT) and effect_id >= 0x100:
+        return IOTBT_MUSIC_DEFAULT_SENSITIVITY
+    return None
+
+
 def build_iotbt_state_query() -> bytearray:
     """
     Build IOTBT state query command (0xEA format for firmware >= 11).
@@ -1340,7 +1380,11 @@ def build_iotbt_segment_color_command(
     Source: issue #114 capture (IOTBTC68) and the vendor app's toColorTypeProtocol
         (command_protocol_lib/wifi&ble/symphony2.0_E1.dart).
 
-    Format: [0xE1, 0x03, 0x00, segment_count, 0x00, 0x00, segment_count, ...segment_data...]
+    Header: E1 03 <preview 00> <14> <flag 00> 00 <n>, then n colour entries.
+    In the app (Dazzle Bright buildHEXMultiCmd, magichome2_send_command/src/
+    symphony_scene/builder.dart:4169) byte 2 is the preview flag, byte 3 is the constant 0x14, byte 4 is a flag, byte 5 is 00
+    and byte 6 is the entry count (at most 20). This builder puts segment_count
+    in both byte 3 and byte 6, so only the default of 20 matches the app.
 
     Each segment (4 bytes): [0xA1, hs_hi, hs_lo, brightness]
     - 0xA1: colour entry marker
@@ -1349,6 +1393,13 @@ def build_iotbt_segment_color_command(
       hue // 2; hs_lo is the saturation, plus 128 when the hue is odd. The
       #114 capture has the app sending `a1 4b e4 64` (hue 151, sat 100).
     - brightness: 0-100 (0=off, 100=full)
+
+    Hue, saturation and value are rounded to the nearest whole number (halves
+    away from zero), as Dazzle Bright's buildHEXMultiCmd does: round(hue) AND
+    0x1FF, round(sat * 100) AND 0x7F, round(value * 100). A hue that rounds up
+    to 360 is masked, not wrapped to 0, also as the app does. ZENGGE truncates
+    V; Dazzle is followed here. The value is scaled by brightness before it is
+    rounded, so at brightness 100 the byte is the app's round(value * 100).
 
     This sets all segments to the same color. For individual segment control,
     the segment_data would contain different values per segment.
@@ -1361,24 +1412,28 @@ def build_iotbt_segment_color_command(
     Returns:
         Wrapped command packet
     """
-    # Convert RGB to HSV
-    h, s, v = rgb_to_hsv(r, g, b)
+    # HSV as floats (hue 0-1, sat 0-1, value 0-1), then rounded like the app.
+    # int(x + 0.5) is Dart's round() for the non-negative values here; Python's
+    # round() would send halves to the even neighbour instead.
+    hf, sf, vf = colorsys.rgb_to_hsv(r / 255.0, g / 255.0, b / 255.0)
+    h = int(hf * 360 + 0.5) & 0x1FF
+    s = max(0, min(100, int(sf * 100 + 0.5)))
 
     # Hue and saturation share two bytes: (hue << 7) | sat. The high byte is
     # hue // 2; the odd-hue bit lands in bit 7 of the low byte.
-    hs_hi, hs_lo = pack_hue_saturation(h, max(0, min(100, s)))
+    hs_hi, hs_lo = pack_hue_saturation(h, s)
 
     # Combine brightness from both sources
     # RGB value gives us "color intensity", brightness param is overall
-    combined_bright = max(1, min(100, int(brightness * v / 100)))
+    combined_bright = max(1, min(100, int(brightness * vf + 0.5)))
 
-    # Build header: E1 03 00 {segment_count} 00 00 {segment_count}
+    # Build header: E1 03 <preview> <14> <flag> 00 <count>
     raw_cmd = bytearray([
         0xE1, 0x03,
-        0x00,                       # Unknown/reserved
-        segment_count & 0xFF,       # Segment count (first occurrence)
-        0x00, 0x00,                 # Reserved
-        segment_count & 0xFF,       # Segment count (repeated)
+        0x00,                       # preview flag (00 = commit)
+        segment_count & 0xFF,       # constant 0x14 in the app (20 by default here)
+        0x00, 0x00,                 # flag, then 00
+        segment_count & 0xFF,       # entry count (max 20)
     ])
 
     # Add segment data - all segments get same color
@@ -1407,6 +1462,9 @@ def build_iotbt_segment_color_command(
 #   direction    - the app's DirectionType value: 1 right, 2 left, 3 open,
 #                  4 close, 5 fRightLeft, 6 fOpenClose (was "m2")
 #   density      - optional, 0-100; 100 when absent (every capture has 0x64)
+#   speed        - optional, 1-100; IOTBT_SEGMENT_DEFAULT_SCENE_SPEED (80) when
+#                  absent. The preset's own speed, which the app sends when the
+#                  scene is selected (see iotbt_segment_scene_speed)
 #   palette - list of (b1, b2, b3) triples sent as `A1 b1 b2 b3` segment entries.
 #             b1/b2 are the standard packed hue+sat pair, `(hue << 7) | sat`
 #             big-endian, exactly as in build_color_command_0x3B; b3 is
@@ -1419,8 +1477,13 @@ def build_iotbt_segment_color_command(
 # reproduces the app exactly. The #83 capture paired the Festival tab (25-36)
 # with names shifted by four places; issue #139 (IOTBTD82, a scene-by-scene
 # capture with the app's names) fixed that pairing, and its 46 payloads are
-# pinned in tests/test_iotbt_segment_scenes.py. Speed is supplied by the caller (the device's
-# Effect Speed control), not baked into the template.
+# pinned in tests/test_iotbt_segment_scenes.py. Speed is supplied by the caller
+# (build_iotbt_segment_effect_command's speed argument). The "speed" key is only
+# the speed a scene starts at when it is selected: in all 46 #139 captures byte 8
+# equals the app table's speed for that scene (80 for most, 65, 60, 50 or 40 for
+# a few). Devices with the p18_symphony_light data point get 30 (or 50, 35) for
+# some breathe / jump / flash presets in the app; that data point is not known
+# here, so the table carries the speeds of devices without it, as captured.
 #
 # The app's own preset table (SymphonySceneFunctionDao.getMap in
 # magichome2_control_page/src/datebase/symphony_scene_dao.dart, copied into
@@ -1441,25 +1504,25 @@ def build_iotbt_segment_color_command(
 IOTBT_SEGMENT_EFFECT_SCENES: dict[int, dict] = {
     1: {"perform_mode": 0x01, "other_mode": 0x00, "direction": 0x01, "palette": [(0x58, 0xDE, 0x61), (0x3C, 0x64, 0x64), (0x68, 0xE4, 0x64), (0x96, 0x64, 0x64)]},  # Game
     2: {"perform_mode": 0x03, "other_mode": 0x00, "direction": 0x01, "palette": [(0x0C, 0x64, 0x64), (0x1E, 0x64, 0x64), (0x5A, 0x64, 0x64), (0x6C, 0xE4, 0x64), (0x96, 0x64, 0x64)]},  # Party
-    3: {"perform_mode": 0x14, "other_mode": 0x00, "direction": 0x01, "palette": [(0x50, 0x64, 0x64), (0x5D, 0x64, 0x64), (0x87, 0x64, 0x64)]},  # Trend
+    3: {"perform_mode": 0x14, "other_mode": 0x00, "direction": 0x01, "speed": 65, "palette": [(0x50, 0x64, 0x64), (0x5D, 0x64, 0x64), (0x87, 0x64, 0x64)]},  # Trend
     4: {"perform_mode": 0x05, "other_mode": 0x00, "direction": 0x01, "palette": [(0x85, 0x64, 0x64), (0x96, 0xE4, 0x50), (0x6B, 0xD8, 0x64), (0x59, 0xE4, 0x64)]},  # Sports
     5: {"perform_mode": 0x02, "other_mode": 0x02, "direction": 0x01, "palette": [(0x00, 0x64, 0x64), (0x0F, 0x64, 0x64), (0x1E, 0x64, 0x64), (0x3C, 0x64, 0x64), (0x5A, 0x64, 0x64), (0x78, 0x64, 0x64), (0x88, 0xE4, 0x64)]},  # Holiday
     6: {"perform_mode": 0x09, "other_mode": 0x00, "direction": 0x01, "palette": [(0x1C, 0xE4, 0x64), (0x9A, 0x63, 0x64), (0xAA, 0x64, 0x64), (0x64, 0xE4, 0x64)]},  # Dating
     7: {"perform_mode": 0x02, "other_mode": 0x00, "direction": 0x01, "palette": [(0x46, 0xE3, 0x64), (0x65, 0xE4, 0x64)]},  # Meditation
     8: {"perform_mode": 0x03, "other_mode": 0x00, "direction": 0x01, "palette": [(0x5A, 0x37, 0x64), (0x00, 0x00, 0x64)]},  # Work
-    9: {"perform_mode": 0x08, "other_mode": 0x00, "direction": 0x01, "palette": [(0x00, 0x64, 0x64), (0x0F, 0xE4, 0x64), (0x1E, 0x64, 0x64)]},  # Birthday
+    9: {"perform_mode": 0x08, "other_mode": 0x00, "direction": 0x01, "speed": 40, "palette": [(0x00, 0x64, 0x64), (0x0F, 0xE4, 0x64), (0x1E, 0x64, 0x64)]},  # Birthday
     10: {"perform_mode": 0x06, "other_mode": 0x00, "direction": 0x01, "palette": [(0x1C, 0x64, 0x64), (0x13, 0x64, 0x64), (0xA8, 0x64, 0x64)]},  # Dinner
     11: {"perform_mode": 0x03, "other_mode": 0x00, "direction": 0x01, "palette": [(0x5A, 0xE4, 0x64), (0x67, 0x64, 0x64), (0x63, 0xAC, 0x64)]},  # Iceland Blue
     12: {"perform_mode": 0x06, "other_mode": 0x00, "direction": 0x01, "palette": [(0x5C, 0xE4, 0x64), (0x4C, 0xE4, 0x64)]},  # Glacier Express
-    13: {"perform_mode": 0x0C, "other_mode": 0x01, "direction": 0x01, "palette": [(0x67, 0xE4, 0x64), (0x82, 0xE4, 0x64)]},  # Firefly Night
+    13: {"perform_mode": 0x0C, "other_mode": 0x01, "direction": 0x01, "speed": 60, "palette": [(0x67, 0xE4, 0x64), (0x82, 0xE4, 0x64)]},  # Firefly Night
     14: {"perform_mode": 0x09, "other_mode": 0x00, "direction": 0x01, "palette": [(0x3C, 0xE4, 0x64), (0x2D, 0x64, 0x64)]},  # Green Grass
     15: {"perform_mode": 0x02, "other_mode": 0x00, "direction": 0x01, "palette": [(0x70, 0xE4, 0x64), (0x5F, 0xE4, 0x64), (0x47, 0xE4, 0x64)]},  # Northern Lights
     16: {"perform_mode": 0x12, "other_mode": 0x01, "direction": 0x01, "palette": [(0x22, 0x64, 0x64), (0x09, 0xE4, 0x64), (0x5D, 0xE4, 0x64), (0x8C, 0x64, 0x64), (0x00, 0x00, 0x64)]},  # Dream Meteor
     17: {"perform_mode": 0x16, "other_mode": 0x00, "direction": 0x01, "palette": [(0x64, 0x64, 0x64), (0x4F, 0x64, 0x64), (0x3C, 0xE4, 0x64)]},  # Early Spring
     18: {"perform_mode": 0x16, "other_mode": 0x00, "direction": 0x01, "palette": [(0x10, 0xE2, 0x64), (0x1E, 0x64, 0x64), (0x01, 0x64, 0x64)]},  # Late Autumn
-    19: {"perform_mode": 0x14, "other_mode": 0x00, "direction": 0x02, "palette": [(0x18, 0xE4, 0x64), (0x03, 0xE3, 0x64), (0xA2, 0x64, 0x64), (0x86, 0xE4, 0x64)]},  # Midnight City
+    19: {"perform_mode": 0x14, "other_mode": 0x00, "direction": 0x02, "speed": 65, "palette": [(0x18, 0xE4, 0x64), (0x03, 0xE3, 0x64), (0xA2, 0x64, 0x64), (0x86, 0xE4, 0x64)]},  # Midnight City
     20: {"perform_mode": 0x13, "other_mode": 0x00, "direction": 0x01, "palette": [(0x1D, 0xE3, 0x64), (0x10, 0x5F, 0x64), (0x00, 0x64, 0x64)]},  # Volcanic Eruption
-    21: {"perform_mode": 0x0D, "other_mode": 0x02, "direction": 0x01, "palette": [(0x1E, 0x64, 0x64), (0x00, 0x00, 0x64)]},  # Starry Night Sky
+    21: {"perform_mode": 0x0D, "other_mode": 0x02, "direction": 0x01, "speed": 60, "palette": [(0x1E, 0x64, 0x64), (0x00, 0x00, 0x64)]},  # Starry Night Sky
     22: {"perform_mode": 0x0B, "other_mode": 0x00, "direction": 0x01, "palette": [(0x00, 0x00, 0x64), (0x64, 0x64, 0x64)]},  # Lightning And Thunder
     23: {"perform_mode": 0x11, "other_mode": 0x01, "direction": 0x01, "palette": [(0x1A, 0x64, 0x64), (0x00, 0x00, 0x64)]},  # Meteor Shower
     24: {"perform_mode": 0x10, "other_mode": 0x00, "direction": 0x01, "palette": [(0x00, 0x64, 0x64), (0x1E, 0x64, 0x64), (0x3C, 0x64, 0x64), (0x5A, 0x64, 0x64), (0x94, 0x64, 0x64), (0x00, 0x00, 0x64)]},  # Dream Fireworks
@@ -1467,39 +1530,39 @@ IOTBT_SEGMENT_EFFECT_SCENES: dict[int, dict] = {
     26: {"perform_mode": 0x66, "other_mode": 0x00, "direction": 0x01, "palette": [(0x00, 0x64, 0x64), (0x00, 0x00, 0x64), (0x3C, 0x64, 0x64), (0x00, 0x00, 0x64)]},  # Christmas 2
     27: {"perform_mode": 0x15, "other_mode": 0x00, "direction": 0x01, "palette": [(0x59, 0xE4, 0x64), (0x43, 0x64, 0x64), (0x0B, 0xE4, 0x64), (0x86, 0xE4, 0x64), (0x79, 0xE4, 0x64)]},  # Halloween 1
     28: {"perform_mode": 0x65, "other_mode": 0x00, "direction": 0x01, "palette": [(0x00, 0x64, 0x64), (0x0C, 0x64, 0x64), (0x7C, 0xE4, 0x64), (0x45, 0xE4, 0x64)]},  # Halloween 2
-    29: {"perform_mode": 0x08, "other_mode": 0x00, "direction": 0x01, "palette": [(0xAA, 0x64, 0x64), (0x91, 0xE4, 0x64)]},  # Valentines Day
+    29: {"perform_mode": 0x08, "other_mode": 0x00, "direction": 0x01, "speed": 40, "palette": [(0xAA, 0x64, 0x64), (0x91, 0xE4, 0x64)]},  # Valentines Day
     30: {"perform_mode": 0x06, "other_mode": 0x00, "direction": 0x01, "palette": [(0x1D, 0xE4, 0x64), (0x0D, 0xE4, 0x64), (0x61, 0xE4, 0x64), (0x8B, 0xE4, 0x64)]},  # Thanksgiving
     31: {"perform_mode": 0x02, "other_mode": 0x00, "direction": 0x01, "palette": [(0xA0, 0x64, 0x64), (0xA4, 0x15, 0x64), (0x88, 0xE4, 0x64)]},  # Mothers Day
     32: {"perform_mode": 0x09, "other_mode": 0x00, "direction": 0x01, "palette": [(0x52, 0xE4, 0x64), (0x39, 0xE4, 0x64), (0x28, 0x64, 0x64)]},  # Forest Day
-    33: {"perform_mode": 0x0A, "other_mode": 0x00, "direction": 0x01, "palette": [(0x68, 0x64, 0x64), (0x5E, 0xE4, 0x64)]},  # Fathers Day
+    33: {"perform_mode": 0x0A, "other_mode": 0x00, "direction": 0x01, "speed": 50, "palette": [(0x68, 0x64, 0x64), (0x5E, 0xE4, 0x64)]},  # Fathers Day
     34: {"perform_mode": 0x03, "other_mode": 0x00, "direction": 0x01, "palette": [(0x00, 0x64, 0x64), (0x1E, 0x64, 0x64), (0x9D, 0x64, 0x64)]},  # New Year
     35: {"perform_mode": 0x07, "other_mode": 0x00, "direction": 0x01, "palette": [(0x07, 0x64, 0x64), (0x07, 0x64, 0x64), (0x20, 0xE4, 0x64), (0x20, 0xE4, 0x64), (0x43, 0x64, 0x64), (0x43, 0x64, 0x64), (0x65, 0xE4, 0x64), (0x65, 0xE4, 0x64)]},  # Childrens Day
     36: {"perform_mode": 0x06, "other_mode": 0x00, "direction": 0x01, "palette": [(0x3C, 0xE4, 0x64), (0x14, 0x64, 0x64), (0x00, 0x64, 0x64), (0x8E, 0x64, 0x64), (0x6C, 0xE4, 0x64)]},  # Easter
     37: {"perform_mode": 0x09, "other_mode": 0x00, "direction": 0x01, "palette": [(0x44, 0x64, 0x64), (0x57, 0xE4, 0x50), (0x1E, 0xE0, 0x64)]},  # Summer Idyll
     38: {"perform_mode": 0x01, "other_mode": 0x00, "direction": 0x01, "palette": [(0x90, 0xDF, 0x64), (0x9F, 0xDC, 0x64), (0x6C, 0x64, 0x64), (0x63, 0x64, 0x64)]},  # Sea Dream
     39: {"perform_mode": 0x0F, "other_mode": 0x00, "direction": 0x01, "palette": [(0xA2, 0xE4, 0x64), (0x00, 0x64, 0x64), (0x8B, 0xE4, 0x64)]},  # Love And Dreams
-    40: {"perform_mode": 0x0A, "other_mode": 0x00, "direction": 0x01, "palette": [(0x2F, 0x64, 0x64), (0x1A, 0xE4, 0x64), (0x0D, 0xE4, 0x64)]},  # Spring Fishing
+    40: {"perform_mode": 0x0A, "other_mode": 0x00, "direction": 0x01, "speed": 50, "palette": [(0x2F, 0x64, 0x64), (0x1A, 0xE4, 0x64), (0x0D, 0xE4, 0x64)]},  # Spring Fishing
     41: {"perform_mode": 0x0F, "other_mode": 0x00, "direction": 0x01, "palette": [(0x0E, 0x64, 0x64), (0x22, 0x64, 0x64), (0x50, 0x64, 0x64), (0x75, 0xE4, 0x64), (0x91, 0x64, 0x64)]},  # Neon World
-    42: {"perform_mode": 0x0A, "other_mode": 0x00, "direction": 0x01, "palette": [(0x1C, 0x64, 0x64), (0x0D, 0xE4, 0x64), (0xA6, 0xE4, 0x64), (0x93, 0x64, 0x64), (0x8A, 0x64, 0x64)]},  # Dreamland
+    42: {"perform_mode": 0x0A, "other_mode": 0x00, "direction": 0x01, "speed": 50, "palette": [(0x1C, 0x64, 0x64), (0x0D, 0xE4, 0x64), (0xA6, 0xE4, 0x64), (0x93, 0x64, 0x64), (0x8A, 0x64, 0x64)]},  # Dreamland
     43: {"perform_mode": 0x06, "other_mode": 0x00, "direction": 0x01, "palette": [(0x23, 0x64, 0x64), (0x23, 0x64, 0x64), (0x3F, 0xE4, 0x64), (0x3F, 0xE4, 0x64), (0x3F, 0xE4, 0x64), (0x5B, 0xE4, 0x64), (0x5B, 0xE4, 0x64), (0x5B, 0xE4, 0x64)]},  # Summer Wind
     44: {"perform_mode": 0x12, "other_mode": 0x00, "direction": 0x01, "palette": [(0x87, 0xE4, 0x64), (0x9A, 0xE4, 0x64), (0x5D, 0xE4, 0x64), (0x6E, 0x64, 0x64)]},  # Planet Journey
-    45: {"perform_mode": 0x0E, "other_mode": 0x00, "direction": 0x01, "palette": [(0x00, 0x64, 0x64), (0x73, 0xE4, 0x64)]},  # Warning
+    45: {"perform_mode": 0x0E, "other_mode": 0x00, "direction": 0x01, "speed": 50, "palette": [(0x00, 0x64, 0x64), (0x73, 0xE4, 0x64)]},  # Warning
     46: {"perform_mode": 0x04, "other_mode": 0x01, "direction": 0x01, "palette": [(0x00, 0x64, 0x64), (0x73, 0xE4, 0x64)]},  # Color Collision
     # From the app's preset table, not captured (see the note above).
     47: {"perform_mode": 0x66, "other_mode": 0x00, "direction": 0x01, "palette": [(0x0B, 0x5F, 0x64), (0x0B, 0x52, 0x64), (0x12, 0x52, 0x64)]},  # Coffee Around
     48: {"perform_mode": 0x06, "other_mode": 0x00, "direction": 0x01, "palette": [(0x00, 0x64, 0x64), (0x13, 0xE4, 0x64), (0x1E, 0x64, 0x64), (0x3C, 0x64, 0x64), (0x78, 0x64, 0x64), (0x69, 0x64, 0x64), (0x88, 0xE4, 0x64)]},  # Alice In Wonderland
-    49: {"perform_mode": 0x08, "other_mode": 0x00, "direction": 0x01, "palette": [(0x00, 0x64, 0x64), (0x13, 0xE4, 0x64), (0x1E, 0x64, 0x64), (0x3C, 0x64, 0x64), (0x78, 0x64, 0x64), (0x69, 0x64, 0x64), (0x88, 0xE4, 0x64)]},  # Disneyland
-    50: {"perform_mode": 0x12, "other_mode": 0x00, "direction": 0x04, "palette": [(0x78, 0x64, 0x64), (0x78, 0x5A, 0x64), (0x78, 0x50, 0x64), (0x78, 0x46, 0x64), (0x0F, 0x64, 0x64), (0x0F, 0x5A, 0x64), (0x0F, 0x50, 0x64)]},  # Star Of Ocean
+    49: {"perform_mode": 0x08, "other_mode": 0x00, "direction": 0x01, "speed": 40, "palette": [(0x00, 0x64, 0x64), (0x13, 0xE4, 0x64), (0x1E, 0x64, 0x64), (0x3C, 0x64, 0x64), (0x78, 0x64, 0x64), (0x69, 0x64, 0x64), (0x88, 0xE4, 0x64)]},  # Disneyland
+    50: {"perform_mode": 0x12, "other_mode": 0x00, "direction": 0x04, "speed": 50, "palette": [(0x78, 0x64, 0x64), (0x78, 0x5A, 0x64), (0x78, 0x50, 0x64), (0x78, 0x46, 0x64), (0x0F, 0x64, 0x64), (0x0F, 0x5A, 0x64), (0x0F, 0x50, 0x64)]},  # Star Of Ocean
     51: {"perform_mode": 0x04, "other_mode": 0x00, "direction": 0x01, "palette": [(0x00, 0x00, 0x64), (0x0F, 0x32, 0x64), (0x0E, 0xBC, 0x64), (0x0F, 0x46, 0x64), (0x0F, 0x50, 0x64), (0x0F, 0x5A, 0x64), (0x0F, 0x64, 0x64), (0x0C, 0x64, 0x64)]},  # Lighting Ceremony
     52: {"perform_mode": 0x65, "other_mode": 0x00, "direction": 0x01, "palette": [(0x00, 0x00, 0x64), (0x00, 0x00, 0x41), (0x00, 0x00, 0x0A), (0x00, 0x00, 0x0C), (0x00, 0x00, 0x00), (0x00, 0x00, 0x00), (0x00, 0x00, 0x00), (0x00, 0x00, 0x15)]},  # Angel
     53: {"perform_mode": 0x65, "other_mode": 0x00, "direction": 0x01, "palette": [(0x0B, 0x60, 0x64), (0x22, 0x5F, 0x4F)]},  # Sunshine
     54: {"perform_mode": 0x0C, "other_mode": 0x00, "direction": 0x01, "palette": [(0x00, 0x00, 0x64), (0x00, 0x00, 0x00), (0x00, 0x00, 0x64), (0x00, 0x00, 0x00), (0x00, 0x00, 0x00)]},  # Starlit Sky
     55: {"perform_mode": 0x02, "other_mode": 0x00, "direction": 0x06, "palette": [(0x0A, 0xDE, 0x64), (0x68, 0xD0, 0x15), (0x0A, 0xDE, 0x64), (0x68, 0xD0, 0x15), (0x68, 0xD0, 0x15), (0x0A, 0xDE, 0x64), (0x0A, 0xDE, 0x64)]},  # Turkey Party
-    56: {"perform_mode": 0x0B, "other_mode": 0x00, "direction": 0x01, "palette": [(0xA5, 0x64, 0x64), (0x87, 0x64, 0x64), (0x0A, 0xDF, 0x64), (0xAA, 0x51, 0x64), (0x0A, 0xDF, 0x64), (0x96, 0x64, 0x64)]},  # Pitchfork Music 1
-    57: {"perform_mode": 0x0B, "other_mode": 0x00, "direction": 0x01, "density": 0x0F, "palette": [(0x00, 0x64, 0x64), (0x00, 0x00, 0x64), (0x0B, 0x5F, 0x64), (0x2D, 0x64, 0x64)]},  # Pitchfork Music 2
+    56: {"perform_mode": 0x0B, "other_mode": 0x00, "direction": 0x01, "speed": 90, "palette": [(0xA5, 0x64, 0x64), (0x87, 0x64, 0x64), (0x0A, 0xDF, 0x64), (0xAA, 0x51, 0x64), (0x0A, 0xDF, 0x64), (0x96, 0x64, 0x64)]},  # Pitchfork Music 1
+    57: {"perform_mode": 0x0B, "other_mode": 0x00, "direction": 0x01, "density": 0x0F, "speed": 58, "palette": [(0x00, 0x64, 0x64), (0x00, 0x00, 0x64), (0x0B, 0x5F, 0x64), (0x2D, 0x64, 0x64)]},  # Pitchfork Music 2
     58: {"perform_mode": 0x01, "other_mode": 0x00, "direction": 0x01, "palette": [(0x3C, 0x64, 0x64), (0x38, 0x32, 0x64), (0x00, 0x00, 0x64), (0x3C, 0x64, 0x64), (0x38, 0x50, 0x64), (0x38, 0x3C, 0x64)]},  # St Patricks Day
     59: {"perform_mode": 0x14, "other_mode": 0x00, "direction": 0x01, "palette": [(0x08, 0xE4, 0x64), (0x08, 0x57, 0x64), (0x09, 0xE4, 0x64), (0x0A, 0xE4, 0x64)]},  # Pancake Day
-    60: {"perform_mode": 0x08, "other_mode": 0x00, "direction": 0x01, "palette": [(0x00, 0x64, 0x64), (0x13, 0xE4, 0x64), (0x1E, 0x64, 0x64), (0x3C, 0x64, 0x64), (0x78, 0x64, 0x64), (0x69, 0x64, 0x64), (0x88, 0xE4, 0x64)]},  # Carnival
+    60: {"perform_mode": 0x08, "other_mode": 0x00, "direction": 0x01, "speed": 40, "palette": [(0x00, 0x64, 0x64), (0x13, 0xE4, 0x64), (0x1E, 0x64, 0x64), (0x3C, 0x64, 0x64), (0x78, 0x64, 0x64), (0x69, 0x64, 0x64), (0x88, 0xE4, 0x64)]},  # Carnival
     61: {"perform_mode": 0x65, "other_mode": 0x00, "direction": 0x01, "palette": [(0x0B, 0x5F, 0x64), (0x00, 0x00, 0x00), (0x0B, 0x5F, 0x64), (0x00, 0x00, 0x00), (0x0B, 0x5F, 0x64), (0x00, 0x00, 0x00), (0x0B, 0x5F, 0x64), (0x00, 0x00, 0x00)]},  # Pumpkin Festival
     62: {"perform_mode": 0x0F, "other_mode": 0x01, "direction": 0x01, "palette": [(0x00, 0x64, 0x64), (0x78, 0x64, 0x64), (0x00, 0x00, 0x64), (0x00, 0x64, 0x64), (0x1E, 0x64, 0x64)]},  # Puppet Festival
     63: {"perform_mode": 0x66, "other_mode": 0x00, "direction": 0x01, "palette": [(0x3C, 0x64, 0x64), (0x87, 0x64, 0x64), (0x1E, 0x64, 0x64), (0x0B, 0xE4, 0x64)]},  # Easter Eggs
@@ -1510,7 +1573,7 @@ IOTBT_SEGMENT_EFFECT_SCENES: dict[int, dict] = {
     68: {"perform_mode": 0x03, "other_mode": 0x00, "direction": 0x01, "palette": [(0x00, 0x00, 0x05), (0x00, 0x00, 0x07), (0x00, 0x00, 0x05), (0x69, 0x5A, 0x0C), (0x69, 0x5A, 0x0C), (0x00, 0x00, 0x05), (0x00, 0x00, 0x08), (0x00, 0x00, 0x05)]},  # Inverted Image
     69: {"perform_mode": 0x16, "other_mode": 0x00, "direction": 0x01, "palette": [(0x0E, 0x60, 0x5C), (0x78, 0x09, 0x38), (0x78, 0x09, 0x38), (0x78, 0x09, 0x38), (0x78, 0x09, 0x38), (0x0E, 0x60, 0x5C), (0x0E, 0x60, 0x5C), (0x78, 0x09, 0x38)]},  # City Noise
     70: {"perform_mode": 0x65, "other_mode": 0x00, "direction": 0x01, "palette": [(0x0A, 0x64, 0x4A), (0x00, 0x00, 0x24), (0x00, 0x00, 0x24)]},  # Coffee Time
-    71: {"perform_mode": 0x0D, "other_mode": 0x00, "direction": 0x01, "palette": [(0x0B, 0x5F, 0x64)]},  # Tipsy
+    71: {"perform_mode": 0x0D, "other_mode": 0x00, "direction": 0x01, "speed": 1, "palette": [(0x0B, 0x5F, 0x64)]},  # Tipsy (speed 1 is passed explicitly in the app table)
     72: {"perform_mode": 0x65, "other_mode": 0x00, "direction": 0x01, "palette": [(0x08, 0x55, 0x0A)]},  # Secret Corner
     73: {"perform_mode": 0x10, "other_mode": 0x00, "direction": 0x01, "palette": [(0x1E, 0x64, 0x64), (0x0B, 0x5F, 0x64)]},  # Fireworks On Earth
     74: {"perform_mode": 0x13, "other_mode": 0x00, "direction": 0x01, "palette": [(0x0B, 0x5F, 0x64)]},  # Visual Feast
@@ -1525,6 +1588,23 @@ DEFAULT_SEGMENT_SCENE: dict = {
     "perform_mode": 0x01, "other_mode": 0x00, "direction": 0x01,
     "palette": [(0x00, 0x64, 0x64), (0x3C, 0x64, 0x64), (0x78, 0x64, 0x64)],
 }
+
+# Speed of a scene whose entry above has no "speed" key: the app's
+# SymphonyPresetModel default, and byte 8 of most #139 captures (0x50).
+IOTBT_SEGMENT_DEFAULT_SCENE_SPEED: Final = 80
+
+
+def iotbt_segment_scene_speed(effect_id: int) -> int | None:
+    """Return the speed a segment scene's own preset carries, or None.
+
+    None for an ID that is not a scene of IOTBT_SEGMENT_EFFECT_SCENES (the
+    E1 05 music IDs, unknown IDs). The app sends this speed in byte 8 of E1 01
+    when a scene is tapped, not the speed slider's value (issue #139 captures).
+    """
+    scene = IOTBT_SEGMENT_EFFECT_SCENES.get(effect_id)
+    if scene is None:
+        return None
+    return scene.get("speed", IOTBT_SEGMENT_DEFAULT_SCENE_SPEED)
 
 
 def build_iotbt_segment_effect_command(effect_id: int, speed: int = 50, brightness: int = 100, segment_count: int = 100) -> bytearray:
@@ -1993,13 +2073,17 @@ def build_effect_command_0x53(effect_id: int, speed: int = 50, brightness: int =
 
     Format: [0x38, effect_id, speed, brightness] - NO checksum!
     - effect_id: 1-113 (or 0xFF for cycle all)
-    - speed: 0-100 (direct, no conversion - matches old working code)
+    - speed: 1-100 (direct, no conversion). The vendor app's FillLight preset
+      command maps its slider onto 1-100 (ZENGGE
+      flutter_control_pages/command/comman_for_fill_light.dart,
+      countValueFromRangeMin(.., 1, 100) at 0x1b3735c), so 0 is never sent
     - brightness: 0-100 (percentage)
 
-    Product IDs using this format: 0, 29 (FillLight), 83 (per protocol docs)
+    Product IDs using this format: 29 (FillLight) and 83 (ADDRESSABLE_0x53 in
+    PRODUCT_CAPABILITIES). Product 0 does not use it.
     """
-    # Speed and brightness both 0-100, sent directly (no conversion)
-    speed = max(0, min(100, speed))
+    # Speed 1-100 and brightness 0-100, sent directly (no conversion)
+    speed = max(1, min(100, speed))
     brightness = max(0, min(100, brightness))
 
     raw_cmd = bytearray([
@@ -2130,10 +2214,11 @@ def build_effect_command_0x42(effect_id: int, speed: int = 50, brightness: int =
 
     Args:
         effect_id: Effect ID (1-100 for Symphony, 1-99 or 255 for strips)
-        speed: Effect speed (0-100)
+        speed: Effect speed 1-100, not inverted. ble_devices.json declares
+            symp_scene_v2 speed min=1 max=100, so 0 is sent as 1.
         brightness: Effect brightness (0-100)
     """
-    speed = max(0, min(100, speed))
+    speed = max(1, min(100, speed))
     brightness = max(1, min(100, brightness))
 
     raw_cmd = bytearray([
@@ -2361,6 +2446,19 @@ def build_led_settings_query() -> bytearray:
     return wrap_command(raw_cmd, cmd_family=0x0a)
 
 
+def build_fill_light_led_settings_query() -> bytearray:
+    """
+    Build the LED settings query of the FillLight (product 0x1D).
+
+    Source: ZENGGE comman_for_fill_light.dart:3471-3560 (and
+    device_data_repository.dart:232-383): 63 12 21 plus checksum, 4 bytes
+    (63 12 21 96), without the F0 of build_led_settings_query.
+    """
+    raw_cmd = bytearray([0x63, 0x12, 0x21])
+    raw_cmd.append(calculate_checksum(raw_cmd))
+    return wrap_command(raw_cmd, cmd_family=0x0a)
+
+
 def build_led_settings_query_a1() -> bytearray:
     """
     Build the LED settings query of the old Symphony controller (product 0xA1).
@@ -2429,6 +2527,11 @@ def build_led_settings_command_a3(
 
     Format: [0x62, count_hi, count_lo, seg_hi, seg_lo, ic_type, color_order, music_count, music_seg, persist, checksum]
     Source: tc/b.java method C() lines 539-555
+
+    music_led_count / music_segments: the app writes points/segments here when
+    they fit its music limits and otherwise the device's own music layout
+    (see LEDNetWFDevice._symphony_music_layout). The 30/10 defaults are the
+    app's fallback for a device that reports no layout.
 
     Note: Java uses g2.c.c() which returns [lo, hi], then reverses order:
       bArr[1] = bArrC[1]  (high byte)
@@ -2752,10 +2855,11 @@ def parse_ring_led_settings_response(data: bytes) -> dict | None:
     """
     Parse the 0x63 LED settings response for ADDRESSABLE_0x53 ring / FillLight devices.
 
-    Source: v1 integration (RING_LIGHT_MODEL branch). The ring response packs the
-    values differently to the Symphony format below:
+    Source: v1 integration (RING_LIGHT_MODEL branch) and ZENGGE FillLight,
+    which reads the count as 16 bits. The ring response packs the values
+    differently to the Symphony format below:
         Byte 0: header (0x63)
-        Byte 2: led_count (single byte; these devices have one segment)
+        Byte 1-2: led_count, big-endian (these devices have one segment)
         Byte 3: chip_type (RingLedType numbering)
         Byte 4: color_order (ColorOrder numbering)
 
@@ -2764,7 +2868,7 @@ def parse_ring_led_settings_response(data: bytes) -> dict | None:
     if len(data) < 5 or data[0] != 0x63:
         return None
     return {
-        "led_count": data[2] & 0xFF,
+        "led_count": ((data[1] & 0xFF) << 8) | (data[2] & 0xFF),
         "ic_type": data[3] & 0xFF,
         "color_order": data[4] & 0xFF,
         "segments": 1,
@@ -2776,7 +2880,11 @@ def parse_led_settings_response(data: bytes) -> dict | None:
     Parse LED settings response (0x63 format - IC Settings).
 
     Source: protocol_docs/16_query_formats_0x63_vs_0x44.md
-    Used by Symphony devices (0xA1-0xAD) only.
+    Used only for a bare 63 reply from 0xAA-0xAD. 0xA1 replies are parsed by
+    parse_led_settings_response_a1 and the 00/01 63 replies of 0xA2-0xA9 by
+    parse_led_settings_response_a3. The layout below is unverified: the A2-A9
+    reply has big-endian points and segments, and its first byte is the RGBW
+    firmware flag, not a direction.
 
     Response format (10 bytes):
         Byte 0: Header (0x63)
@@ -2851,21 +2959,23 @@ def parse_led_settings_response(data: bytes) -> dict | None:
 
 def parse_led_settings_response_a3(data: bytes) -> dict | None:
     """
-    Parse LED settings response (A3+ format - 0x44 response).
+    Parse the A2-A9 LED settings reply (00/01 63, answer to 63 12 21 F0).
 
-    Source: SymphonySettingForA3.java inner class a, method c() lines 130-148
-    Source: protocol_docs/09_effects_addressable_led_support.md
+    Source: ZENGGE SymphonySettingForA3.java:126-140 and
+    NewSymphonyActivity.java:216-227. Capture (protocol_docs/17):
+    00 63 00 1E 00 0A 01 00 1E 0A B4 = 30 points x 10 segments, IC 1, order 0,
+    music 30 x 10.
 
-    Response format (10 bytes payload):
-        Byte 0: Has 4th channel (1 = RGBW, 0 = RGB)
-        Byte 1: LED count high byte (note: swapped in Java)
-        Byte 2: LED count low byte
-        Byte 3: Segments high byte (note: swapped)
-        Byte 4: Segments low byte
-        Byte 5: IC Type
-        Byte 6: Color Order
-        Byte 7: Music LED count
-        Byte 8: Music segments
+    Reply format (pass the whole payload, status byte included):
+        Byte 0: 00 = RGB firmware, 01 = RGBW firmware
+        Byte 1: 0x63
+        Byte 2-3: points (LEDs per segment), big-endian
+        Byte 4-5: segments, big-endian
+        Byte 6: IC Type (per-product names, const.symphony_ic_type_names)
+        Byte 7: Color Order
+        Byte 8: Music points
+        Byte 9: Music segments
+        Byte 10: checksum
 
     Returns dict with:
         - has_rgbw: bool
@@ -2876,20 +2986,17 @@ def parse_led_settings_response_a3(data: bytes) -> dict | None:
         - music_led_count: int
         - music_segments: int
     """
-    if len(data) < 9:
+    if len(data) < 10 or data[0] not in (0x00, 0x01) or data[1] != 0x63:
         return None
 
     has_rgbw = data[0] == 1
-    # LED count: byte 2 is low, byte 1 is high (Java swaps them)
-    # Actually: Java does g2.c.a(new byte[]{bArr[3], bArr[2]}) for led count
-    # which means bArr[3] is treated as first byte (high), bArr[2] as second (low)
-    # But indices in Java start after response header, so adjust
+    # Java: m2.c.a(new byte[]{bArr[3], bArr[2]}) takes [lo, hi], so byte 2 is high
     led_count = (data[2] << 8) | data[3]
     segments = (data[4] << 8) | data[5]
     ic_type = data[6] & 0xFF
     color_order = data[7] & 0xFF
-    music_led_count = data[8] & 0xFF if len(data) > 8 else 30
-    music_segments = data[9] & 0xFF if len(data) > 9 else 10
+    music_led_count = data[8] & 0xFF
+    music_segments = data[9] & 0xFF
 
     return {
         "has_rgbw": has_rgbw,
@@ -2899,6 +3006,35 @@ def parse_led_settings_response_a3(data: bytes) -> dict | None:
         "color_order": color_order,
         "music_led_count": music_led_count,
         "music_segments": music_segments,
+    }
+
+
+def parse_led_settings_response_a1(data: bytes) -> dict | None:
+    """
+    Parse the 12-byte LED settings reply of the old Symphony controller (0xA1).
+
+    Source: ZENGGE b.java:158-171 g() and r5.java:251-255:
+        Byte 0: 0x63
+        Byte 1-2: LED count, big-endian
+        Byte 3: IC type (const.symphony_ic_type_names, A1 table)
+        Byte 4-7: IC timing T1-T4
+        Byte 8-9: frequency, big-endian
+        Byte 10: colour order
+        Byte 11: checksum of bytes 0-10
+
+    No 0xA1 capture exists, and we send Dazzle's query (63 12 23 36), not
+    ZENGGE's (63 12 21 36), so a reply that does not checksum is ignored.
+    """
+    if len(data) < 12 or data[0] != 0x63:
+        return None
+    if calculate_checksum(data[:11]) != data[11]:
+        _LOGGER.debug("0xA1 LED settings reply checksum mismatch: %s", bytes(data).hex())
+        return None
+    return {
+        "led_count": (data[1] << 8) | data[2],
+        "segments": 1,
+        "ic_type": data[3] & 0xFF,
+        "color_order": data[10] & 0xFF,
     }
 
 
@@ -3116,8 +3252,39 @@ def parse_manufacturer_data(
                     power_state = False
                     break
 
+        # Format B manufacturer data (byte 1 is the BLE version, not a power
+        # marker) carries the device's own product ID in bytes 8-9. When the
+        # advert has no service data, this is the only place the ID can come
+        # from. ZENGGE's ZGHBDevice.newDevice takes the identity from the
+        # 29-byte manufacturer entry when there is no service data (bleak drops
+        # the 2-byte company ID, so its offsets 3/10-11/16 are our 1/8-9/14),
+        # and reads the state block (power at our byte 14) when BLE version >= 5.
+        # product_id stays 0x00, because IOTBT capabilities are resolved as
+        # product 0; the ID is reported separately for the family tables.
+        advertised_product_id = None
+        if not has_service_data:
+            for manu_id, data in manu_data.items():
+                if not (0x5A00 <= manu_id <= 0x5AFF) or len(data) != 27:
+                    continue
+                if (data[1] & 0xFF) in (0x23, 0x24):
+                    continue  # State-only frame, no identity in it
+                pid = (data[8] << 8) | data[9]
+                if pid:
+                    advertised_product_id = pid
+                if power_state is None and data[1] >= 5:
+                    if data[14] == 0x23:
+                        power_state = True
+                    elif data[14] == 0x24:
+                        power_state = False
+                _LOGGER.debug(
+                    "%sIOTBT Format B manufacturer data: product_id=%s, power=%s",
+                    log_prefix, advertised_product_id, power_state,
+                )
+                break
+
         return {
             "product_id": 0x00,  # IOTBT device
+            "advertised_product_id": advertised_product_id,
             "power_state": power_state,
             "format": "iotbt_name",  # Detected by device name prefix
             "manu_id": list(manu_data.keys())[0] if manu_data else None,
@@ -3243,9 +3410,10 @@ def parse_manufacturer_data(
             )
             continue
 
-        # Check for IOTBT device advertising with 0x5Axx company ID
-        # Source: old integration model_iotbt_0x80.py
-        # IOTBT format has power marker (0x23/0x24) at byte 1 and product_id=0x00
+        # Old "IOTBT with a 0x5Axx company ID" layout (from the old integration's
+        # model_iotbt_0x80.py): power marker (0x23/0x24) at byte 1 and zero in
+        # bytes 8-9. IOTBT-named devices never get here (the name branch above
+        # returns first), so only non-IOTBT names reach this branch.
         byte1 = data[1] & 0xFF
         bytes8_9_product = (data[8] << 8) | data[9]
 
@@ -3253,10 +3421,19 @@ def parse_manufacturer_data(
         # (handled next), where bytes 8-9 are the colour value and the colour
         # temperature %, and both are 0 for a light in warm white.
         if bytes8_9_product == 0x00 and byte1 in (0x23, 0x24) and not has_service_data:
-            # IOTBT device using 0x5Axx company ID with IOTBT data format
             # Byte 1 = power state (0x23=ON, 0x24=OFF)
             # Byte 2 = mode (0x66=solid, 0x67=effect, 0x69=music)
             # Byte 3 = effect_id
+            #
+            # The zero in bytes 8-9 is not a product ID. A BLE v7 light (for
+            # example 0x41 IOTWF1BB) sends state-only manufacturer data in which
+            # bytes 8-9 are the colour value and the colour temperature %, both 0
+            # in warm white. When the service data that normally comes with it is
+            # missing from the advert, that frame lands here. Neither vendor app
+            # routes on product 0 from such a frame (the Dazzle Bright scanner
+            # needs 14-byte service data), so report no product ID and let the
+            # config flow fall back to the name or to probing, instead of setting
+            # the light up as an IOTBT lamp.
             power_on = (byte1 == 0x23)
             mode = data[2] & 0xFF if len(data) > 2 else 0
             iotbt_effect_id = data[3] & 0xFF if len(data) > 3 else None
@@ -3277,7 +3454,7 @@ def parse_manufacturer_data(
             )
 
             return {
-                "product_id": 0x00,  # IOTBT device
+                "product_id": None,  # Not in this frame, see above
                 "power_state": power_on,
                 "format": "iotbt_5axx",  # IOTBT format with 0x5Axx company ID
                 "manu_id": manu_id,

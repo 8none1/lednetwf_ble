@@ -60,6 +60,8 @@ Code: `device.py` (`is_iotbt_e0`, `is_iotbt_v3`, `is_iotbt_segment`), sets in `c
 5. Otherwise service data `flags2` (byte 13) bit `0x08` set: segment family. This is a heuristic from two devices and is known to be wrong for some products.
 6. Otherwise the curtain-light set ("telink").
 
+Steps 5 and 6 have no counterpart in either app. Both route by product ID only (Dazzle Bright `launcher_all.dart:104-162`, ZENGGE `control_router.dart:393-728`) **[asm]**. ZENGGE uses service data byte 0 as the chip ID and byte 13 (`flags2`) as the firmware flag, for choosing OTA files only (**[java]** `FlutterOTAPlugin.java:212`). An unmatched product ID falls back in the apps to `DefaultLauncher` and `tabBarsPage`, which sends `E0 01` when `isSupportNewCmd` (a module ID test) and `3B A1` / `31` otherwise.
+
 The advertised product ID comes from service data bytes 8-9. When no advert has been seen, the product ID is taken from the first state reply (`EA 81` bytes 3-4, or `0x81` byte 1) and replaced by the advert value later (`_adopt_product_id_from_state`).
 
 The sets only affect devices named `IOTBT*`. A device with another name and the same product number (for example a `LEDnetWF` Symphony_Line 170) is not affected.
@@ -97,7 +99,7 @@ The `cmdId` byte (byte 7 of the wrapper, `cmd_family` in the code) is the templa
 | E0 01 | `0x0A` | **[capture]** issue #126 |
 | v3 | `0x0A` | **[capture]** PR #101 |
 
-**[asm]** The app code path that was traced yields `0x0A` by default and `0x0B` only for `bright_value_v2`. The `0x0B` in the segment captures must come from a send path that was not found. Where a capture and the disassembly disagree, the capture wins.
+**[asm]** The Dazzle Bright code path that was traced yields `0x0A` by default and `0x0B` only for `bright_value_v2`. **[java]** ZENGGE uses a different rule: `0x0B` for a write that expects no reply, `0x0A` for one that does, and `0x0A` forced for a payload that starts `81` (`FlutterBleControl.java:200-245`). The `0x0B` in the older segment captures fits the ZENGGE rule **[inferred]**. ZENGGE's Dart path for the E0 builders was not fully traced; the captures support `0x0A` there. Where a capture and the disassembly disagree, the capture wins. See [04](04_connection_transport.md).
 
 ## Family 1: curtain-light set ("telink")
 
@@ -154,13 +156,15 @@ Lamps and addressable strips. Confirmed on products 121, 170 and 173.
 | Action | Payload | Evidence |
 |---|---|---|
 | Power | `3B 23/24 00 00 00 00 00 <fade 24-bit> 00 00 <cks>` (the standard `3B` power command), or the two-byte `71 23` / `71 24` from the current app's device page | `3B`: **[capture]** issue #83; **[json]** `switch_led_v2` from version 0. `71`: **[asm]** `_onSendPowerCommand`; **[capture]** issue #114 (product 170). The integration sends `3B`, which works on #83 and #114 |
-| Colour | `E1 03 00 <n> 00 00 <n> n x (A1 hs_hi hs_lo V)` | **[capture]** issue #83. **[asm]** `buildColorfulHEXCommand`, `command_protocol_lib/wifi&ble/symphony2.0_E1.dart:918-963` |
+| Colour | `E1 03 <preview> 14 <flag> 00 <n> n x (A1 hs_hi hs_lo V)`, n up to 20 | **[capture]** issue #83. **[asm]** `buildColorfulHEXCommand`, `command_protocol_lib/wifi&ble/symphony2.0_E1.dart:918-963`. Byte 3 is a constant `0x14`, not the count; the count is byte 6. The integration sends `E1 03 00 14 00 00 14` + 20 entries, so the two bytes coincide. Dazzle Bright rounds hue, saturation and V; ZENGGE truncates V. Dazzle sends `E1 22` instead for the `rgb_w_mix` / `rgb_cw_mix` products (86, 101, 103-107, 110, 133, 183), see below. |
 | White (product 170 only) | `E0 01 00 B1 00 00 00 00 <bright> 00 00 14 00 00` | **[capture]** issue #114. Same layout as the `E0 01` command below with mode `B1` |
 | Scene | `E1 01 ...` | See doc 20 |
 | Music | `E1 05 ...`, modes 1-26 | See doc 20 |
 | LED count, preview | `E1 08 FF <len_hi> <len_lo> 00 64 3C 64 78 64 00 00 <segments>` | See "LED count" below |
 | LED count, save | `E0 14 01 00 <points_hi> <points_lo> <segments> 00` | See "LED count" below |
 | State query | `EA 81 8A 8B` | **[json]** |
+
+**Mix products** **[asm]**: Dazzle Bright sets `useCustomV2Command` when `mixType() > 0` (1 for the DP `rgb_w_mix`, 2 for `rgb_cw_mix`, `symphony_controller_config.dart:267-286`). For those products the scene page sends `E1 21` in place of `E1 01`, and multi-colour goes out as `E1 22` (`buildHEXMultiV2Cmd`) in place of `E1 03`. Products: 86, 101, 103, 104, 105, 106, 107, 110, 133, 183. ZENGGE has no mix-type concept. None of these products is confirmed on hardware; the integration sends `E1 01` / `E1 03`.
 
 Notes:
 
@@ -203,13 +207,17 @@ Integration note: products 88 and 134 get a white colour mode with brightness on
 
 Exposed as the `lednetwf_ble.set_zones` action (README, "Zone colours"), which sends `EC 13` for every effect, `static` included (effect `0x1A`). E0 01 family only. Both commands go out with cmdId `0x0A`. A colour entry is 7 bytes: `<zone> hs_hi hs_lo V cct cctV 00`, the same colour fields as the `E1 21` palettes (doc 20). `cctV` 100 with the colour at 0 lights a zone pure warm white; `cct` 100 with `cctV` 0 leaves it dark **[device]** (134).
 
+**Version rule** **[asm]**: both apps send `EC 13` only when the device-state version is 6 or above. Below 6, or when the version is unknown, they send the committed `E1 23` form instead (Dazzle Bright mixin `0x2f9dd44`, `cmp x0,#6; b.lt` at `0x2f9ddfc`; ZENGGE `state.dart` `0x14738b8`). The version is `DeviceBaseInfoState.version` (field `0x83`, byte 5 of the device-info data, parser libapp `0x248898c`); that it equals the LED version the integration holds is **[inferred]**. The integration sends `EC 13` at every version. No E0 01 product below version 6 is known yet (134 reports firmware 0x31, 253 firmware 0x07).
+
 **`E1 23`, the multi-frame editor's preview.** The zones hold their colours. Not sent by the integration since 2.0.1-beta38; 2.0.1-beta37 sent it for `static` and for white on 134.
 
 ```
 E1 23 01 1A 00 00 64 00 <n> n x (00 hs_hi hs_lo V cct cctV 00)
 ```
 
-**[asm]** `buildSmearHEXV2Command` (`command_protocol_lib/wifi&ble/symphony2.0_E1.dart:6`) and `buildHEXSymphonySmearV2Cmd` (`symphony_scene/builder.dart:13720`); header field names were not recovered. **[capture]** issue #155: the Ollny app's multi-frame page sends this as a live preview on every edit, always with 16 entries and the zone byte 0. **[device]** (134): replayed from the capture, the zones held still for minutes and through `E0 01` power off and on. Byte 2 `00` also worked. Byte 3 `0x1A` is "fixed" in the app's `CmdSmearSingleEffectType` enum. The state reply after `E1 23` is the same as after `EC 13` fixed apart from the speed byte, which reads `0x64`, so header byte 6 is probably a speed.
+**[asm]** `buildSmearHEXV2Command` (`command_protocol_lib/wifi&ble/symphony2.0_E1.dart:6`) and `buildHEXSymphonySmearV2Cmd` (`symphony_scene/builder.dart:13720`); header field names were not recovered. **[capture]** issue #155: the Ollny app's multi-frame page sends this as a live preview on every edit, always with 16 entries and the zone byte 0. **[device]** (134): replayed from the capture, the zones held still for minutes and through `E0 01` power off and on. Byte 2 `00` also worked. Byte 3 `0x1A` is "fixed" in the app's `CmdSmearSingleEffectType` enum. The state reply after `E1 23` is the same as after `EC 13` fixed apart from the speed byte, which reads `0x64`.
+
+The committed form, which both apps send below version 6, is `E1 23 <isRandomCode << 1> <effect> 00 00 <speed> <n_hi> <n_lo>` + entries **[asm]**: byte 2 is the preview flag (bit 0) with isRandomCode in bit 1, byte 6 the speed, bytes 7-8 the entry count. The meaning of bytes 4-5 was not recovered.
 
 **`EC 13`, per-zone colours** (the app's smudge page), still with effect `0x1A` or animated.
 
@@ -219,16 +227,20 @@ EC 13 01 <effect> 00 00 00 00 00 00 00 00 <speed> <n> n x (zone hs_hi hs_lo V cc
 
 | Byte | Field | Notes |
 |---|---|---|
-| 2 | | `01` in every capture |
+| 2 | preview, isRandomCode | Bit 0 preview, bit 1 isRandomCode **[asm]**. `01` (preview) in every capture. The app's committed send uses `00`, or `02` with isRandomCode. The integration sends `01`, confirmed on 134. |
 | 3 | effect | `CmdSmearSingleEffectType` **[asm]** (`app_common_command_lib/voice_control_ii/bean/cmd_smear_effect_type.dart`, values in blutter `objs.txt`): loopRight `0x13`, loopLeft `0x14`, marqueeLeft `0x15`, marqueeRight `0x16`, marqueeLeftRight `0x17`, blink `0x18`, breath `0x19`, fixed `0x1A`. **[capture]** issue #155: the Ollny page's seven animation buttons sent `0x13`-`0x19` in that order. **[asm]** the app's single-frame smear page (`_getSmearEffectTypeList`) offers all eight values including fixed, and its send path (`_onSendCommand` → `sendSmearSingleFrameCommand` → `buildSmearSingleFrameBgHexCommand`) builds `EC 13`. The multi-frame page offers only blink and breath, and `getE7SmearEffectTypeList` drops breath. **[capture]** issue #155: the Ollny page has an eighth button, off the right-hand edge of the row, which sent `EC 13 01 1A ... 4B 10`. **[device]** (134): `0x1A` held the zones completely still and through `E0 01` power off and on, with pure warm white from `cctV` and dimming by `cctV`. The integration sends `0x1A` for `static`, 16 entries, a shorter colour list repeated along the string, speed `0x4B`. |
-| 4-11 | | zero |
+| 4-8 | background | Background colour `hs_hi hs_lo V cct cctV` **[asm]** (`buildSmearSingleFrameBgHexCommand`). Zero in every capture. |
+| 9 | page flag | **[asm]**. Meaning not recovered. Zero in every capture. |
+| 10-11 | | zero |
 | 12 | speed | 1-100, app default `0x4B` (75). **[device]** 1 and 100 visibly slower and faster. |
-
-State reply after `EC 13` **[device]** (134): `EA 81 ... 23 66 1A 4B ...`, mode `0x66`, the effect byte, then the speed. It carries no zone colours or level, so the pattern cannot be read back. Every zone update flickers briefly on that string, with either command, in the app too.
 | 13 | n | Entry count. The app always sends 16 (unused zones all zero). Fewer were accepted; the controller spreads the listed colours along the string **[device]**. |
 | 14+ | entries | zone 1-based |
 
-The builder for this command is in `app_common_command_lib/voice_control_ii/builder.dart` (`buildSmearSingleFrameBgHexCommand` / `buildCustomModeHEXCommand` area); the 2 December 2026 decode audited that file for `EC 03` only and missed it. The `EC 13` layout above is from the capture.
+State reply after `EC 13` **[device]** (134): `EA 81 ... 23 66 1A 4B ...`, mode `0x66`, the effect byte, then the speed. It carries no zone colours or level, so the pattern cannot be read back. Every zone update flickers briefly on that string, with either command, in the app too.
+
+The builder for this command is `buildSmearSingleFrameBgHexCommand` in `app_common_command_lib/voice_control_ii/builder.dart`; the 2 December 2026 decode audited that file for `EC 03` only and missed it. Bytes 2, 4-8 and 9 above are from the 5 December 2026 command audit **[asm]**; the rest is from the capture.
+
+`set_zones` is offered on every E0 01 product. Neither app has a smear page on `voiceControlPage` (87, 88, 100, 195); ZENGGE has one only on `voice_control_ii` **[asm]**. The 16-colour limit of `static` matches the app.
 
 **Other writes seen on the Ollny multi-frame page** (issue #155, **[capture]**, not decoded, not implemented): "Finish" sends `E0 30 00 00 00 5E EC 12`, then `E0 31 5E 00 00 00 00 EC 12 ...`, then `E0 1E 00`, which seems to store the pattern as a custom effect and starts a lightning-type animation. `E4 12 00 64 64 00 00` set a red background colour. `E0 0E 01` is sent when leaving the edit page; the lights return to their previous state.
 
@@ -299,7 +311,7 @@ Two other forms exist in the app and are not used by the integration **[asm]** /
 | `E0 02` | `E0 02 <preview> <id> <speed> <bright>`: effect | **[json]**, **[asm]**, **[capture]** |
 | `E0 03` | `E0 03 <preview> <D1 colour or B1 white> <v1> <v2> <v3> <speed> <bright> <extent 1-3>`: candle | **[asm]** `magichome2_send_command/src/candle/builder.dart:6-200`. Not implemented. |
 | `E0 0B` / `E0 0C` | Power-on behaviour: set / query | **[asm]** `electrify_mode/builder.dart`. Not implemented. |
-| `E0 0E 01` | Exit preview | **[asm]** `buildExitPreviewCommand`, `common2.0_E0.dart:805`. An older note called this capture "effect speed". |
+| `E0 0E 01` | Exit preview | **[asm]** `buildExitPreviewCommand`, `common2.0_E0.dart:805`. Dazzle Bright sends it when its LED points page closes (`onSendQuitPreviewCmd`). ZENGGE sends it only from its colour calibration page; its points page never sends it (not verified). An older note called this capture "effect speed". Not sent by the integration. |
 | `E0 10` / `E0 11` / `E0 12` | Device microphone: style and sensitivity / colour list / query | **[asm]**, see [18_sound_reactive_music_mode.md](18_sound_reactive_music_mode.md). Not implemented. |
 | `E0 14` | LED settings save, see below | **[asm]**, **[capture]** |
 | `E0 16` | `E0 16 00 <wiringType>`: channel wiring on non-addressable controllers | **[asm]** `magichome2_send_command/src/common/builder.dart:6`. Not implemented. |
@@ -327,7 +339,8 @@ E0 14 <mode> <icType> <points_hi> <points_lo> <segments> <wiringType>
 
 - **[asm]** `buildLEDSettingsCommand`, `command_protocol_lib/wifi&ble/common2.0_E0.dart:2241`.
 - The LED-count page sends mode `01`, icType `00`, wiringType `00`. This is what the integration sends. **[capture]** issue #83: `E0 14 01 00 00 3C 01 00` for 60 LEDs and 1 segment.
-- The IC-type page sends mode `00` with the IC index and a wiring type (1, or 2 or 3 with the "W both" toggle). The IOTBT812 capture `E0 14 00 <1-4> 01 90 00 01`, once labelled "effect brightness", fits that layout (IC index 1-4, 400 LEDs, wiring 1). That reading is **[inferred]** from the layout.
+- The IC-type page sends mode `00` with the IC index and a wiring type (1, or 2 or 3 with the "W both" toggle): `E0 14 00 <ic> <pH> <pL> <seg> <wiring>`. Both apps have this page **[asm]**. The IOTBT812 capture `E0 14 00 <1-4> 01 90 00 01`, once labelled "effect brightness", fits that layout (IC index 1-4, 400 LEDs, wiring 1). That reading is **[inferred]** from the layout.
+- **`E1 0A 01 <ic> <wiring>`** is the IC-type preview, sent on each IC selection before the `E0 14` save **[asm]** `buildHEXIcTypeCmd`, `symphony_scene/builder.dart:9697` (Dazzle Bright; ZENGGE has the same builder). Whether the last byte is the wiring type (1/2/3) or a `00`/`02` flag is not settled. Not sent by the integration. Products with the `ic_2811FIC` function (83, 86, 87, 88, 91, 94, 97, 100, 119, 121, 124, 170, 173-175, 179, 184, 188, 220, 222, 228) have this page **[json]**.
 - A preview without a save does not persist **[device]** (issue #83).
 - The app's own upper limit for the count was not found. The options form accepts up to 1000.
 - This family has no colour-order byte. The IC index selects the order.

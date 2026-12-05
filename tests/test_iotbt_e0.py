@@ -568,7 +568,12 @@ def test_voice_control_page_products_list_their_e1_24_music(pid):
     )
 
     effects = make_product(pid).effect_list
-    assert effects[-8:] == list(IOTBT_E0_MUSIC_V2_VOICE_CONTROL_EFFECTS.values())
+    expected = [
+        name for eid, name in IOTBT_E0_MUSIC_V2_VOICE_CONTROL_EFFECTS.items()
+        # 195 (p3_no_order) loses Relax and Brisk, as on the app's music page
+        if not (pid == 195 and eid in (0x2406, 0x2407))
+    ]
+    assert effects[-len(expected):] == expected
     assert not set(IOTBT_E0_MUSIC_EFFECTS.values()) & set(effects)
     assert not set(IOTBT_E0_MUSIC_V2_SYMPHONY_EFFECTS.values()) & set(effects)
     assert len(effects) == len(set(effects))
@@ -772,7 +777,7 @@ def test_product_195_hides_the_p3_no_order_engines():
 
 def test_product_195_effect_list():
     effects = make_product(195).effect_list
-    scenes = effects[:-8]
+    scenes = effects[:-6]  # six E1 24 music modes (Relax and Brisk hidden)
     assert len(scenes) == 24
     assert "Christmas" in scenes and "Christmas tree" in scenes and "Shine" in scenes
     assert "Tunnel" not in scenes and "Rainbow Water" not in scenes
@@ -854,15 +859,25 @@ def test_scene_preset_speed_per_product_table():
     assert d.effect_speed == 60
 
 
-def test_music_mode_keeps_the_slider_as_sensitivity():
+def test_music_mode_sensitivity_is_not_the_scene_speed():
+    # EC 03 starts at the app's device-mic default, 50, and the slider shows it.
     d = capture_sends(make_device())
     asyncio.run(d.set_effect("Music: Spectrum"))
     assert bytes.fromhex(d.sent[-1])[6] == 50 and d.effect_speed == 50
+    # E1 24 starts at 100 (what the voice-control pages send when they hold
+    # no value), not at the 80 the scene before it left on the slider.
     d = capture_sends(make_product(100))
     asyncio.run(d.set_effect("Christmas"))
+    assert d.effect_speed == 80
     asyncio.run(d.set_effect("Music: Breathe"))
-    # The slider value in force (80, from the scene) is the sensitivity.
-    assert d.sent[-1].startswith("e12401640100" + "01" + "50")
+    assert d.sent[-1].startswith("e12401640100" + "01" + "64")
+    assert d.effect_speed == 100 and d.mic_sensitivity == 100
+    # The slider now moves the sensitivity, and the scene speed is kept.
+    asyncio.run(d.set_effect_speed(30))
+    assert d.sent[-1].startswith("e12401640100" + "01" + "1e")
+    assert d._effect_speed == 80 and d.mic_sensitivity == 30
+    asyncio.run(d.set_effect("Christmas"))
+    assert bytes.fromhex(d.sent[-1])[8] == 80 and d.effect_speed == 80
 
 
 # --- Warm white on the temp_warm products (88, 134) --------------------------------

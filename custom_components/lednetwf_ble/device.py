@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+import warnings
 from typing import Any, Callable
 
 from bleak import BleakClient
@@ -49,6 +50,9 @@ from .const import (
     IOTBT_PRODUCT_IDS_AMBIGUOUS_IN_0x81,
     IOTBT_SEGMENT_PRODUCT_IDS,
     IOTBT_SEGMENT_WHITE_PRODUCT_IDS,
+    SYMPHONY_A1_PRODUCT_ID,
+    SYMPHONY_A2_A9_PRODUCT_IDS,
+    FILL_LIGHT_PRODUCT_ID,
     IOTBT_DEFAULT_EFFECT_COUNT,
     IOTBT_EFFECT_COUNT_BY_PRODUCT,
     get_iotbt_effects,
@@ -68,6 +72,24 @@ _LOGGER = logging.getLogger(__name__)
 # How long after the last command a state frame is treated as possibly stale.
 # Replies seen on product 0xA3 and 0x1D arrive 100-200 ms after their command.
 STATE_SETTLE_SECONDS = 0.5
+
+
+def _client_mtu(client: Any) -> int | None:
+    """Return the client's ATT MTU, or None if it cannot be read.
+
+    Used only for a debug log line, so this never raises. Bleak's BlueZ
+    backend warns and returns 23 when it has not acquired the MTU, so the
+    Python warning is suppressed here and the value is treated as a hint.
+    """
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            mtu = getattr(client, "mtu_size", None)
+    except Exception:  # noqa: BLE001 - any backend error just means "unknown"
+        return None
+    if isinstance(mtu, int) and not isinstance(mtu, bool) and mtu > 3:
+        return mtu
+    return None
 
 
 class LEDNetWFDevice:
@@ -143,6 +165,9 @@ class LEDNetWFDevice:
         # IOTBT segment family: IC chip type id from EA 81 byte 16 (read only)
         self._ic_type_id: int | None = None
         self._direction: int | None = None  # 0 = forward, 1 = reverse
+        # Music points/segments from the A2-A9 00/01 63 reply (bytes 8/9)
+        self._music_led_count: int | None = None
+        self._music_segments: int | None = None
         self._pending_led_settings_response: asyncio.Event | None = None
 
         # Firmware info (from manufacturer data or service data)
@@ -311,11 +336,14 @@ class LEDNetWFDevice:
     def effect_speed(self) -> int:
         """Return effect speed (0-100).
 
-        While Sound Reactive is running the speed slider stands in for the
-        mic sensitivity, so that is what is returned.
+        While Sound Reactive or an IOTBT music mode is running the speed
+        slider stands in for the mic sensitivity, so that is what is returned.
         """
         if self._effect == "Sound Reactive" and self._mic_sensitivity is not None:
             return self._mic_sensitivity
+        music_default = self._iotbt_music_default_sensitivity(self._effect)
+        if music_default is not None:
+            return self._mic_sensitivity if self._mic_sensitivity else music_default
         return self._effect_speed
 
     @property
@@ -360,6 +388,7 @@ class LEDNetWFDevice:
             self.has_builtin_mic, self.has_candle_mode,
             iotbt_effect_count=self.iotbt_effect_count,
             iotbt_e0_hidden_scenes=self.iotbt_e0_hidden_scenes,
+            iotbt_music=not self.is_iotbt_v3,
         )
 
     @property
@@ -1239,6 +1268,12 @@ class LEDNetWFDevice:
             self._handle_state_frame(bytes(payload))
         elif payload[0] == 0x63:
             self._parse_led_settings_response(payload)
+        elif (len(payload) >= 10 and payload[0] in (0x00, 0x01) and payload[1] == 0x63
+                and self._product_id in SYMPHONY_A2_A9_PRODUCT_IDS):
+            # A2-A9 LED settings reply: [0] 00 (RGB firmware) or 01 (RGBW
+            # firmware), [1] 63, [2..3] points BE, [4..5] segments BE, [6] IC,
+            # [7] order, [8] music points, [9] music segments. Parsed whole.
+            self._parse_led_settings_response(payload)
         elif len(payload) >= 2 and payload[0] == 0x00 and payload[1] == 0x63:
             # LED settings response with leading status byte (0x00 = success)
             # Format: [0x00 status] [0x63 type] [data...]
@@ -1597,6 +1632,20 @@ class LEDNetWFDevice:
             self.has_ic_config, self.effect_type, self.effect_type == EffectType.SIMPLE,
             result["mode_type"]
         )
+        if self._product_id == 0xA1 and len(data) >= 5:
+            # ZENGGE RGBSymphonyDeviceInfo i0() reads 0xA1's mode as 16 bits,
+            # (byte 3 << 8) | byte 4, with 0x0061 for static colour. What a
+            # running effect shows there is uncaptured, so parsing is left as
+            # it is and this line records what a real device sends.
+            _LOGGER.debug(
+                "0xA1 state mode bytes: byte3=0x%02X byte4=0x%02X (u16=0x%04X); "
+                "derived mode_type=0x%02X sub_mode=0x%02X effect_mode=%s "
+                "rgb_mode=%s white_mode=%s; raw=%s",
+                data[3], data[4], (data[3] << 8) | data[4],
+                result["mode_type"], result["sub_mode"],
+                result.get("is_effect_mode"), result.get("is_rgb_mode"),
+                result.get("is_white_mode"), bytes(data).hex(" "),
+            )
 
         # Handle different modes
         if result.get("is_effect_mode"):
@@ -1678,6 +1727,28 @@ class LEDNetWFDevice:
             _LOGGER.debug("Effect mode: effect_id=%s, brightness=%d, speed=%d (value1=%d, r=%d, g=%d)",
                           result["effect_id"], self._brightness, self._effect_speed,
                           result["value1"], result["r"], result["g"])
+
+        elif self._product_id in (0x09, 0x1C) and result["mode_type"] == 0x61:
+            # CCT lamps 9 (Ctrl_Ceiling_CCT) and 28 (TableLamp_CCT), state
+            # protocol wifibleLightStandardV1_1. Byte 11 is brightness 0-100%
+            # and byte 9 the cool share 0-100% (0 = warm), whatever byte 4
+            # holds. ZENGGE StandardCCTDeviceInfo reads them with no mode test
+            # (fields filled in COMM/Protocol/b.java c()); Dazzle Bright
+            # DeviceLampsV2 brightness/cct read them when byte 3 is 0x61.
+            self._effect = None
+            self._rgb = None
+            bright_pct = min(100, result["cw"])
+            cool_pct = min(100, result["ww"])
+            self._brightness = round(bright_pct * 255 / 100)
+            self._color_temp_kelvin = int(
+                MIN_KELVIN + cool_pct * (MAX_KELVIN - MIN_KELVIN) / 100
+            )
+            _LOGGER.debug(
+                "CCT lamp 0x%02X: brightness=%d (byte 11=%d%%), color_temp=%dK "
+                "(byte 9=%d%%)",
+                self._product_id, self._brightness, bright_pct,
+                self._color_temp_kelvin, cool_pct,
+            )
 
         elif result.get("is_white_mode"):
             # White/CCT mode - brightness from value1 (byte 5), scaled 0-100 → 0-255
@@ -1926,10 +1997,29 @@ class LEDNetWFDevice:
         self._notify_callbacks()
 
     def _parse_led_settings_response(self, data: bytes) -> None:
-        """Parse 0x63 LED settings response."""
+        """Parse an LED settings reply (0x63, or 00/01 63 on A2-A9)."""
         # Ring / FillLight (ADDRESSABLE_0x53) devices use a different 0x63 layout.
         if self.effect_type == EffectType.ADDRESSABLE_0x53:
             result = protocol.parse_ring_led_settings_response(data)
+            # The ring write (62 00 cnt) and the options form carry one byte,
+            # so cap a 16-bit count here; otherwise the stored value would sit
+            # above the form maximum and block every options save.
+            if result and result.get("led_count", 0) > 255:
+                _LOGGER.debug("Ring LED count %d above 255, capped", result["led_count"])
+                result["led_count"] = 255
+        elif data[0] != 0x63:
+            # 00/01 63 reply, only routed here for A2-A9
+            result = protocol.parse_led_settings_response_a3(data)
+            if result:
+                self._music_led_count = result["music_led_count"]
+                self._music_segments = result["music_segments"]
+                _LOGGER.debug(
+                    "A2-A9 LED settings reply %s: rgbw_firmware=%s, music=%d/%d",
+                    data.hex(), result["has_rgbw"],
+                    result["music_led_count"], result["music_segments"],
+                )
+        elif self._product_id == SYMPHONY_A1_PRODUCT_ID:
+            result = protocol.parse_led_settings_response_a1(data)
         else:
             result = protocol.parse_led_settings_response(data)
         if not result:
@@ -1974,8 +2064,8 @@ class LEDNetWFDevice:
                 # Fall through to Function Mode for IDs 1-100
                 return SYMPHONY_EFFECTS.get(effect_id)
             elif self.has_bg_color:
-                # 0x56/0x80 devices: Static effects, strip effects, or sound reactive
-                from .const import STATIC_EFFECTS_WITH_BG, STRIP_EFFECTS, SOUND_REACTIVE_EFFECTS
+                # 0x56/0x80 devices: Static effects or strip effects
+                from .const import STATIC_EFFECTS_WITH_BG, STRIP_EFFECTS
                 if effect_id <= 10:
                     return STATIC_EFFECTS_WITH_BG.get(effect_id)
                 elif effect_id <= 99:
@@ -2081,6 +2171,19 @@ class LEDNetWFDevice:
             # Format as 0xNN for debugging
             pkt_hex = ' '.join(f'0x{b:02X}' for b in packet)
             _LOGGER.debug("Sending to %s: %s", self._name, pkt_hex)
+
+            # Writes are never split into smaller packets (the apps split at
+            # min(MTU - 4, 255/512) - 8). Log when one is longer than a single
+            # ATT write can carry, so a long frame that the device ignores
+            # (E1 03 segments, EC 13 zones) shows up in debug logs. Log only.
+            mtu = _client_mtu(client)
+            if mtu is not None and len(packet) > mtu - 3:
+                _LOGGER.debug(
+                    "Write to %s is %d bytes, longer than MTU %d - 3 = %d; "
+                    "sent unsplit (the MTU may be a backend default if the "
+                    "link has not reported one)",
+                    self._name, len(packet), mtu, mtu - 3,
+                )
 
             if not is_query:
                 self._last_command_time = time.monotonic()
@@ -2447,9 +2550,24 @@ class LEDNetWFDevice:
                 # One white channel: the app's warm_value is 8 bytes,
                 # `31 00 00 00 <level> 0F 0F cks` (products 0x06, 0x44, 0x48,
                 # 0x54). The 9-byte form carries a cool byte these do not have.
+                level = max(0, min(255, brightness))
                 packet = self._app_template_packet(
-                    "warm_value", {"value": max(0, min(255, brightness))}, prefix="31"
+                    "warm_value", {"value": level}, prefix="31"
                 )
+                if packet is None:
+                    # One white channel and no warm_value template (0x04,
+                    # 0x20, 0x26). The kelvin split would put the level on a
+                    # cool byte these products lack, so 6500 K turned the
+                    # light off. Send the whole level on the warm byte.
+                    # ZENGGE also puts the level on the warm byte for 0x04
+                    # (8-byte `31 00 00 00 W 00 0F cks`, COMM/Protocol/g0.java);
+                    # the 9-byte form is kept here, as for colour on these
+                    # products.
+                    packet = protocol.build_color_command_0x31(0, 0, 0, level, 0)
+                    _LOGGER.debug(
+                        "Single white channel, no warm_value template: WW=%d, CW=0",
+                        level,
+                    )
             if packet is None:
                 packet = protocol.build_color_command_0x31(0, 0, 0, ww, cw)
         else:
@@ -2554,6 +2672,7 @@ class LEDNetWFDevice:
             self.has_builtin_mic, self.has_candle_mode,
             iotbt_effect_count=self.iotbt_effect_count,
             iotbt_e0_hidden_scenes=self.iotbt_e0_hidden_scenes,
+            iotbt_music=not self.is_iotbt_v3,
         )
         # Old Symphony (0xA1): "Effect n" is the app's effect number 99 + n,
         # n up to 300. Kept apart from effect_id, where values from 0x100 up
@@ -2585,23 +2704,41 @@ class LEDNetWFDevice:
         if self._effect == "Sound Reactive" and self.has_builtin_mic:
             await self.set_sound_reactive(enable=False)
 
-        if speed is None:
-            # E0 01 family: a scene that is being selected starts at the speed
-            # its own preset carries, as it does in the vendor app, not at
-            # whatever the slider was left on. Re-sending the scene that is
-            # already running (same name) keeps the slider's speed, and so does
-            # any call that passes a speed (the Effect Speed entity, a
-            # brightness change). Music modes are not scenes: the slider is the
-            # mic sensitivity there and is left alone.
+        # IOTBT music modes (E1 05, EC 03, E1 24): the value sent in the speed
+        # argument is the mic sensitivity, which both apps keep apart from the
+        # effect speed. It comes from, and is stored in, _mic_sensitivity, so a
+        # scene's speed does not become the sensitivity and back again.
+        music_default_sensitivity = protocol.iotbt_music_default_sensitivity(
+            eff_type, effect_id
+        )
+
+        if speed is None and music_default_sensitivity is not None:
+            speed = (
+                self._mic_sensitivity
+                if self._mic_sensitivity
+                else music_default_sensitivity
+            )
+        elif speed is None:
+            # E0 01 and segment families: a scene that is being selected starts
+            # at the speed its own preset carries, as it does in the vendor app,
+            # not at whatever the slider was left on. Re-sending the scene that
+            # is already running (same name) keeps the slider's speed, and so
+            # does any call that passes a speed (the Effect Speed entity, a
+            # brightness change).
             preset_speed = None
             if eff_type == EffectType.IOTBT_E0 and effect_name != self._effect:
                 preset_speed = protocol.iotbt_e0_scene_speed(
                     effect_id, self._advertised_product_id
                 )
+            elif eff_type == EffectType.IOTBT_SEGMENT and effect_name != self._effect:
+                preset_speed = protocol.iotbt_segment_scene_speed(effect_id)
             if preset_speed is not None:
                 speed = max(1, min(100, preset_speed))
             else:
-                speed = self._effect_speed if self._effect_speed > 0 else 50
+                # The stored speed, including 0: the slowest setting is a
+                # real choice and must survive re-selecting the effect or a
+                # scene apply. The builders clamp to each command's range.
+                speed = self._effect_speed
 
         if brightness is None:
             brightness = self._brightness
@@ -2682,22 +2819,54 @@ class LEDNetWFDevice:
 
         if await self._send_command(packet):
             self._effect = effect_name
-            self._effect_speed = speed
+            if music_default_sensitivity is not None:
+                # The music builders send at least 1, so store what was sent;
+                # a stored 0 would read as "unset" and fall back to the default.
+                self._mic_sensitivity = max(1, min(100, speed))
+            else:
+                self._effect_speed = speed
             self._brightness = brightness
             self._notify_callbacks()
             return True
         return False
 
+    def _iotbt_music_default_sensitivity(self, effect_name: str | None) -> int | None:
+        """Default mic sensitivity if effect_name is an IOTBT music mode, else None.
+
+        Only the IOTBT families (E1 05, EC 03, E1 24) answer anything but None.
+        """
+        eff_type = self.effect_type
+        if not effect_name or eff_type not in (
+            EffectType.IOTBT, EffectType.IOTBT_SEGMENT, EffectType.IOTBT_E0
+        ):
+            return None
+        effect_id = get_effect_id(
+            effect_name, eff_type, self.has_bg_color, self.has_ic_config,
+            self.has_builtin_mic, self.has_candle_mode,
+            iotbt_effect_count=self.iotbt_effect_count,
+            iotbt_e0_hidden_scenes=self.iotbt_e0_hidden_scenes,
+        )
+        if effect_id is None:
+            return None
+        return protocol.iotbt_music_default_sensitivity(eff_type, effect_id)
+
     async def set_effect_speed(self, speed: int) -> bool:
         """Set effect speed (0-100).
 
-        If an effect is active, re-sends the effect with new speed.
+        If an effect is active, re-sends the effect with new speed. While
+        Sound Reactive or an IOTBT music mode runs, the value is the mic
+        sensitivity instead and the stored effect speed is left alone.
         """
         speed = max(0, min(100, speed))
 
         if self._effect == "Sound Reactive" and self.has_builtin_mic:
             # The slider is the mic sensitivity in this mode; the stored
             # effect speed is kept for the next real effect.
+            return await self.set_effect(self._effect, speed)
+
+        if self._iotbt_music_default_sensitivity(self._effect) is not None:
+            # Same for the IOTBT music modes: set_effect stores the value as
+            # the mic sensitivity.
             return await self.set_effect(self._effect, speed)
 
         self._effect_speed = speed
@@ -2817,6 +2986,9 @@ class LEDNetWFDevice:
         if app_device is not None and "get_symp_config" in app_device.hex_cmd_forms:
             # Old Symphony (0xA1): the app's query is `63 12 23 36`, no checksum
             packet = protocol.build_led_settings_query_a1()
+        elif self._product_id == FILL_LIGHT_PRODUCT_ID:
+            # FillLight (0x1D): ZENGGE sends the 4-byte form 63 12 21 96
+            packet = protocol.build_fill_light_led_settings_query()
         else:
             packet = protocol.build_led_settings_query()
         return await self._send_command(packet)
@@ -2902,6 +3074,20 @@ class LEDNetWFDevice:
             packet = protocol.build_ring_led_settings_command(
                 led_count, led_type, color_order
             )
+        elif self.has_ic_config and self._product_id in SYMPHONY_A2_A9_PRODUCT_IDS:
+            # A2-A9: the app writes music points/segments = points/segments when
+            # they fit its limits, and otherwise keeps the device's own music
+            # layout (reply bytes 8/9). Never read back: ask the device first.
+            music = self._symphony_music_layout(led_count, segments)
+            if music is None:
+                await self.query_led_settings_and_wait(timeout=3.0)
+                music = self._symphony_music_layout(led_count, segments)
+            if music is None:
+                # The app's own fallback when the device reports no layout
+                music = (30, 10)
+            packet = protocol.build_led_settings_command_a3(
+                led_count, segments, led_type, color_order, music[0], music[1]
+            )
         elif self.has_ic_config:
             # A3+ format with segment support
             packet = protocol.build_led_settings_command_a3(
@@ -2918,6 +3104,23 @@ class LEDNetWFDevice:
             self._segments = segments
             return True
         return False
+
+    def _symphony_music_layout(
+        self, led_count: int, segments: int
+    ) -> tuple[int, int] | None:
+        """Return the music (points, segments) to write with an A2-A9 0x62.
+
+        Source: ZENGGE SymphonySettingForA3.java:190-203 V0() and
+        NewSymphonyActivity.java:255-266 N0(): music = points/segments when
+        points <= 150, segments <= 64 and points * segments <= 960, otherwise
+        the device's music layout from the last reply. None when that is not
+        known (never read, or the device reported 0).
+        """
+        if led_count <= 150 and segments <= 64 and led_count * segments <= 960:
+            return led_count, segments
+        if self._music_led_count and self._music_segments:
+            return self._music_led_count, self._music_segments
+        return None
 
     async def set_color_order(self, color_order: int) -> bool:
         """Set color order for SIMPLE devices (0x33, etc.).
@@ -3028,10 +3231,11 @@ class LEDNetWFDevice:
     ) -> bool:
         """Set candle flicker effect mode (0x39 command).
 
-        Used by devices 0x54 and 0x5B which support a special candle effect.
+        Used by the has_candle_mode products (0x08, 0x3C, 0x54, 0x5B). The
+        issue #24 capture behind the command is from a product 0x08 device.
 
         Args:
-            speed: Flicker speed 0-100 (or None to use current/default)
+            speed: Flicker speed 0-100 (or None to use the stored speed)
             brightness: Brightness 0-255 (or None to use current)
 
         Returns:
@@ -3041,9 +3245,10 @@ class LEDNetWFDevice:
             _LOGGER.warning("Device %s does not support candle mode", self._name)
             return False
 
-        # Use current or default speed
+        # Use the stored speed, including 0 (the slowest setting, which
+        # build_candle_command sends as the inverted byte 0x1F)
         if speed is None:
-            speed = self._effect_speed if self._effect_speed > 0 else 50
+            speed = self._effect_speed
 
         # Use current or default brightness
         if brightness is None:
@@ -3259,6 +3464,24 @@ class LEDNetWFDevice:
 
         changed = False
 
+        # IOTBT device advertising Format B manufacturer data and no service
+        # data: the product ID comes from manufacturer bytes 8-9 instead. Set
+        # only for IOTBT names (parse_manufacturer_data reports it only there).
+        # Service data, when seen, sets the same field above.
+        mf_pid = result.get("advertised_product_id")
+        if self.is_iotbt and mf_pid is not None and mf_pid != self._advertised_product_id:
+            self._advertised_product_id = mf_pid
+            _LOGGER.info(
+                "[%s] Advertised product ID: 0x%02X (%d), from manufacturer "
+                "data (no service data). Capabilities still resolved as "
+                "product 0x00 for IOTBT devices.",
+                self._name, mf_pid, mf_pid,
+            )
+            # Same rule as the service-data path: a listed segment product is
+            # segment. _is_iotbt_segment also drives effect_type.
+            if mf_pid in IOTBT_SEGMENT_PRODUCT_IDS and not self._is_iotbt_segment:
+                self._is_iotbt_segment = True
+
         # Power state
         if result.get("power_state") is not None:
             if self._is_on != result["power_state"]:
@@ -3379,9 +3602,18 @@ class LEDNetWFDevice:
                                   effect_id, self.effect_type.name)
 
             if effect_speed is not None:
-                # Use product_id-based conversion for proper value scaling
-                # This handles inverted speed for 0x54/0x55/0x62/0x5B devices
-                new_speed = convert_speed_from_adv(effect_speed, self._product_id)
+                # SIMPLE products echo the byte the effect command sent, so
+                # decode with the same scale as the send path and the 0x81
+                # reply: the inverted 1-31 byte unless the firmware takes
+                # scene_data_v3 (E0 02, 0-100). convert_speed_from_adv() only
+                # inverts for INVERTED_SPEED_PRODUCT_IDS, which read 80% on a
+                # 0x06 at LED v2 (byte 0x07) back as 7%.
+                if self.simple_effect_speed_inverted:
+                    new_speed = convert_speed_from_inverted_31(effect_speed)
+                else:
+                    # Everything else: product_id-based scaling (inverted for
+                    # INVERTED_SPEED_PRODUCT_IDS, otherwise 0-100)
+                    new_speed = convert_speed_from_adv(effect_speed, self._product_id)
                 if self._effect_speed != new_speed:
                     self._effect_speed = new_speed
                     changed = True
@@ -3587,11 +3819,15 @@ class LEDNetWFDevice:
                     detected["has_cw"] = True
                     _LOGGER.debug("CW capability detected")
 
-            # Step 5: Restore original state
+            # Step 5: Restore original state, with the same 0x31 family the
+            # tests above used (the white case already does). The device
+            # answered those 0x31 frames, so it is known to take them, which is
+            # not true of 3B A1. 0x31 also puts back the exact channel levels
+            # read from the state reply, where 3B A1 at V=100 would not.
             _LOGGER.debug("Restoring original state...")
             if detected["has_rgb"] and (original_r or original_g or original_b):
-                restore_cmd = protocol.build_color_command_0x3B(
-                    original_r, original_g, original_b, 100
+                restore_cmd = protocol.build_color_command_0x31(
+                    original_r, original_g, original_b, original_ww, original_cw
                 )
                 await self._send_command(restore_cmd)
             elif detected["has_ww"] or detected["has_cw"]:

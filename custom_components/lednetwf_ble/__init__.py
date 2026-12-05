@@ -32,6 +32,7 @@ from .const import (
     RingLedType,
     ColorOrder,
     EffectType,
+    SYMPHONY_A1_PRODUCT_ID,
     get_device_capabilities,
 )
 from .device import LEDNetWFDevice
@@ -309,6 +310,10 @@ async def async_options_updated(hass: HomeAssistant, entry: ConfigEntry) -> None
                 _LOGGER.warning("Failed to apply ring LED settings to device")
         else:
             _LOGGER.debug("Ring LED settings unchanged, no update needed")
+    elif caps.get("has_ic_config") and product_id == SYMPHONY_A1_PRODUCT_ID:
+        # 0xA1 needs a 13-byte 0x62 with IC timing that is not implemented; the
+        # options form does not offer LED settings for it, so write nothing.
+        _LOGGER.debug("LED settings are not written to product 0xA1")
     elif caps.get("has_ic_config"):
         new_led_count = entry.options.get(CONF_LED_COUNT, DEFAULT_LED_COUNT)
         new_segments = entry.options.get(CONF_SEGMENTS, DEFAULT_SEGMENTS)
@@ -348,3 +353,28 @@ async def async_options_updated(hass: HomeAssistant, entry: ConfigEntry) -> None
                 _LOGGER.warning("Failed to apply LED settings to device")
         else:
             _LOGGER.debug("LED settings unchanged, no update needed")
+    elif caps.get("has_color_order"):
+        # SIMPLE devices with a colour order option (0x33): 62 00 <order> 0F.
+        # Only write when the saved order differs from the one the device
+        # reports (state byte 4, high nibble), so an unrelated options save
+        # writes nothing.
+        if CONF_COLOR_ORDER not in entry.options:
+            return
+        new_color_order = entry.options[CONF_COLOR_ORDER]
+        if device.color_order is None:
+            try:
+                await device.query_state_and_wait(timeout=3.0)
+            except Exception:  # noqa: BLE001 - an options save must not fail on a BLE read
+                _LOGGER.debug("Could not read the colour order of %s", device.name)
+        if device.color_order is None:
+            _LOGGER.warning(
+                "Colour order of %s could not be read (the light may be running an "
+                "effect), so the new order was not sent. Set a static colour and "
+                "save the options again.", device.name,
+            )
+        elif device.color_order != new_color_order:
+            _LOGGER.info("Colour order changed, applying: order=%d", new_color_order)
+            if not await device.set_color_order(new_color_order):
+                _LOGGER.warning("Failed to apply colour order to device")
+        else:
+            _LOGGER.debug("Colour order unchanged, no update needed")
