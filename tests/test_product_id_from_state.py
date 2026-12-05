@@ -39,7 +39,7 @@ def test_ea81_fills_product_id_and_routes_segment_family():
     assert d.is_iotbt_segment
     # The same frame is then read with the segment layout
     assert d.led_count == 60
-    assert d.segments == 5
+    assert d.segments == 1  # byte 23; byte 16 (0x05) is the IC type id
 
 
 def test_ea81_fills_product_id_and_routes_e0_family():

@@ -103,9 +103,39 @@ def test_parse_rejects_short_or_foreign_frames():
 # ----- LEDNetWFDevice._parse_device_state2_response -----
 
 def test_led_config_still_parsed(lamp):
+    # Byte 16 (0x05) is the IC type id, byte 23 (0x01) the segment count.
     lamp._parse_device_state2_response(WHITE_100)
-    assert lamp._segments == 5
+    assert lamp._segments == 1
     assert lamp._led_count == 60
+    assert lamp._ic_type_id == 5
+
+
+def test_segment_count_from_byte_23(lamp):
+    # Issue #160: IC type id 52 at byte 16, app shows 1 segment of 60 LEDs.
+    data = bytearray(WHITE_100)
+    data[16] = 0x34
+    lamp._parse_device_state2_response(bytes(data))
+    assert lamp._segments == 1
+    assert lamp._ic_type_id == 52
+    data[23] = 0x03
+    lamp._parse_device_state2_response(bytes(data))
+    assert lamp._segments == 3
+
+
+def test_short_frame_defaults_to_one_segment(lamp):
+    # The app uses 1 segment when the frame has no byte 23.
+    lamp._parse_device_state2_response(WHITE_100[:23])
+    assert lamp._segments == 1
+    assert lamp._led_count == 60
+
+
+def test_issue_83_curtain_frame():
+    # Product 173 (IOTBT6BA) capture: IC id 1, 57 LEDs, 1 segment.
+    device = make_device(ADV_IOTBTC68, "IOTBT6BA")
+    data = bytes.fromhex("EA810100AD0A24256E31F00EDF380000010039FFFFFFFF01000001")
+    device._parse_device_state2_response(data)
+    assert device._segments == 1
+    assert device._led_count == 57
 
 
 @pytest.mark.parametrize(

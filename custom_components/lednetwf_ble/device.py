@@ -140,6 +140,8 @@ class LEDNetWFDevice:
         self._led_type: int | None = None
         self._color_order: int | None = None
         self._segments: int | None = None
+        # IOTBT segment family: IC chip type id from EA 81 byte 16 (read only)
+        self._ic_type_id: int | None = None
         self._direction: int | None = None  # 0 = forward, 1 = reverse
         self._pending_led_settings_response: asyncio.Event | None = None
 
@@ -1396,17 +1398,26 @@ class LEDNetWFDevice:
 
         self._is_on = is_on
 
-        # Segment IOTBT devices report their LED configuration in this response:
-        #   payload[16]    = segment count
+        # Segment IOTBT devices report their LED configuration in this response.
+        # Layout from the app's SymphonyDeviceInfo.formData (Dazzle Bright,
+        # magichome2_control_page/src/bean/symphony_device_info.dart:1673-1924),
+        # the parser behind the app's "Number of lights setting" page:
+        #   payload[16]    = IC chip type id (not the segment count)
         #   payload[17:19] = LEDs per segment (big-endian)
-        # Source: issue #83 (samoswall) capture, verified by the 57->60 change.
-        # Gated on segment: on Telink IOTBT these bytes mean something else.
+        #   payload[23]    = segment count; the app uses 1 when the frame is
+        #                    23 bytes or shorter
+        #   payload[26]    = wiring type
+        # Byte 16 used to be read as the segment count (issue #83, where the IC
+        # id happened to be 1). Product 170 lamps report IC ids 5 and 52 there
+        # (issues #114 and #160) while the app shows 1 segment.
+        # Only on segment devices: on Telink IOTBT these bytes mean something else.
         if self.is_iotbt_segment and len(data) >= 19:
-            self._segments = data[16] & 0xFF
+            self._ic_type_id = data[16] & 0xFF
             self._led_count = (data[17] << 8) | data[18]
+            self._segments = (data[23] & 0xFF) if len(data) > 23 else 1
             _LOGGER.debug(
-                "DeviceState2 LED config: segments=%d, leds_per_segment=%d",
-                self._segments, self._led_count,
+                "DeviceState2 LED config: segments=%d, leds_per_segment=%d, ic_type_id=%d",
+                self._segments, self._led_count, self._ic_type_id,
             )
 
         # Segment IOTBT devices also report their output mode, effect speed and

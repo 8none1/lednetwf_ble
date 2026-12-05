@@ -4,6 +4,21 @@ This document tracks significant findings and corrections made during the revers
 
 ## Documentation Errors Found and Fixed
 
+### Segment count is `EA 81` byte 23, not byte 16 (byte 16 is the IC type)
+
+**Date**: 5 December 2026 (branch `fix/iotbt-segment-count-byte23`, issue #160)
+
+Source: Dazzle Bright `SymphonyDeviceInfo.formData` (`magichome2_control_page/src/bean/symphony_device_info.dart:1673-1924`),
+the parser behind the app's "Number of lights setting" page, which re-queries `EA 81` each time it opens.
+
+- Layout [asm]: 16 `icType`, 17-18 `icNumber` (LEDs per segment, BE), 19-22 u32 bitmask, 23 `steps` (segment count,
+  default 1 when the frame is 23 bytes or shorter), 24 order/flash version, 25 connect option, 26 `wiringType`.
+- HA read byte 16 as the segment count from the #83 capture (product 173), where the IC id happened to be 1. Product 170
+  reports 5 (#114, shown in HA as `segments: 5` and not questioned) and 52 (#160). Byte 23 is 1 in all three captures.
+- `C_state_parsing.md` 3.2 looked at a different parser (home_data_provide) that discards byte 16; it did flag HA's
+  reading as resting on one capture.
+- Side effect before the fix: changing only the LED count in HA committed `E0 14` with the bad segment value.
+
 ### `static` zones and white on 134 move to `EC 13` fixed; Spectrum hidden on 134; turn-on race
 
 **Date**: 3 December 2026 (branch `feat/beta38-ec13-fixed`, for 2.0.1-beta38)
