@@ -4000,7 +4000,8 @@ def parse_iotbt_segment_state2(data: bytes) -> dict | None:
                 0xE1 0x03 and 0xE1 0x01 commands use (0xE4 = hue bit 0 + sat 100)
         [13]    colour value 0-100
         [15]    white-mode brightness 0-100
-        [16]    segment count, [17:19] LEDs per segment (parsed by the caller)
+        [16]    IC type id, [17:19] LEDs per segment, [23] segment count
+                (parsed by the caller)
 
     The colour fields ([11:14]) lag by one command: after an 0xE1 0x03 the frame
     still carries the colour from the command before it. [7], [8], [9] and [15]

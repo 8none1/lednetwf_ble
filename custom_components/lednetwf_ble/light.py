@@ -244,6 +244,9 @@ class LEDNetWFLight(LightEntity):
             attrs["segments"] = self._device.segments
         if self._device.total_leds:
             attrs["total_leds"] = self._device.total_leds
+        # IOTBT segment family: IC chip type id from the state frame (diagnostic)
+        if getattr(self._device, "_ic_type_id", None) is not None:
+            attrs["ic_type_id"] = self._device._ic_type_id
 
         # Capabilities (useful for debugging)
         attrs["has_rgb"] = self._device.has_rgb

@@ -332,7 +332,7 @@ E0 14 <mode> <icType> <points_hi> <points_lo> <segments> <wiringType>
 - The app's own upper limit for the count was not found. The options form accepts up to 1000.
 - This family has no colour-order byte. The IC index selects the order.
 
-The device reports the values in its `EA 81` state: byte 16 is the segment count **[capture]** (the app does not read that byte), bytes 17-18 are the LED count **[asm]** + **[capture]**.
+The device reports the values in its `EA 81` state: byte 16 is the IC chip type id, bytes 17-18 are the LED count, byte 23 is the segment count (1 when the frame is 23 bytes or shorter), byte 26 is the wiring type **[asm]** (`SymphonyDeviceInfo.formData`, Dazzle Bright `magichome2_control_page/src/bean/symphony_device_info.dart:1673-1924`). Byte 16 was read as the segment count until issue #160: on the #83 capture the IC id happened to be 1, while product 170 lamps report 5 and 52.
 
 ## Open items
 
