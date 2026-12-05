@@ -1993,13 +1993,17 @@ def build_effect_command_0x53(effect_id: int, speed: int = 50, brightness: int =
 
     Format: [0x38, effect_id, speed, brightness] - NO checksum!
     - effect_id: 1-113 (or 0xFF for cycle all)
-    - speed: 0-100 (direct, no conversion - matches old working code)
+    - speed: 1-100 (direct, no conversion). The vendor app's FillLight preset
+      command maps its slider onto 1-100 (ZENGGE
+      flutter_control_pages/command/comman_for_fill_light.dart,
+      countValueFromRangeMin(.., 1, 100) at 0x1b3735c), so 0 is never sent
     - brightness: 0-100 (percentage)
 
-    Product IDs using this format: 0, 29 (FillLight), 83 (per protocol docs)
+    Product IDs using this format: 29 (FillLight) and 83 (ADDRESSABLE_0x53 in
+    PRODUCT_CAPABILITIES). Product 0 does not use it.
     """
-    # Speed and brightness both 0-100, sent directly (no conversion)
-    speed = max(0, min(100, speed))
+    # Speed 1-100 and brightness 0-100, sent directly (no conversion)
+    speed = max(1, min(100, speed))
     brightness = max(0, min(100, brightness))
 
     raw_cmd = bytearray([
@@ -2130,10 +2134,11 @@ def build_effect_command_0x42(effect_id: int, speed: int = 50, brightness: int =
 
     Args:
         effect_id: Effect ID (1-100 for Symphony, 1-99 or 255 for strips)
-        speed: Effect speed (0-100)
+        speed: Effect speed 1-100, not inverted. ble_devices.json declares
+            symp_scene_v2 speed min=1 max=100, so 0 is sent as 1.
         brightness: Effect brightness (0-100)
     """
-    speed = max(0, min(100, speed))
+    speed = max(1, min(100, speed))
     brightness = max(1, min(100, brightness))
 
     raw_cmd = bytearray([

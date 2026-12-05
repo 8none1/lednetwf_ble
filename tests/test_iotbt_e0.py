@@ -568,7 +568,12 @@ def test_voice_control_page_products_list_their_e1_24_music(pid):
     )
 
     effects = make_product(pid).effect_list
-    assert effects[-8:] == list(IOTBT_E0_MUSIC_V2_VOICE_CONTROL_EFFECTS.values())
+    expected = [
+        name for eid, name in IOTBT_E0_MUSIC_V2_VOICE_CONTROL_EFFECTS.items()
+        # 195 (p3_no_order) loses Relax and Brisk, as on the app's music page
+        if not (pid == 195 and eid in (0x2406, 0x2407))
+    ]
+    assert effects[-len(expected):] == expected
     assert not set(IOTBT_E0_MUSIC_EFFECTS.values()) & set(effects)
     assert not set(IOTBT_E0_MUSIC_V2_SYMPHONY_EFFECTS.values()) & set(effects)
     assert len(effects) == len(set(effects))
@@ -772,7 +777,7 @@ def test_product_195_hides_the_p3_no_order_engines():
 
 def test_product_195_effect_list():
     effects = make_product(195).effect_list
-    scenes = effects[:-8]
+    scenes = effects[:-6]  # six E1 24 music modes (Relax and Brisk hidden)
     assert len(scenes) == 24
     assert "Christmas" in scenes and "Christmas tree" in scenes and "Shine" in scenes
     assert "Tunnel" not in scenes and "Rainbow Water" not in scenes
