@@ -366,6 +366,7 @@ class LEDNetWFDevice:
             self.has_builtin_mic, self.has_candle_mode,
             iotbt_effect_count=self.iotbt_effect_count,
             iotbt_e0_hidden_scenes=self.iotbt_e0_hidden_scenes,
+            iotbt_music=not self.is_iotbt_v3,
         )
 
     @property
@@ -1999,8 +2000,8 @@ class LEDNetWFDevice:
                 # Fall through to Function Mode for IDs 1-100
                 return SYMPHONY_EFFECTS.get(effect_id)
             elif self.has_bg_color:
-                # 0x56/0x80 devices: Static effects, strip effects, or sound reactive
-                from .const import STATIC_EFFECTS_WITH_BG, STRIP_EFFECTS, SOUND_REACTIVE_EFFECTS
+                # 0x56/0x80 devices: Static effects or strip effects
+                from .const import STATIC_EFFECTS_WITH_BG, STRIP_EFFECTS
                 if effect_id <= 10:
                     return STATIC_EFFECTS_WITH_BG.get(effect_id)
                 elif effect_id <= 99:
@@ -2579,6 +2580,7 @@ class LEDNetWFDevice:
             self.has_builtin_mic, self.has_candle_mode,
             iotbt_effect_count=self.iotbt_effect_count,
             iotbt_e0_hidden_scenes=self.iotbt_e0_hidden_scenes,
+            iotbt_music=not self.is_iotbt_v3,
         )
         # Old Symphony (0xA1): "Effect n" is the app's effect number 99 + n,
         # n up to 300. Kept apart from effect_id, where values from 0x100 up
@@ -2626,7 +2628,10 @@ class LEDNetWFDevice:
             if preset_speed is not None:
                 speed = max(1, min(100, preset_speed))
             else:
-                speed = self._effect_speed if self._effect_speed > 0 else 50
+                # The stored speed, including 0: the slowest setting is a
+                # real choice and must survive re-selecting the effect or a
+                # scene apply. The builders clamp to each command's range.
+                speed = self._effect_speed
 
         if brightness is None:
             brightness = self._brightness
@@ -3087,10 +3092,11 @@ class LEDNetWFDevice:
     ) -> bool:
         """Set candle flicker effect mode (0x39 command).
 
-        Used by devices 0x54 and 0x5B which support a special candle effect.
+        Used by the has_candle_mode products (0x08, 0x3C, 0x54, 0x5B). The
+        issue #24 capture behind the command is from a product 0x08 device.
 
         Args:
-            speed: Flicker speed 0-100 (or None to use current/default)
+            speed: Flicker speed 0-100 (or None to use the stored speed)
             brightness: Brightness 0-255 (or None to use current)
 
         Returns:
@@ -3100,9 +3106,10 @@ class LEDNetWFDevice:
             _LOGGER.warning("Device %s does not support candle mode", self._name)
             return False
 
-        # Use current or default speed
+        # Use the stored speed, including 0 (the slowest setting, which
+        # build_candle_command sends as the inverted byte 0x1F)
         if speed is None:
-            speed = self._effect_speed if self._effect_speed > 0 else 50
+            speed = self._effect_speed
 
         # Use current or default brightness
         if brightness is None:
@@ -3438,9 +3445,18 @@ class LEDNetWFDevice:
                                   effect_id, self.effect_type.name)
 
             if effect_speed is not None:
-                # Use product_id-based conversion for proper value scaling
-                # This handles inverted speed for 0x54/0x55/0x62/0x5B devices
-                new_speed = convert_speed_from_adv(effect_speed, self._product_id)
+                # SIMPLE products echo the byte the effect command sent, so
+                # decode with the same scale as the send path and the 0x81
+                # reply: the inverted 1-31 byte unless the firmware takes
+                # scene_data_v3 (E0 02, 0-100). convert_speed_from_adv() only
+                # inverts for INVERTED_SPEED_PRODUCT_IDS, which read 80% on a
+                # 0x06 at LED v2 (byte 0x07) back as 7%.
+                if self.simple_effect_speed_inverted:
+                    new_speed = convert_speed_from_inverted_31(effect_speed)
+                else:
+                    # Everything else: product_id-based scaling (inverted for
+                    # INVERTED_SPEED_PRODUCT_IDS, otherwise 0-100)
+                    new_speed = convert_speed_from_adv(effect_speed, self._product_id)
                 if self._effect_speed != new_speed:
                     self._effect_speed = new_speed
                     changed = True

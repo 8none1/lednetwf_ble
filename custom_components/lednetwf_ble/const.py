@@ -231,10 +231,19 @@ IOTBT_E0_PAINT_ZONES: Final = 16
 # does on that string.
 IOTBT_E0_PAINT_WHITE_PRODUCT_IDS: Final = frozenset({134})
 
-# EC 03 music modes a product accepts but shows nothing for, so they are hidden.
-# Product 134: Spectrum (9) gives a state reply but no light (issue #155); modes
-# 7 and 8 work there although the Ollny app offers only 1-6.
-IOTBT_E0_HIDDEN_MUSIC_BY_PRODUCT: Final = {134: frozenset({0x900})}
+# Music modes hidden per product.
+# Product 134: EC 03 Spectrum (9) gives a state reply but no light (issue #155);
+# modes 7 and 8 work there although the Ollny app offers only 1-6.
+# Product 195 ("p3_no_order"): the music page drops the E1 24 entries whose
+# performMode is in SymphonyControl.removeTypeList, as the scene page does
+# (IOTBT_E0_UNSUPPORTED_FX_BY_PRODUCT above):
+# voice_control_music_biz_component/effect.dart:6184-6232 calls isP3NoOrder()
+# then removeTypeModel() on musicDefaultList, in both Dazzle Bright and ZENGGE.
+# That removes Relax (performMode 28) and Brisk (30). Not confirmed on hardware.
+IOTBT_E0_HIDDEN_MUSIC_BY_PRODUCT: Final = {
+    134: frozenset({0x900}),
+    195: frozenset({0x2406, 0x2407}),
+}
 
 # Scenes of the default E1 21 table that drive the warm-white channel alone
 # (protocol.IOTBT_E0_SCENES 119-127, from an Ollny app capture on product 134).
@@ -508,11 +517,6 @@ STATIC_EFFECTS_WITH_BG: Final = {
 # Regular effects for 0x56/0x80 devices (0x42 command) - IDs 1-99
 STRIP_EFFECTS: Final = {
     i: f"Effect {i}" for i in range(1, 100)
-}
-
-# Sound reactive effects for 0x56/0x80 devices (0x73 command)
-SOUND_REACTIVE_EFFECTS: Final = {
-    i: f"Sound Reactive {i}" for i in range(1, 16)
 }
 
 # Symphony Function Mode effects (0x42 command) - IDs 1-100
@@ -1171,7 +1175,8 @@ SYMP_SCENE_EFFECT_COUNT: Final = 300
 # Product IDs with special speed encoding (inverted 0x01-0x1F scale)
 # Source: model_0x54.py, protocol_docs/07a_effect_commands_by_device.md
 # These devices use inverted speed where 0x01=fastest, 0x1F=slowest
-# Note: Symphony devices (0xA1-0xA9) do NOT use inverted speed - they use 1=slow, 31=fast
+# Note: Symphony devices (0xA1-0xAD) do NOT use inverted speed: the 0x42
+# command (and 0xA1's 0x61) carries speed 1-100 (symp_scene_v2 / symp_scene)
 INVERTED_SPEED_PRODUCT_IDS: Final = {
     0x54, 0x55, 0x62, 0x5B,  # Strip controllers
     # Ctrl_Mini_RGB_Mic. ble_devices.json declares scene_data_v2 with
@@ -1401,6 +1406,7 @@ def get_effect_list(
     has_candle_mode: bool = False,
     iotbt_effect_count: int = IOTBT_DEFAULT_EFFECT_COUNT,
     iotbt_e0_hidden_scenes: frozenset[int] = frozenset(),
+    iotbt_music: bool = True,
 ) -> list[str]:
     """Get list of effect names for the given effect type.
 
@@ -1414,6 +1420,11 @@ def get_effect_list(
             (see IOTBT_EFFECT_COUNT_BY_PRODUCT)
         iotbt_e0_hidden_scenes: E1 21 scene and EC 03 / E1 24 music IDs to
             leave out for this product (see protocol.iotbt_e0_hidden_scenes)
+        iotbt_music: IOTBT (Telink) only. If False, leave out the E1 05
+            "Music N" effects. False for v3 devices (product 62 or the 'v3'
+            override): their database row has no symphonyE1, music_data_hc3
+            or microphone_V2, and the app sends E1 05 only from the symphony
+            music pages.
 
     Returns:
         List of effect names
@@ -1430,10 +1441,11 @@ def get_effect_list(
             effects = list(SYMPHONY_SETTLED_EFFECTS.values())
             effects.extend(list(SYMPHONY_EFFECTS.values()))
         elif has_bg_color:
-            # 0x56/0x80 devices: Static effects + Regular effects + Sound reactive
+            # 0x56/0x80 devices: Static effects + Regular effects. There are
+            # no "Sound Reactive N" entries: no app has a 0x73 form for these
+            # products, and the 15 that were listed sent nothing.
             effects = list(STATIC_EFFECTS_WITH_BG.values())
             effects.extend(list(STRIP_EFFECTS.values()))
-            effects.extend(list(SOUND_REACTIVE_EFFECTS.values()))
             effects.append("Cycle Modes")
         else:
             # Fallback for unknown Symphony-type devices: numbered effects
@@ -1444,9 +1456,10 @@ def get_effect_list(
     elif effect_type == EffectType.IOTBT:
         # IOTBT devices have 12 effects via 0xE0 0x02 command (more on some
         # products, see IOTBT_EFFECT_COUNT_BY_PRODUCT)
-        # Plus 8 music reactive effects via 0xE1 0x05 command
+        # Plus the music reactive effects via 0xE1 0x05 command, except on v3
         effects = list(get_iotbt_effects(iotbt_effect_count).values())
-        effects.extend(list(IOTBT_MUSIC_EFFECTS.values()))
+        if iotbt_music:
+            effects.extend(list(IOTBT_MUSIC_EFFECTS.values()))
     elif effect_type == EffectType.IOTBT_E0:
         effects = [
             name for eid, name in IOTBT_E0_EFFECTS.items()
@@ -1503,6 +1516,7 @@ def get_effect_id(
     has_candle_mode: bool = False,
     iotbt_effect_count: int = IOTBT_DEFAULT_EFFECT_COUNT,
     iotbt_e0_hidden_scenes: frozenset[int] = frozenset(),
+    iotbt_music: bool = True,
 ) -> int | None:
     """Get effect ID from name.
 
@@ -1517,6 +1531,11 @@ def get_effect_id(
             (see IOTBT_EFFECT_COUNT_BY_PRODUCT)
         iotbt_e0_hidden_scenes: E1 21 scene and EC 03 / E1 24 music IDs to
             leave out for this product (see protocol.iotbt_e0_hidden_scenes)
+        iotbt_music: IOTBT (Telink) only. If False, leave out the E1 05
+            "Music N" effects. False for v3 devices (product 62 or the 'v3'
+            override): their database row has no symphonyE1, music_data_hc3
+            or microphone_V2, and the app sends E1 05 only from the symphony
+            music pages.
 
     Returns:
         Effect ID or None if not found.
@@ -1548,7 +1567,7 @@ def get_effect_id(
                 if name == effect_name:
                     return eid
         elif has_bg_color:
-            # 0x56/0x80 devices: Check static effects, strip effects, sound reactive
+            # 0x56/0x80 devices: Check static effects and strip effects
             for eid, name in STATIC_EFFECTS_WITH_BG.items():
                 if name == effect_name:
                     # Static effects use ID << 8 to distinguish from regular effects
@@ -1556,10 +1575,6 @@ def get_effect_id(
             for eid, name in STRIP_EFFECTS.items():
                 if name == effect_name:
                     return eid
-            for eid, name in SOUND_REACTIVE_EFFECTS.items():
-                if name == effect_name:
-                    # Sound reactive effects use (eid + 0x32) << 8
-                    return (eid + 0x32) << 8
             if effect_name == "Cycle Modes":
                 return 255
         else:
@@ -1577,9 +1592,10 @@ def get_effect_id(
             if name == effect_name:
                 return eid
         # Music reactive effects (encoded as effect_num << 8)
-        for eid, name in IOTBT_MUSIC_EFFECTS.items():
-            if name == effect_name:
-                return eid  # Already encoded (e.g., 0x100 for Music 1)
+        if iotbt_music:
+            for eid, name in IOTBT_MUSIC_EFFECTS.items():
+                if name == effect_name:
+                    return eid  # Already encoded (e.g., 0x100 for Music 1)
     elif effect_type == EffectType.IOTBT_E0:
         for eid, name in IOTBT_E0_EFFECTS.items():
             if name == effect_name and eid not in iotbt_e0_hidden_scenes:
@@ -1698,8 +1714,9 @@ def convert_speed_from_inverted_31(raw_value: int) -> int:
     """
     raw_value = max(0x01, min(0x1F, raw_value))
     speed_pct = int(100 - 10 * (raw_value - 1) / 3)
-    # Floor at 1: set_effect() treats a stored speed of 0 as "unset" and
-    # substitutes 50, which would undo the slowest setting
+    # Floor at 1, kept from when set_effect() treated a stored speed of 0 as
+    # "unset". It no longer does, but changing the floor changes what every
+    # inverted product reads back, so it is left for a separate fix.
     return max(1, min(100, speed_pct))
 
 
