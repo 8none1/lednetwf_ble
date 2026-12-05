@@ -1,7 +1,7 @@
 """IOTBT product 73 (0x49): warm white plus fixed-colour LEDs, no settable colour.
 
 IOTBTDEF (Starway SW-LSL-80-800) on hardware: every colour and white command
-tried is ignored, E0 02 00 <id> <speed> <brightness> runs effects 1-17, and the
+tried is ignored, E0 02 00 <id> <speed> <brightness> runs the effects, and the
 EA 81 state reply carries mode 0x70 with the effect, speed and brightness.
 """
 from __future__ import annotations
@@ -13,7 +13,7 @@ from lednetwf_ble import protocol
 from lednetwf_ble.const import (
     IOTBT_DUAL_COLOR_PRODUCT_IDS,
     IOTBT_EFFECT_COUNT_BY_PRODUCT,
-    IOTBT_MUSIC_EFFECTS,
+    IOTBT_NAMED_EFFECTS_BY_PRODUCT,
     get_effect_id,
 )
 from lednetwf_ble.device import LEDNetWFDevice
@@ -27,9 +27,16 @@ STATE_EFFECT_1 = bytes.fromhex("EA8101004909237001326464")
 # State reply seen on connect: effect 6, speed 10, brightness 100
 STATE_EFFECT_6 = bytes.fromhex("EA81010049092370060A6464")
 
-# Effect names stay numbered: automations refer to effects by name, so the
-# names are never changed (protocol_docs/07_effect_names.md).
-EXPECTED_NAMES = {eid: f"Effect {eid}" for eid in range(1, 18)}
+# The vendor app's list for 71/73, in its order (Dazzle Bright
+# christmas_cc/bean/dynamic_effect.dart:1206 getDefaultList).
+EXPECTED_NAMES = {
+    0xA0: "Auto", 1: "C1 Steady on", 2: "C2 Steady on", 4: "C1 Breath",
+    5: "C2 Breath", 13: "C1 Twinkle", 14: "C2 Twinkle",
+    3: "Mix (C1&C2 Steady on)", 8: "C1&C2 Breath", 9: "C1&C2 Gradation",
+    15: "C1&C2 Flash", 10: "C1&C2 Shift flash", 11: "C1&C2 Chase twinkle",
+    16: "C1&C2 Gradation wave", 6: "C1 Shift twinkle", 7: "C2 Shift twinkle",
+    12: "C1&C2 Shift gradation wave",
+}
 
 
 def make_device(advert: bytes = IOTBTDEF_ADVERT) -> LEDNetWFDevice:
@@ -92,32 +99,45 @@ def test_product_id_from_state_reply_without_advert():
 
 def test_sets_hold_product_73():
     assert IOTBT_DUAL_COLOR_PRODUCT_IDS == frozenset({73})
-    assert IOTBT_EFFECT_COUNT_BY_PRODUCT[73] == 17
+    assert 73 not in IOTBT_EFFECT_COUNT_BY_PRODUCT
     assert IOTBT_EFFECT_COUNT_BY_PRODUCT[194] == 17
+    assert IOTBT_NAMED_EFFECTS_BY_PRODUCT[73] == EXPECTED_NAMES
 
 
 # --- Effects ------------------------------------------------------------------------
 
-def test_device_effect_list_has_17_numbered_effects():
+def test_device_effect_list_is_the_app_list_without_e105_music():
     d = make_device()
-    effects = d.effect_list
-    assert effects[:17] == list(EXPECTED_NAMES.values())
-    # E1 05 music effects are still offered after the 17 effects
-    assert effects[17:] == list(IOTBT_MUSIC_EFFECTS.values())
+    # The app drives this family's music with music_data_v3, not E1 05
+    assert d.effect_list == list(EXPECTED_NAMES.values())
+    assert d.iotbt_offers_music is False
+    assert not asyncio.run(capture_sends(d).set_effect("Music 1"))
 
 
 def test_names_round_trip_to_ids():
     d = make_device()
     for eid, name in EXPECTED_NAMES.items():
-        assert get_effect_id(name, EffectType.IOTBT, iotbt_effect_count=17) == eid
+        assert get_effect_id(name, EffectType.IOTBT, iotbt_product_id=73) == eid
         assert d._effect_id_to_name(eid) == name
 
 
 def test_effect_command_for_effect_7():
     d = capture_sends(make_device())
-    assert asyncio.run(d.set_effect("Effect 7", speed=50, brightness=255))
+    assert asyncio.run(d.set_effect("C2 Shift twinkle", speed=50, brightness=255))
     assert d.sent == ["e00200073264"]
-    assert d.effect == "Effect 7"
+    assert d.effect == "C2 Shift twinkle"
+
+
+def test_auto_sends_id_0xa0():
+    d = capture_sends(make_device())
+    assert asyncio.run(d.set_effect("Auto", speed=50, brightness=255))
+    assert d.sent == ["e00200a03264"]
+
+
+def test_other_curtain_products_keep_numbered_effects_and_music():
+    d = make_device(bytes.fromhex("80070865F017581200C20E030105"))  # 194
+    assert d.effect_list[:17] == [f"Effect {i}" for i in range(1, 18)]
+    assert "Music 1" in d.effect_list
 
 
 # --- Brightness with no effect running ------------------------------------------
@@ -127,7 +147,7 @@ def test_brightness_only_sends_effect_1():
     assert d.effect is None
     assert asyncio.run(d.set_dual_color_brightness(51))  # 20 %
     assert d.sent == ["e00200013214"]  # E0 02 00 01 <speed 50> <brightness 20>
-    assert d.effect == "Effect 1"
+    assert d.effect == "C1 Steady on"
     assert d.brightness == 51
 
 
@@ -167,7 +187,7 @@ def test_state_reply_sets_effect_speed_and_brightness():
     d = make_device()
     d._parse_device_state2_response(STATE_EFFECT_6)
     assert d.is_on is True
-    assert d.effect == "Effect 6"
+    assert d.effect == "C1 Shift twinkle"
     assert d.effect_speed == 10
     assert d.brightness == 255
 
@@ -177,7 +197,7 @@ def test_state_reply_brightness_is_scaled():
     frame = bytearray(STATE_EFFECT_1)
     frame[10] = 20
     d._parse_device_state2_response(bytes(frame))
-    assert d.effect == "Effect 1"
+    assert d.effect == "C1 Steady on"
     assert d.brightness == 51
 
 

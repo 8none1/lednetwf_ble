@@ -14,7 +14,7 @@ The tables in the first part are generated from `const.py` and `protocol.py`. Au
 | `SYMPHONY` controllers (0xA1-0xAD) | "Solid Color" and "Static Effect 2" to "Static Effect 10", then "Effect 1" to "Effect 100" | Numbered. The app's Function Mode effects have no names. |
 | `SYMPHONY` strips (0x56, 0x80) | "Static Effect 2" to "Static Effect 10", "Effect 1" to "Effect 99", "Sound Reactive 1" to "Sound Reactive 15", "Cycle Modes" | Numbered |
 | `ADDRESSABLE_0x53` ring lights | 113 named effects and "Cycle Through All Modes" | v1 integration (`const.ADDRESSABLE_0x53_EFFECTS`) |
-| `IOTBT` curtain-light set and v3 | "Effect 1" to "Effect 12" (to "Effect 17" on products 73 and 194), and 8 music modes "Music 1, 2, 3, 4, 7, 8, 12, 13" | Numbered. What each effect does on product 73 is in [19_iotbt_families_and_routing.md](19_iotbt_families_and_routing.md#dual-colour-lights-product-73) |
+| `IOTBT` curtain-light set and v3 | "Effect 1" to "Effect 12" (to "Effect 17" on product 194), and 8 music modes "Music 1, 2, 3, 4, 7, 8, 12, 13" | Numbered. Product 73 instead has the app's own 17 names ("Auto", "C1 Steady on", ...) and no music modes, see [19_iotbt_families_and_routing.md](19_iotbt_families_and_routing.md#dual-colour-lights-product-73) |
 | `IOTBT_SEGMENT` | **77 scenes and 26 music modes** | Vendor app, see below |
 | `IOTBT_E0` string lights | **82 scenes and 9 music modes**, fewer on products 224, 231, 232 and 253. Products 87, 88, 100 and 195 have their own list of up to 43 scenes and 8 music modes. Product 253 has 10 music modes of its own. | Vendor apps, see below |
 

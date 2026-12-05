@@ -2286,6 +2286,7 @@ def build_effect_command(
     bg_rgb: tuple[int, int, int] | None = None,
     iotbt_effect_count: int = IOTBT_DEFAULT_EFFECT_COUNT,
     iotbt_e0_product_id: int | None = None,
+    iotbt_named_effect: bool = False,
 ) -> bytearray | None:
     """
     Build effect command based on device effect type.
@@ -2349,8 +2350,10 @@ def build_effect_command(
             return build_iotbt_music_command(music_effect_id, brightness, speed)
         else:
             # Regular effect (1-12, or up to iotbt_effect_count) via 0xE0 0x02 command
+            # A vendor-named ID (e.g. 0xA0 "Auto" on product 73) is sent as is.
             return build_iotbt_effect_command(
-                effect_id, speed, brightness, max_effect_id=iotbt_effect_count
+                effect_id, speed, brightness,
+                max_effect_id=0xFF if iotbt_named_effect else iotbt_effect_count,
             )
     elif effect_type == EffectType.ADDRESSABLE_0x53:
         # 4 bytes, NO checksum - brightness is critical!

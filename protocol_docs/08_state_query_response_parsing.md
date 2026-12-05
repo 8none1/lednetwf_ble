@@ -176,7 +176,7 @@ History: these docs once labelled bytes 3-4 a "mesh address" with a `0x7FFF` mas
 | Family / product | Byte 7 | Byte 8 |
 |---|---|---|
 | Curtain-light set, product 194 | `66` static colour, `67` effect | Effect ID 1-17 |
-| Curtain-light set, product 73 (dual colour) **[device]** | `70` in every reply seen | Effect ID 1-17; byte 9 speed, byte 10 brightness 1-100, byte 11 `64` |
+| Curtain-light set, product 73 (dual colour) **[device]** | `70` in every reply seen | Effect ID (byte 8); byte 9 speed, byte 10 brightness 1-100, byte 11 `64`. The app reads bytes 10-11 as the C1/C2 levels **[asm]** |
 | Segment, products 170 and 173 | `24` static colour, `25` white or scene | `01` for static colour. With `25`: `6F` white mode, otherwise the scene's `performMode`. |
 | E0 01, products 197 and 253 | `24` solid colour, `25` scene | With `24`: `14` solid, `01` multi-colour static. With `25`: the scene type. |
 | E0 01, product 100 | `A3` solid colour, `71` scene | Scene type |

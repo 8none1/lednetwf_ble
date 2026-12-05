@@ -55,6 +55,7 @@ from .const import (
     FILL_LIGHT_PRODUCT_ID,
     IOTBT_DEFAULT_EFFECT_COUNT,
     IOTBT_EFFECT_COUNT_BY_PRODUCT,
+    IOTBT_NAMED_EFFECTS_BY_PRODUCT,
     IOTBT_DUAL_COLOR_PRODUCT_IDS,
     get_iotbt_effects,
 )
@@ -389,7 +390,8 @@ class LEDNetWFDevice:
             self.has_builtin_mic, self.has_candle_mode,
             iotbt_effect_count=self.iotbt_effect_count,
             iotbt_e0_hidden_scenes=self.iotbt_e0_hidden_scenes,
-            iotbt_music=not self.is_iotbt_v3,
+            iotbt_music=self.iotbt_offers_music,
+            iotbt_product_id=self._advertised_product_id,
         )
 
     @property
@@ -403,6 +405,15 @@ class LEDNetWFDevice:
         return IOTBT_EFFECT_COUNT_BY_PRODUCT.get(
             self._advertised_product_id, IOTBT_DEFAULT_EFFECT_COUNT
         )
+
+    @property
+    def iotbt_offers_music(self) -> bool:
+        """Return True if the E1 05 Music effects are offered.
+
+        Not on v3 devices, and not on dual-colour lights, which the vendor app
+        drives with their own music command (music_data_v3).
+        """
+        return not (self.is_iotbt_v3 or self.is_iotbt_dual_color)
 
     @property
     def is_iotbt_dual_color(self) -> bool:
@@ -2127,7 +2138,9 @@ class LEDNetWFDevice:
             # IOTBT devices: regular effects (1-12, more on some products)
             # and music effects (0x100+)
             from .const import IOTBT_MUSIC_EFFECTS
-            iotbt_effects = get_iotbt_effects(self.iotbt_effect_count)
+            iotbt_effects = get_iotbt_effects(
+                self.iotbt_effect_count, self._advertised_product_id
+            )
             if effect_id in iotbt_effects:
                 return iotbt_effects[effect_id]
             elif effect_id in IOTBT_MUSIC_EFFECTS:
@@ -2700,7 +2713,10 @@ class LEDNetWFDevice:
         if not self.is_iotbt_dual_color:
             return False
         return await self.set_effect(
-            get_iotbt_effects(self.iotbt_effect_count)[1], brightness=brightness
+            get_iotbt_effects(
+                self.iotbt_effect_count, self._advertised_product_id
+            )[1],
+            brightness=brightness,
         )
 
     async def set_effect(
@@ -2723,7 +2739,8 @@ class LEDNetWFDevice:
             self.has_builtin_mic, self.has_candle_mode,
             iotbt_effect_count=self.iotbt_effect_count,
             iotbt_e0_hidden_scenes=self.iotbt_e0_hidden_scenes,
-            iotbt_music=not self.is_iotbt_v3,
+            iotbt_music=self.iotbt_offers_music,
+            iotbt_product_id=self._advertised_product_id,
         )
         # Old Symphony (0xA1): "Effect n" is the app's effect number 99 + n,
         # n up to 300. Kept apart from effect_id, where values from 0x100 up
@@ -2859,6 +2876,9 @@ class LEDNetWFDevice:
                 uses_0x38_effects=self.uses_0x38_effects,
                 iotbt_effect_count=self.iotbt_effect_count,
                 iotbt_e0_product_id=self._advertised_product_id,
+                iotbt_named_effect=(
+                    self._advertised_product_id in IOTBT_NAMED_EFFECTS_BY_PRODUCT
+                ),
             )
         if packet is None:
             return False
@@ -2896,6 +2916,8 @@ class LEDNetWFDevice:
             self.has_builtin_mic, self.has_candle_mode,
             iotbt_effect_count=self.iotbt_effect_count,
             iotbt_e0_hidden_scenes=self.iotbt_e0_hidden_scenes,
+            iotbt_music=self.iotbt_offers_music,
+            iotbt_product_id=self._advertised_product_id,
         )
         if effect_id is None:
             return None

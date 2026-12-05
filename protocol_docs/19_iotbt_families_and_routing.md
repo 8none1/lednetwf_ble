@@ -83,7 +83,7 @@ The sets only affect devices named `IOTBT*`. A device with another name and the 
 | `IOTBT_E0_MUSIC_V2_VOICE_CONTROL_PRODUCT_IDS` | 87, 88, 100, 195 | **[asm]** `voiceControlPage` sends `E1 24` |
 | `IOTBT_E0_MUSIC_V2_SYMPHONY_PRODUCT_IDS` | 253, 514 | **[asm]** `voiceControlSymphonyPage` sends `E1 24` |
 | `IOTBT_EFFECT_COUNT_BY_PRODUCT` | 194: 17 effects | **[capture]** `pcap/surplife.pcapng` |
-| | 73: 17 effects | **[device]** IOTBTDEF: ids 1-17 run, 18-20 are accepted and do nothing |
+| | 73: the app's own 17 effects (IDs 1-16 and `A0`), named | **[asm]** christmas_cc `getDefaultList`; **[device]** IOTBTDEF runs 1-16 (17 looks like 1, 18-20 do nothing) |
 | `IOTBT_DUAL_COLOR_PRODUCT_IDS` | 73 | **[device]** IOTBTDEF. Curtain-light family, no colour command, brightness only |
 
 Held back as **[inferred]** only: 223 and 2456 (database only, no launcher), 594 and 595 (`symphonyCarrierPage`), 624 and 636 (`voiceControlSymphonyIIPage`).
@@ -111,7 +111,7 @@ Default for an `IOTBT` device with no other match. Product 194 (IOTBT812, IOTBT9
 |---|---|---|
 | Power | `71 23` (on) / `71 24` (off). Two bytes, no terminator, no checksum. | **[asm]** `buildPowerHEXCommand`, `magichome2_send_command/src/power/builder.dart:1173`. **[capture]** |
 | Colour | `E2 0B <word_hi> <word_lo>`. The word is `(H7 << 9) OR (S4 << 5) OR V5`: 7-bit hue, 4-bit saturation, 5-bit value. See "The `E2 0B` colour word" below. | **[asm]** `buildHEXColorFulSingleColorCmd`, `magichome2_send_command/src/curtain_light/builder.dart:6952-7210`. **[capture]** IOTBT812: `e2 0b 51 ff`, `e2 0b a1 ff`, `e2 0b 01 e0` to `e2 0b 01 ff` |
-| Effect | `E0 02 <preview> <id> <speed> <bright>`. id 1-12 (1-17 on products 73 and 194), speed 1-100, brightness 1-100. | **[json]** `scene_data_v3`. **[asm]** `buildPresetHEXCommand`, `command_protocol_lib/wifi&ble/common2.0_E0.dart:219-319`. **[capture]** |
+| Effect | `E0 02 <preview> <id> <speed> <bright>`. id 1-12 (1-17 on product 194; product 73 uses the app's IDs 1-16 and `A0`), speed 1-100, brightness 1-100. | **[json]** `scene_data_v3`. **[asm]** `buildPresetHEXCommand`, `command_protocol_lib/wifi&ble/common2.0_E0.dart:219-319`. **[capture]** |
 | Music | `E1 05`, modes 1, 2, 3, 4, 7, 8, 12, 13 offered | See doc 20 |
 | State query | `EA 81 8A 8B` | **[json]** `state_upload_v2` |
 
@@ -125,7 +125,7 @@ Notes:
 
 ### Dual-colour lights (product 73)
 
-Product 73 (`0x49`) is a "Dual color" string light: one channel of warm-white LEDs and one of fixed-colour LEDs, no cool white **[json]** (`ble_devices.json`: stateProtocol `wifibleChristmasCC`, "Dual colorState"; functions `scene_data_v3`, `bright_value_v3`, `temp_value_v3`, `music_data_v3` and others). Which launcher the vendor app opens for 73 was not checked.
+Product 73 (`0x49`) is a "Dual color" string light: one channel of warm-white LEDs and one of fixed-colour LEDs, no cool white **[json]** (`ble_devices.json`: stateProtocol `wifibleChristmasCC`, "Dual colorState"; functions `scene_data_v3`, `bright_value_v3`, `temp_value_v3`, `music_data_v3` and others). The app opens `christmasCCPage` for 71, 73, 96 and 99 **[asm]** (`launcher_christmas_cc.dart:68`), the two-channel "C1/C2" page.
 
 The confirmed device is IOTBTDEF, a Starway SW-LSL-80-800 outdoor string light sold with the Surplife app. Service data `21 07 08 65 F0 88 BD EF 00 49 09 09 01 00`: product `0x0049`, firmware 9, BLE version 7, flags2 `0x00`, so auto-detection picks this family. Tested on hardware **[device]**, partly through the integration (v3.0.0 debug log, with the **IOTBT protocol** option set to `auto`, `v3` and `segment`) and partly by writing payloads directly from a Mac with bleak:
 
@@ -141,7 +141,33 @@ The confirmed device is IOTBTDEF, a Starway SW-LSL-80-800 outdoor string light s
 | `3B B1 <cct 0/50/100> <bright 100/20> ...` | `0x0A`, `0x0B` | Ignored | bleak |
 | `31 <warm> <cool> ...` (four warm/cool pairs) | `0x0B` | Ignored | bleak |
 
-Effects by eye (Home Assistant shows them as "Effect 1" to "Effect 17", see [07_effect_names.md](07_effect_names.md)): 1 warm white steady, 2 colour steady and dimmer, 3 colour steady, 4 warm white fading out and in, 5 colour fading, 6 warm white fast strobe, 7 colour fast strobe, 8 fade with warm white and colour taking turns, 9 both with a twinkle, 10 flashing with warm white and colour taking turns, 11 warm white and colour taking turns with no fade, 12 both breathing, 13 warm white flashing, 14 colour flashing, 15 as 13, 16 cross-fade between warm white and colour, 17 as 1 **[device]**. Effect 1 is what button C1 on the bundled (radio, not IR) remote selects.
+Effects: Home Assistant uses the app's IDs and names, in the app's order **[asm]** (Dazzle Bright `flutter_component_library/src/christmas_cc/bean/dynamic_effect.dart:1206`, `getDefaultList`, used for 71 and 73). C1 is the warm-white channel and C2 the colour channel on IOTBTDEF. What each looked like on the light **[device]**:
+
+| ID | App name | Seen on IOTBTDEF |
+|---|---|---|
+| `A0` | Auto | not tested |
+| 1 | C1 Steady on | warm white steady (remote button C1) |
+| 2 | C2 Steady on | colour steady, dimmer |
+| 4 | C1 Breath | warm white fading out and in |
+| 5 | C2 Breath | colour fading out and in |
+| 13 | C1 Twinkle | warm white flashing |
+| 14 | C2 Twinkle | colour flashing |
+| 3 | Mix (C1&C2 Steady on) | colour steady |
+| 8 | C1&C2 Breath | fade, warm white and colour taking turns |
+| 9 | C1&C2 Gradation | both on, twinkle on some colour bulbs |
+| 15 | C1&C2 Flash | as 13 |
+| 10 | C1&C2 Shift flash | flashing, warm white and colour taking turns |
+| 11 | C1&C2 Chase twinkle | warm white and colour taking turns, no fade |
+| 16 | C1&C2 Gradation wave | cross-fade between warm white and colour |
+| 6 | C1 Shift twinkle | warm white fast strobe |
+| 7 | C2 Shift twinkle | colour fast strobe |
+| 12 | C1&C2 Shift gradation wave | both on, some bulbs breathing |
+
+ID 17 (seen as "as 1") and IDs 18-20 are not in the app's list and are not offered.
+
+Music: the app gives this family its own 10 music modes (IDs 6-15, `christmas_cc_biz_component/bean/music_effect_mode.dart:543`) sent with `music_data_v3`, not `E1 05` **[asm]**, so the `E1 05` Music effects are not offered on 73. On IOTBTDEF "Music 1" (`E1 05`) made the string look switched off **[device]**.
+
+Static levels: the app has `E3 01 00 <a> <b>` (5 bytes, no checksum, `command_protocol_lib/wifi&ble/christmas_cc_e3.dart:513`, `buildChristmasCCStaticHexCommand`) **[asm]**, probably the C1 and C2 levels. Not tested yet; if it works it is a better brightness-only command than switching to effect 1.
 
 The `EA 81` reply has mode byte `0x70` with the effect, speed and brightness; layout in [08_state_query_response_parsing.md](08_state_query_response_parsing.md#mode-bytes-by-family-capture).
 
@@ -149,7 +175,8 @@ Integration (`IOTBT_DUAL_COLOR_PRODUCT_IDS`, `device.is_iotbt_dual_color`):
 
 - No RGB colour mode; the entity offers brightness only.
 - A brightness change with no effect running sends effect 1: `E0 02 00 01 <speed> <bright>`.
-- The `EA 81` reply is read for power, effect, speed and brightness (`protocol.parse_iotbt_dual_color_state2`). Other curtain-light products are unchanged.
+- The `EA 81` reply is read for power, effect, speed and brightness (`protocol.parse_iotbt_dual_color_state2`). Other curtain-light products are unchanged. The app's ChristmasCC parser reads bytes 10-11 as the C1 and C2 levels **[asm]** (`parserChristmasCCState`, see [08](08_state_query_response_parsing.md)); the integration reads byte 10 as the brightness, which matches every reply seen, where the two bytes were equal.
+- No `E1 05` Music effects (see above).
 - The light's adverts carry no state, so changes made with the remote are only seen on the next state reply.
 
 ### The `E2 0B` colour word
