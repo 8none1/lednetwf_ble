@@ -14,6 +14,19 @@ brightness slider re-sent black. ZENGGE `RGBCWBulbDeviceInfo` decides white from
 modes 61/62/63/A1/A2; Dazzle reads the same bytes. Products 0x35, 0x0E, 0x1E, 0x29 and 0x3B now decode that way in
 the `81` reply and the advert. The slider then sends legacy `31 00 00 00 WW CW 0F 0F`. Byte 12 is not used. Doc 08.
 
+### E0 01 read-back and EC 07 multi-colour presets (issue #126)
+
+**Date**: 6 December 2026 (branch `feat/126-e0-readback-multicolour`)
+
+- `EA 81` on the E0 01 family: byte 7 mode, 8 fx, 9 speed, 11-12 packed hue/sat, 13 V (both apps). Mode values are
+  per product: 197 and 253 `0x24`/`0x25`, 100 `0xA3`/`0x71`, 134 `0x66` after zones. Byte 8 `0x14` solid, `0x01`
+  after `EC 07` (bytes 11-13 then hold only the last palette colour). Read back on 197, 253 and 100 only.
+- Stale replies: the frame straight after a colour command carries the previous colour (issue #114, segment).
+  Both apps query only on connect and never after commands. The integration skips colour and scene fields for
+  1.5 s after its own command and queries `EA 81` 2 s after the last command if still connected. Doc 08.
+- `EC 07` presets: ZENGGE sends them on [134, 197] only; Dazzle's database adds 203, 231, 232, 2456 (not offered).
+  The five presets are `getDefaultMultiColorList`. Hardware-confirmed only by the #126 orange/purple write. Doc 20.
+
 ### Command audit against Dazzle Bright and ZENGGE (docs only)
 
 **Date**: 5 December 2026 (branch `docs/command-audit-2026-12`)

@@ -21,6 +21,8 @@ from .const import (
     IOTBT_E0_MAX_FX_BY_PRODUCT,
     IOTBT_E0_MUSIC_EFFECTS,
     IOTBT_E0_HIDDEN_MUSIC_BY_PRODUCT,
+    IOTBT_E0_MULTICOLOUR_PRESETS,
+    IOTBT_E0_MULTICOLOUR_PRODUCT_IDS,
     IOTBT_E0_MUSIC_V2_EFFECTS,
     IOTBT_E0_MUSIC_V2_SYMPHONY_EFFECTS,
     IOTBT_E0_MUSIC_V2_SYMPHONY_PRODUCT_IDS,
@@ -518,6 +520,56 @@ def build_iotbt_e0_paint_command(
     return wrap_command(raw_cmd, cmd_family=0x0A)
 
 
+def build_iotbt_e0_multicolour_command(
+    colors: list[tuple[int, int, int]] | tuple[tuple[int, int, int], ...],
+    brightness: int = 100,
+) -> bytearray:
+    """Static multi-colour preset (EC 07) for the E0 01 family.
+
+        EC 07 00 <brightness 1-100> <n> n * [hs_hi hs_lo V cct cctV]
+
+    hs = ((hue & 0x1FF) << 7) | (sat & 0x7F), hue 0-359, sat and V 0-100, cct
+    and cctV 0. No checksum. From buildP3StaticColorfulRandomCmd in both
+    vendor apps (Dazzle Bright :279, ZENGGE
+    command_protocol_lib/wifi&ble/P3_1314_EC.dart:265). Confirmed on product
+    197 (issue #126): EC 07 00 64 02 05 64 64 00 00 87 64 64 00 00 lit the
+    string orange and purple (hue 10 and 270, sat 100).
+
+    colors: (r, g, b), 0-255. Each entry's V is the colour's own value (100
+    for a fully saturated or white colour); the overall level goes in byte 3.
+    cmd_family 0x0A, as EC 13 for this family.
+    """
+    raw_cmd = bytearray([0xEC, 0x07, 0x00, max(1, min(100, brightness)), len(colors) & 0xFF])
+    for r, g, b in colors:
+        h, s, v = rgb_to_hsv(r, g, b)
+        hs_hi, hs_lo = pack_hue_saturation(h % 360, max(0, min(100, s)))
+        raw_cmd += bytearray([hs_hi, hs_lo, max(0, min(100, v)), 0x00, 0x00])
+    return wrap_command(raw_cmd, cmd_family=0x0A)
+
+
+def parse_iotbt_e0_state2(data: bytes) -> dict | None:
+    """Read the mode, colour and speed fields of an E0 01 family EA 81 reply.
+
+    Layout (both vendor apps, Dazzle Bright analysis/C_state_parsing.md 3.1-3.3):
+    6 power, 7 mode, 8 mode value (fx), 9 speed, 10 colour type, 11-12 packed
+    hue/sat (hue = b11 << 1 | b12 >> 7, sat = b12 & 0x7F), 13 V 0-100, 14 cct,
+    15 cctV. What byte 7 means is per product (const.IOTBT_E0_READBACK_MODES).
+    None if the frame is too short.
+    """
+    if len(data) < 16 or data[0] != 0xEA or data[1] != 0x81:
+        return None
+    return {
+        "mode": data[7],
+        "fx": data[8],
+        "speed": data[9],
+        "hue": ((data[11] << 1) | (data[12] >> 7)) % 360,
+        "saturation": min(100, data[12] & 0x7F),
+        "value": min(100, data[13]),
+        "cct": data[14],
+        "cct_value": data[15],
+    }
+
+
 # Scene payloads (E1 21 ...) for the same family. Keyed like const.IOTBT_E0_EFFECTS.
 #
 #   E1 21 <preview> <bright> <fx> <otherMode> <dir> <density> <speed> <rotate>
@@ -961,6 +1013,10 @@ def iotbt_e0_hidden_scenes(
     if product_id not in IOTBT_E0_WARM_WHITE_PRODUCT_IDS:
         # White-LED scenes show nothing without a warm-white channel.
         hidden.update(IOTBT_E0_WHITE_SCENE_IDS)
+    if product_id not in IOTBT_E0_MULTICOLOUR_PRODUCT_IDS:
+        # EC 07 multi-colour presets: only the products the vendor app sends
+        # them to.
+        hidden.update(IOTBT_E0_MULTICOLOUR_PRESETS)
     for eid in IOTBT_E0_EFFECTS:
         template = table.get(eid)
         if template is None or eid in versioned:
@@ -1368,6 +1424,8 @@ def iotbt_music_default_sensitivity(effect_type: EffectType, effect_id: int) -> 
     if effect_id in (SOUND_REACTIVE_MARKER, CANDLE_MODE_MARKER):
         return None
     if effect_type == EffectType.IOTBT_E0:
+        if effect_id in IOTBT_E0_MULTICOLOUR_PRESETS:
+            return None
         if effect_id in IOTBT_E0_MUSIC_V2_MODES:
             return IOTBT_E0_MUSIC_V2_DEFAULT_SENSITIVITY
         if effect_id >= 0x100:
@@ -2346,6 +2404,11 @@ def build_effect_command(
           Speed parameter is used as mic sensitivity for music mode
     """
     if effect_type == EffectType.IOTBT_E0:
+        if effect_id in IOTBT_E0_MULTICOLOUR_PRESETS:
+            # EC 07 multi-colour preset; no speed.
+            return build_iotbt_e0_multicolour_command(
+                IOTBT_E0_MULTICOLOUR_PRESETS[effect_id], brightness
+            )
         if effect_id in IOTBT_E0_MUSIC_V2_MODES:
             # E1 24 music mode; speed carries the mic sensitivity here too.
             return build_iotbt_e0_music_v2_command(effect_id, brightness, speed)

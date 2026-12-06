@@ -44,6 +44,10 @@ from .const import (
     SOUND_REACTIVE_MARKER,
     CANDLE_MODE_MARKER,
     IOTBT_E0_PRODUCT_IDS,
+    IOTBT_E0_MULTICOLOUR_EFFECTS,
+    IOTBT_E0_READBACK_FX_MULTICOLOUR,
+    IOTBT_E0_READBACK_FX_SOLID,
+    IOTBT_E0_READBACK_MODES,
     IOTBT_E0_WARM_WHITE_PRODUCT_IDS,
     IOTBT_E0_PAINT_WHITE_PRODUCT_IDS,
     IOTBT_V3_PRODUCT_IDS,
@@ -72,6 +76,17 @@ _LOGGER = logging.getLogger(__name__)
 # How long after the last command a state frame is treated as possibly stale.
 # Replies seen on product 0xA3 and 0x1D arrive 100-200 ms after their command.
 STATE_SETTLE_SECONDS = 0.5
+
+# E0 01 family read-back (has_e0_readback). The notification straight after a
+# colour command carries the colour from before that command [capture] (issue
+# #114, segment family), so colour, colour-derived brightness and the scene
+# fields of frames that arrive within this long of our last command are not
+# applied. Power still is.
+COLOUR_READBACK_HOLD_SECONDS = 1.5
+# This long after the last command, an EA 81 state query is sent if the link is
+# still up, so HA picks up the settled colour. Restarted by every command. Must
+# be longer than COLOUR_READBACK_HOLD_SECONDS.
+E0_READBACK_QUERY_DELAY_SECONDS = 2.0
 
 
 def _client_mtu(client: Any) -> int | None:
@@ -230,6 +245,12 @@ class LEDNetWFDevice:
         self._last_command_time: float = float("-inf")
         self._held_state_frame: bytes | None = None
         self._held_state_timer: asyncio.TimerHandle | None = None
+
+        # E0 01 family read-back: the debounced state query after commands,
+        # and whether its reply is still due (it then counts as a reply to an
+        # explicit query and bypasses both holds).
+        self._readback_query_timer: asyncio.TimerHandle | None = None
+        self._readback_query_outstanding: bool = False
 
     @property
     def address(self) -> str:
@@ -919,6 +940,19 @@ class LEDNetWFDevice:
         return self._advertised_product_id in IOTBT_E0_PRODUCT_IDS
 
     @property
+    def has_e0_readback(self) -> bool:
+        """Return True if this E0 01 product's EA 81 colour and mode are read.
+
+        Only products whose byte 7 values are known from captures
+        (IOTBT_E0_READBACK_MODES: 197, 253, 100). These also get the delayed
+        state query after commands; every other device sees no extra traffic.
+        """
+        return (
+            self.is_iotbt_e0
+            and self._advertised_product_id in IOTBT_E0_READBACK_MODES
+        )
+
+    @property
     def is_iotbt_v3(self) -> bool:
         """Return True if device is an IOTBT "v3" variant.
 
@@ -1220,6 +1254,7 @@ class LEDNetWFDevice:
 
     async def _disconnect(self) -> None:
         """Disconnect from the device."""
+        self._cancel_readback_query()
         if self._client and self._client.is_connected:
             _LOGGER.debug("Disconnecting from %s", self._name)
             try:
@@ -1237,6 +1272,7 @@ class LEDNetWFDevice:
         """Handle disconnection."""
         _LOGGER.debug("Disconnected from %s", self._name)
         self._client = None
+        self._cancel_readback_query()
         self._link_lost.set()
 
     def _on_notification(self, sender: int, data: bytearray) -> None:
@@ -1485,7 +1521,14 @@ class LEDNetWFDevice:
             elif seg_state["is_scene_mode"] and 1 <= seg_state["speed"] <= 100:
                 self._effect_speed = seg_state["speed"]
 
-        # NOTE: DeviceState2 format (IOTBT devices) does NOT use standard RGB encoding
+        # E0 01 family (products in IOTBT_E0_READBACK_MODES): colour, effect
+        # and speed, with the stale-reply rule in _apply_iotbt_e0_state.
+        if self.has_e0_readback:
+            self._apply_iotbt_e0_state(data)
+        self._readback_query_outstanding = False
+
+        # NOTE (apart from the E0 01 read-back above, which decodes H/S/V):
+        # DeviceState2 format (IOTBT devices) does NOT use standard RGB encoding
         # in bytes 7-9. IOTBT devices use hue-based color commands (0xE2) not RGB.
         # The values in bytes 7-9 are unreliable for color display.
         # DO NOT parse RGB from DeviceState2 - it would overwrite user's color selection
@@ -1538,6 +1581,134 @@ class LEDNetWFDevice:
 
         self._notify_callbacks()
 
+    def _apply_iotbt_e0_state(self, data: bytes) -> None:
+        """Apply the mode, colour and speed of an E0 01 family EA 81 reply.
+
+        Stale-reply rule: the notification straight after a colour command
+        carries the colour from before it (issue #114 capture). Both vendor
+        apps only query on connect and never after commands. So within
+        COLOUR_READBACK_HOLD_SECONDS of our last command the colour and
+        scene fields are skipped and HA's optimistic state stays; a reply to
+        an explicit query (query_state_and_wait, or the delayed read-back
+        query) and frames with no recent command (IR remote, vendor app)
+        apply at once.
+        """
+        state = protocol.parse_iotbt_e0_state2(data)
+        if state is None:
+            return
+        static_mode, scene_mode = IOTBT_E0_READBACK_MODES[self._advertised_product_id]
+        explicit = (
+            self._pending_state_response is not None or self._readback_query_outstanding
+        )
+        since = time.monotonic() - self._last_command_time
+        if not explicit and since < COLOUR_READBACK_HOLD_SECONDS:
+            _LOGGER.debug(
+                "[%s] E0 read-back: mode=0x%02X fx=0x%02X skipped, %.0f ms after "
+                "our last command (stale-reply hold)",
+                self._name, state["mode"], state["fx"], since * 1000,
+            )
+            return
+
+        mode, fx = state["mode"], state["fx"]
+        if mode == static_mode and fx == IOTBT_E0_READBACK_FX_SOLID:
+            if state["value"] == 0:
+                _LOGGER.debug("[%s] E0 read-back: static colour with V 0, not applied", self._name)
+                return
+            self._rgb = protocol.hsv_to_rgb(state["hue"], state["saturation"], 100)
+            self._brightness = round(state["value"] * 255 / 100)
+            self._color_temp_kelvin = None
+            self._effect = None
+            _LOGGER.debug(
+                "[%s] E0 read-back: static colour h=%d s=%d v=%d applied (rgb=%s)",
+                self._name, state["hue"], state["saturation"], state["value"], self._rgb,
+            )
+        elif mode == static_mode and fx == IOTBT_E0_READBACK_FX_MULTICOLOUR:
+            # Bytes 11-13 hold only the last palette colour, so no colour applies.
+            if self._effect not in IOTBT_E0_MULTICOLOUR_EFFECTS.values():
+                self._effect = None
+            _LOGGER.debug(
+                "[%s] E0 read-back: multi-colour static, effect now %s",
+                self._name, self._effect,
+            )
+        elif mode == scene_mode:
+            # The speed byte can exceed 100; the app's range is 1-100.
+            self._effect_speed = max(1, min(100, state["speed"]))
+            # Several scenes share an fx byte, so the name is never guessed:
+            # the current effect stays if its template has this fx byte.
+            if self._iotbt_e0_scene_fx(self._effect) != fx:
+                self._effect = None
+            _LOGGER.debug(
+                "[%s] E0 read-back: scene fx=0x%02X speed=%d, effect now %s",
+                self._name, fx, self._effect_speed, self._effect,
+            )
+        else:
+            _LOGGER.debug(
+                "[%s] E0 read-back: mode=0x%02X fx=0x%02X not read, state left alone",
+                self._name, mode, fx,
+            )
+
+    def _iotbt_e0_scene_fx(self, effect_name: str | None) -> int | None:
+        """Return the fx byte (byte 4) of an E1 21 scene's template, or None."""
+        if not effect_name:
+            return None
+        effect_id = get_effect_id(
+            effect_name, EffectType.IOTBT_E0,
+            iotbt_e0_hidden_scenes=self.iotbt_e0_hidden_scenes,
+        )
+        if effect_id is None:
+            return None
+        template = protocol.iotbt_e0_scene_table(self._advertised_product_id).get(effect_id)
+        if template is None:
+            return None
+        return int(template[8:10], 16)
+
+    def _schedule_readback_query(self) -> None:
+        """(Re)start the delayed EA 81 query after a command (has_e0_readback only)."""
+        if not self.has_e0_readback:
+            return
+        self._readback_query_outstanding = False
+        if self._readback_query_timer is not None:
+            self._readback_query_timer.cancel()
+        self._readback_query_timer = self._hass.loop.call_later(
+            E0_READBACK_QUERY_DELAY_SECONDS, self._fire_readback_query
+        )
+
+    def _cancel_readback_query(self) -> None:
+        """Cancel a pending delayed read-back query (disconnect, unload)."""
+        if self._readback_query_timer is not None:
+            self._readback_query_timer.cancel()
+            self._readback_query_timer = None
+        self._readback_query_outstanding = False
+
+    def _fire_readback_query(self) -> None:
+        """Timer callback: send the delayed query if the link is still up."""
+        self._readback_query_timer = None
+        if self._stopping or not (self._client and self._client.is_connected):
+            _LOGGER.debug("[%s] E0 read-back query skipped: not connected", self._name)
+            return
+        self._hass.async_create_background_task(
+            self._send_readback_query(), f"lednetwf_ble read-back {self._address}"
+        )
+
+    async def _send_readback_query(self) -> None:
+        """Write EA 81 8A 8B on the current link. Never connects."""
+        client = self._client
+        if not (client and client.is_connected):
+            return
+        packet = protocol.build_iotbt_state_query()
+        self._seq = (self._seq + 1) % 256
+        packet[1] = self._seq
+        _LOGGER.debug(
+            "Sending delayed read-back query to %s: %s",
+            self._name, " ".join(f"0x{b:02X}" for b in packet),
+        )
+        self._readback_query_outstanding = True
+        try:
+            await client.write_gatt_char(WRITE_CHARACTERISTIC_UUID, packet, response=False)
+        except BleakError as ex:
+            self._readback_query_outstanding = False
+            _LOGGER.debug("Delayed read-back query to %s failed: %s", self._name, ex)
+
     def _handle_state_frame(self, payload: bytes) -> None:
         """Apply a state frame now, or hold it while commands are still going out.
 
@@ -1545,7 +1716,11 @@ class LEDNetWFDevice:
         caller is waiting on it.
         """
         since = time.monotonic() - self._last_command_time
-        if self._pending_state_response is None and since < STATE_SETTLE_SECONDS:
+        if (
+            self._pending_state_response is None
+            and not self._readback_query_outstanding
+            and since < STATE_SETTLE_SECONDS
+        ):
             _LOGGER.debug(
                 "Holding state frame from %s (%.0f ms after last command)",
                 self._name, since * 1000,
@@ -2120,6 +2295,8 @@ class LEDNetWFDevice:
                 return IOTBT_E0_MUSIC_EFFECTS[effect_id]
             if effect_id in IOTBT_E0_MUSIC_V2_EFFECTS:
                 return IOTBT_E0_MUSIC_V2_EFFECTS[effect_id]
+            if effect_id in IOTBT_E0_MULTICOLOUR_EFFECTS:
+                return IOTBT_E0_MULTICOLOUR_EFFECTS[effect_id]
             return IOTBT_E0_EFFECTS.get(effect_id)
         elif eff_type == EffectType.IOTBT_SEGMENT:
             # IOTBT segment variant: scenes (1-255) and music modes (0x100+)
@@ -2210,6 +2387,8 @@ class LEDNetWFDevice:
                 packet,
                 response=with_response,
             )
+            if not is_query:
+                self._schedule_readback_query()
             return True
 
         except BleakError as ex:
@@ -3900,6 +4079,7 @@ class LEDNetWFDevice:
     async def stop(self) -> None:
         """Stop the device and clean up."""
         self._stopping = True
+        self._cancel_readback_query()
         if self._keepalive_task and not self._keepalive_task.done():
             self._keepalive_task.cancel()
         self._keepalive_task = None

@@ -146,7 +146,7 @@ Transport is the standard wrapper with cmd_family 0x0A. Payloads (after the 8-by
 |---|---|
 | Power | `E0 01 00 23` (on) / `E0 01 00 24` (off) + 10 zero bytes |
 | Solid colour | `E0 01 00 C1 <hs_hi> <hs_lo> <V> <cct> <cctV> 00 00 14 00 00` (packed hue and saturation; `00 00 14` is the fade field) |
-| Multi-colour static | `EC 07 00 <bright 01-64> <count> <count x 5-byte colour>` (not implemented; state then reports mode 0x24) |
+| Multi-colour static | `EC 07 00 <bright 01-64> <count> <count x 5-byte colour>` (the five app presets, products 134 and 197 only, see doc 20; state then reports mode 0x24 with fx byte 0x01) |
 | Scene | `E1 21 00 <bright> <type> <otherMode> <direction> <density> <speed> <rotate> <5-byte bg> <count> <count x 5-byte colour>` |
 | White (products 88, 134) | `E0 01 00 C1 00 00 00 00 <cctV> 00 00 14 00 00` (the colour command with V 0 and the white level in cctV; from the app, not captured) |
 | Music mode (device mic) | `EC 03 <micOpen> <bright> <mode 01-09> <afterglow> <sensitivity> <count> <count x 5-byte colour>` (from the app, not captured) |
@@ -201,9 +201,12 @@ sent `E1 21` frames with different speed values, the state reply echoed each one
 `0xC8` (above the app's maximum of `0x64`) was accepted and visibly faster. The
 otherMode, direction and density bytes are named from the app and have not been varied on a device.
 
-State notifications arrive as JSON-wrapped `EA 81` frames. The integration reads power
-and the product ID from them and nothing else for this family yet, so colour and scene
-changes made with the IR remote or the app are not reflected in Home Assistant. Observed layout
+State notifications arrive as JSON-wrapped `EA 81` frames. On products 197, 253 and
+100 the integration reads power, solid colour and brightness, scene speed and whether a
+scene or multi-colour preset is running, so IR remote and app changes show up in Home
+Assistant. Frames within 1.5 s of a command keep HA's colour (the stale-reply rule), and
+a state query 2 s after the last command picks up the settled state. Other products of
+the family read power and the product ID only. Details in doc 08. Observed layout
 (full layout, including the point count and shape bitmask in the tail, in
 [08_state_query_response_parsing.md](08_state_query_response_parsing.md)):
 
