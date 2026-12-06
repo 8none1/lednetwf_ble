@@ -271,6 +271,53 @@ IOTBT_E0_NO_EC03_MUSIC_PRODUCT_IDS: Final = (
     IOTBT_E0_MUSIC_V2_VOICE_CONTROL_PRODUCT_IDS | IOTBT_E0_MUSIC_V2_SYMPHONY_PRODUCT_IDS
 )
 
+# EA 81 read-back for the E0 01 family: the byte 7 values that mean static
+# colour and scene, per product. Products not listed keep power-only read-back,
+# and get no delayed state query (LEDNetWFDevice.has_e0_readback).
+# 197 and 253: 0x24 static, 0x25 scene [capture] (issues #126, #130).
+# 100: 0xA3 static, 0x71 scene [capture] (direct writes, see
+# protocol_docs/10_device_specific.md).
+# 134 reports 0x66 after EC 13 zones and is left out: its static and scene
+# values have not been seen. 87, 88, 195 and 514 have no capture.
+# Byte 8 in static mode: 0x14 one solid colour, 0x01 after an EC 07 multi-colour
+# preset (bytes 11-13 then hold only the last palette colour).
+IOTBT_E0_READBACK_MODES: Final = {
+    197: (0x24, 0x25),
+    253: (0x24, 0x25),
+    100: (0xA3, 0x71),
+}
+IOTBT_E0_READBACK_FX_SOLID: Final = 0x14
+IOTBT_E0_READBACK_FX_MULTICOLOUR: Final = 0x01
+
+# Multi-colour presets (EC 07, protocol.build_iotbt_e0_multicolour_command).
+# Products: ZENGGE hard-codes [134, 197] for this page
+# (command_protocol_lib/wifi&ble/P3_1314_EC.dart, buildP3StaticColorfulRandomCmd).
+# The Dazzle Bright database also gives function p3_random_colorful to 203, 231,
+# 232 and 2456; those are not offered until a capture confirms them.
+IOTBT_E0_MULTICOLOUR_PRODUCT_IDS: Final = frozenset({134, 197})
+# The apps' default list (getDefaultMultiColorList, identical in both apps,
+# voice_control_ii_biz_component/data/static_color_internal_data.dart:6), as RGB.
+# IDs 0xE701 up ("EC 07"), clear of the scene IDs (1-127), the EC 03 music IDs
+# (0x100-0x900), the E1 24 music IDs (0x2401-0x241A) and the 0xFFFE/0xFFFF
+# markers. 8500FF is purple (hue 271), FF2300 orange-red (hue 8).
+IOTBT_E0_MULTICOLOUR_PRESETS: Final = {
+    0xE701: ((0xFF, 0x00, 0x00), (0x00, 0xFF, 0x00)),
+    0xE702: ((0xFF, 0x00, 0x00), (0xFF, 0xFF, 0xFF), (0x00, 0x00, 0xFF)),
+    0xE703: ((0xFF, 0xFF, 0x00), (0xFF, 0x00, 0x00)),
+    0xE704: ((0x85, 0x00, 0xFF), (0xFF, 0x23, 0x00)),
+    0xE705: (
+        (0xFF, 0x00, 0x00), (0x00, 0xFF, 0x00), (0x00, 0x00, 0xFF), (0x00, 0xFF, 0xFF),
+        (0x85, 0x00, 0xFF), (0xFF, 0xFF, 0x00), (0xFF, 0x23, 0x00),
+    ),
+}
+IOTBT_E0_MULTICOLOUR_EFFECTS: Final = {
+    0xE701: "Multi-colour: Red / Green",
+    0xE702: "Multi-colour: Red / White / Blue",
+    0xE703: "Multi-colour: Yellow / Red",
+    0xE704: "Multi-colour: Purple / Orange-Red",
+    0xE705: "Multi-colour: Rainbow",
+}
+
 IOTBT_PROTOCOL_CHOICES: Final = (
     IOTBT_PROTOCOL_AUTO,
     IOTBT_PROTOCOL_TELINK,
@@ -1475,6 +1522,12 @@ def get_effect_list(
             name for eid, name in IOTBT_E0_MUSIC_V2_EFFECTS.items()
             if eid not in iotbt_e0_hidden_scenes
         )
+        # EC 07 multi-colour presets (hidden except on
+        # IOTBT_E0_MULTICOLOUR_PRODUCT_IDS, see protocol.iotbt_e0_hidden_scenes)
+        effects.extend(
+            name for eid, name in IOTBT_E0_MULTICOLOUR_EFFECTS.items()
+            if eid not in iotbt_e0_hidden_scenes
+        )
     elif effect_type == EffectType.IOTBT_SEGMENT:
         # IOTBT segment devices: scenes via 0xE1 0x01, music modes via 0xE1 0x05
         effects = list(IOTBT_SEGMENT_EFFECTS.values())
@@ -1604,6 +1657,9 @@ def get_effect_id(
             if name == effect_name and eid not in iotbt_e0_hidden_scenes:
                 return eid  # Already encoded (mode << 8)
         for eid, name in IOTBT_E0_MUSIC_V2_EFFECTS.items():
+            if name == effect_name and eid not in iotbt_e0_hidden_scenes:
+                return eid
+        for eid, name in IOTBT_E0_MULTICOLOUR_EFFECTS.items():
             if name == effect_name and eid not in iotbt_e0_hidden_scenes:
                 return eid
     elif effect_type == EffectType.IOTBT_SEGMENT:
