@@ -107,6 +107,21 @@ def test_scene_with_other_fx_clears_effect(clock, pid):
     assert d.effect is None
 
 
+@pytest.mark.parametrize("pid", [197, 253, 100])
+@pytest.mark.parametrize("kind", ["static", "scene"])
+def test_running_music_effect_is_left_alone(clock, pid, kind):
+    # What a music mode reports in bytes 7-8 is not captured, so the delayed
+    # query reply must not clear the effect or overwrite the colour.
+    d = make_device(pid)
+    music = next(e for e in d.effect_list if e.startswith("Music:"))
+    d._effect = music
+    d._rgb = (10, 20, 30)
+    mode = STATIC[pid] if kind == "static" else SCENE[pid]
+    d._handle_state_frame(frame(pid, mode, hue=240, sat=100, val=50))
+    assert d.effect == music
+    assert d.rgb_color == (10, 20, 30)
+
+
 def test_scene_speed_above_100_is_clamped(clock):
     d = make_device(197)
     d._handle_state_frame(frame(197, 0x25, fx=0x0A, speed=0xC8))

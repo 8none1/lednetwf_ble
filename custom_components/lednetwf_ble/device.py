@@ -1610,6 +1610,16 @@ class LEDNetWFDevice:
             return
 
         mode, fx = state["mode"], state["fx"]
+        if self._iotbt_e0_music_running():
+            # A music mode (EC 03 / E1 24) is running. What those report in bytes 7-8 has not been captured,
+            # so the effect and colour are left as HA set them; otherwise the
+            # delayed query would clear a running music effect 2 s after it
+            # started.
+            _LOGGER.debug(
+                "[%s] E0 read-back: mode=0x%02X fx=0x%02X not applied while %s runs",
+                self._name, mode, fx, self._effect,
+            )
+            return
         if mode == static_mode and fx == IOTBT_E0_READBACK_FX_SOLID:
             if state["value"] == 0:
                 _LOGGER.debug("[%s] E0 read-back: static colour with V 0, not applied", self._name)
@@ -1646,6 +1656,16 @@ class LEDNetWFDevice:
                 "[%s] E0 read-back: mode=0x%02X fx=0x%02X not read, state left alone",
                 self._name, mode, fx,
             )
+
+    def _iotbt_e0_music_running(self) -> bool:
+        """Return True if the current effect is an E0 01 music mode (ID >= 0x100)."""
+        if not self._effect or self._effect in IOTBT_E0_MULTICOLOUR_EFFECTS.values():
+            return False
+        effect_id = get_effect_id(
+            self._effect, EffectType.IOTBT_E0,
+            iotbt_e0_hidden_scenes=self.iotbt_e0_hidden_scenes,
+        )
+        return effect_id is not None and effect_id >= 0x100
 
     def _iotbt_e0_scene_fx(self, effect_name: str | None) -> int | None:
         """Return the fx byte (byte 4) of an E1 21 scene's template, or None."""
