@@ -1167,6 +1167,17 @@ POWER_3B_FIELD_CONFIRMED_PRODUCT_IDS: Final = frozenset({0x33, 0x35, 0x41})
 #              `31 R G B 00 00 0F cks` ([json] and [asm]); no capture of it.
 COLOUR_0x31_9BYTE_FIELD_CONFIRMED_PRODUCT_IDS: Final = frozenset({0x33})
 
+# RGBCW bulbs whose state (0x81 reply and advert state block) is decoded the
+# way ZENGGE RGBCWBulbDeviceInfo does (issue #106). Products 0x35 and 0x0E use
+# that class, and 0x1E, 0x29 and 0x3B extend the 0x35 class. White/CCT mode is
+# a mode byte in RGBCW_BULB_WHITE_MODES with WW (byte 9) or CW (byte 11) above
+# zero (RGBCWBulbDeviceInfo.o0()). Brightness is (WW + CW) / 255 and the colour
+# temperature CW / (WW + CW) from 2700 K to 6500 K (BaseDeviceInfo, around
+# line 586). Byte 4 is not a colour-mode flag on these bulbs (0x17 on a
+# Bulb_RGBCW_R120 at LED version 9). Otherwise the frame is RGB from bytes 6-8.
+RGBCW_BULB_STATE_PRODUCT_IDS: Final = frozenset({0x35, 0x0E, 0x1E, 0x29, 0x3B})
+RGBCW_BULB_WHITE_MODES: Final = frozenset({0x61, 0x62, 0x63, 0xA1, 0xA2})
+
 # Product 0xA1 (old Symphony): the `symp_scene` effect numbers, 100-399, shown
 # as "Effect 1" to "Effect 300" (the old app's "Build" effects 1-300).
 SYMP_SCENE_FIRST_MODEL: Final = 100

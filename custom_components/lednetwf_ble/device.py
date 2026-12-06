@@ -1750,6 +1750,24 @@ class LEDNetWFDevice:
                 self._color_temp_kelvin, cool_pct,
             )
 
+        elif (
+            rgbcw_white := protocol.decode_rgbcw_bulb_white(
+                self._product_id, result["mode_type"], result["ww"], result["cw"]
+            )
+        ) is not None:
+            # RGBCW bulbs (0x35, 0x0E, 0x1E, 0x29, 0x3B), issue #106: white
+            # when the mode byte is 0x61/0x62/0x63/0xA1/0xA2 and WW (byte 9)
+            # or CW (byte 11) is above zero, whatever byte 4 holds. ZENGGE
+            # RGBCWBulbDeviceInfo; frames with WW = CW = 0 fall through to RGB.
+            self._effect = None
+            self._rgb = None
+            self._brightness, self._color_temp_kelvin = rgbcw_white
+            _LOGGER.debug(
+                "RGBCW bulb white (0x%02X/0x%02X): WW=%d CW=%d -> brightness=%d, %dK",
+                result["mode_type"], result["sub_mode"], result["ww"], result["cw"],
+                self._brightness, self._color_temp_kelvin,
+            )
+
         elif result.get("is_white_mode"):
             # White/CCT mode - brightness from value1 (byte 5), scaled 0-100 → 0-255
             self._effect = None
@@ -3552,6 +3570,22 @@ class LEDNetWFDevice:
             # CCT/White mode - update color temperature
             temp_pct = result.get("color_temp_percent")
             bright_pct = result.get("brightness_percent")
+            white_kelvin = result.get("white_kelvin")
+            white_brightness = result.get("white_brightness")
+
+            if white_kelvin is not None and white_brightness is not None:
+                # RGBCW bulb (issue #106): already in kelvin and 0-255, the
+                # same values the 0x81 reply gives, so the two never disagree
+                if self._color_temp_kelvin != white_kelvin:
+                    self._color_temp_kelvin = white_kelvin
+                    changed = True
+                if self._brightness != white_brightness:
+                    self._brightness = white_brightness
+                    changed = True
+                # Clear a stale colour or effect even when the values match
+                if self._rgb is not None or self._effect is not None:
+                    changed = True
+                temp_pct = bright_pct = None
 
             if temp_pct is not None and not self.has_fixed_white:
                 # Convert percent to Kelvin

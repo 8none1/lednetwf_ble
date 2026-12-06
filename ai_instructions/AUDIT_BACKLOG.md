@@ -28,7 +28,7 @@ Known leftovers from the 3.0.1 reviews:
 
 | ID | What | Why deferred |
 |---|---|---|
-| M16 `state_parsing-simple-white-readback` | SIMPLE RGBW/RGBCW white mode read from byte 4, which is colour order + wiring | Changes what HA shows on every RGBW/RGBCW lamp; get one RGBCW capture first |
+| M16 `state_parsing-simple-white-readback` | SIMPLE RGBW/RGBCW white mode read from byte 4, which is colour order + wiring | **Done** for RGBCW bulbs 0x35, 0x0E, 0x1E, 0x29, 0x3B after the issue #106 capture (6 December 2026, `RGBCW_BULB_STATE_PRODUCT_IDS`). The RGBW products (4, 32, 37, 38, 68, 84) and controllers 0x06/0x07 are unchanged. |
 | M17 `state_parsing-cct-products` | CCT-only products never read back colour temperature; brightness from wrong bytes | Same: capture first |
 | `adverts_routing-15` | Format B advert white read as percentages instead of WW/CW levels | V1 products only, after one capture |
 | M18 `state_parsing-a1-u16-mode` | 0xA1 mode is 16 bits (bytes 3-4) | 3.0.1 logs the raw bytes; decide from a user log |

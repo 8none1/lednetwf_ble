@@ -31,6 +31,8 @@ from .const import (
     IOTBT_E0_WHITE_SCENE_IDS,
     MIN_KELVIN,
     MAX_KELVIN,
+    RGBCW_BULB_STATE_PRODUCT_IDS,
+    RGBCW_BULB_WHITE_MODES,
     SYMPHONY_BG_COLOR_EFFECTS,
     SOUND_REACTIVE_MARKER,
     CANDLE_MODE_MARKER,
@@ -157,6 +159,32 @@ def kelvin_to_ww_cw(kelvin: int, brightness: int = 255) -> Tuple[int, int]:
     ww = int(warm_ratio * brightness)
     cw = int(cool_ratio * brightness)
     return (ww, cw)
+
+
+def decode_rgbcw_bulb_white(
+    product_id: int | None, mode_type: int, ww: int, cw: int
+) -> Tuple[int, int] | None:
+    """
+    Decode white/CCT state for the RGBCW bulbs in RGBCW_BULB_STATE_PRODUCT_IDS.
+
+    Source: ZENGGE RGBCWBulbDeviceInfo.o0() (white when the mode byte is
+    0x61/0x62/0x63/0xA1/0xA2 and WW or CW is above zero), brightness
+    (WW + CW) / 255, colour temperature CW / (WW + CW) mapped linearly from
+    2700 K to 6500 K (BaseDeviceInfo). Issue #106.
+
+    Returns (brightness 0-255, kelvin) in white mode, or None when the product
+    is not one of these bulbs or the frame is RGB (WW = CW = 0 included).
+    """
+    if product_id not in RGBCW_BULB_STATE_PRODUCT_IDS:
+        return None
+    if mode_type not in RGBCW_BULB_WHITE_MODES:
+        return None
+    total = ww + cw
+    if total <= 0:
+        return None
+    brightness = min(255, total)
+    kelvin = int(MIN_KELVIN + (MAX_KELVIN - MIN_KELVIN) * cw / total)
+    return (brightness, kelvin)
 
 
 # =============================================================================
@@ -3539,11 +3567,37 @@ def parse_manufacturer_data(
         effect_id = None
         effect_speed = None
 
+        # RGBCW bulbs (RGBCW_BULB_STATE_PRODUCT_IDS) in white mode: brightness
+        # 0-255 and kelvin, same decode as the 0x81 reply (issue #106)
+        white_brightness = None
+        white_kelvin = None
+
         if ble_version >= 5 and len(data) >= 22:
             mode_type = data[15]  # 0x61=color/white, 0x25=effect
             sub_mode = data[16]
 
-            if mode_type == 0x61:
+            # The state block mirrors the 0x81 reply from byte 2: WW is
+            # data[21] and CW data[23]
+            rgbcw_white = None
+            if len(data) >= 24:
+                rgbcw_white = decode_rgbcw_bulb_white(
+                    product_id, mode_type, data[21], data[23]
+                )
+
+            if rgbcw_white is not None:
+                white_brightness, white_kelvin = rgbcw_white
+                color_mode = 'cct'
+                brightness_percent = round(white_brightness * 100 / 255)
+                color_temp_percent = round(
+                    (white_kelvin - MIN_KELVIN) * 100 / (MAX_KELVIN - MIN_KELVIN)
+                )
+                _LOGGER.debug(
+                    "%sManu data RGBCW bulb white (0x%02X/0x%02X): WW=%d CW=%d -> "
+                    "brightness=%d, %dK",
+                    log_prefix, mode_type, sub_mode, data[21], data[23],
+                    white_brightness, white_kelvin,
+                )
+            elif mode_type == 0x61:
                 # Color or white mode
                 if simple_effects and sub_mode == 0x23:
                     # SIMPLE devices echo the power state into sub_mode instead
@@ -3608,6 +3662,16 @@ def parse_manufacturer_data(
                     _LOGGER.debug(
                         "%sManu data unified state (0x61/0x%02X, flag 0x%02X): mode=%s rgb=%s",
                         log_prefix, sub_mode, data[24], color_mode, rgb
+                    )
+                elif product_id in RGBCW_BULB_STATE_PRODUCT_IDS:
+                    # RGBCW bulbs: byte 16 is not a colour-mode flag (0x17 on
+                    # 0x35, issue #106). WW and CW are zero here, so this is RGB
+                    # (ZENGGE RGBCWBulbDeviceInfo.o0()).
+                    color_mode = 'rgb'
+                    rgb = (data[18], data[19], data[20])
+                    _LOGGER.debug(
+                        "%sManu data RGBCW bulb RGB (0x61/0x%02X): rgb=%s",
+                        log_prefix, sub_mode, rgb
                     )
                 else:
                     # Log full state bytes for debugging unknown sub-modes
@@ -3730,6 +3794,9 @@ def parse_manufacturer_data(
             "brightness_percent": brightness_percent,
             "effect_id": effect_id,
             "effect_speed": effect_speed,
+            # RGBCW bulb white mode only (issue #106), else None
+            "white_brightness": white_brightness,
+            "white_kelvin": white_kelvin,
         }
 
         # Log comprehensive summary of parsed manufacturer data

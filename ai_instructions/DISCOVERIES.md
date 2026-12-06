@@ -4,6 +4,16 @@ This document tracks significant findings and corrections made during the revers
 
 ## Documentation Errors Found and Fixed
 
+### RGBCW bulb white read-back (issue #106)
+
+**Date**: 6 December 2026 (branch `fix/106-rgbcw-white-decode`)
+
+A Bulb_RGBCW_R120 (product 0x35, LED version 9) in white reports `81 35 23 61 17 01 00 00 00 FF 09 00 0F 69`.
+Byte 4 (`17`) is not a colour-mode flag, so the integration read the frame as black at brightness 0 and the
+brightness slider re-sent black. ZENGGE `RGBCWBulbDeviceInfo` decides white from WW (byte 9) and CW (byte 11) in
+modes 61/62/63/A1/A2; Dazzle reads the same bytes. Products 0x35, 0x0E, 0x1E, 0x29 and 0x3B now decode that way in
+the `81` reply and the advert. The slider then sends legacy `31 00 00 00 WW CW 0F 0F`. Byte 12 is not used. Doc 08.
+
 ### Command audit against Dazzle Bright and ZENGGE (docs only)
 
 **Date**: 5 December 2026 (branch `docs/command-audit-2026-12`)
