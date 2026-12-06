@@ -21,6 +21,8 @@ from .const import (
     IOTBT_E0_MAX_FX_BY_PRODUCT,
     IOTBT_E0_MUSIC_EFFECTS,
     IOTBT_E0_HIDDEN_MUSIC_BY_PRODUCT,
+    IOTBT_E0_MULTICOLOUR_PRESETS,
+    IOTBT_E0_MULTICOLOUR_PRODUCT_IDS,
     IOTBT_E0_MUSIC_V2_EFFECTS,
     IOTBT_E0_MUSIC_V2_SYMPHONY_EFFECTS,
     IOTBT_E0_MUSIC_V2_SYMPHONY_PRODUCT_IDS,
@@ -31,6 +33,8 @@ from .const import (
     IOTBT_E0_WHITE_SCENE_IDS,
     MIN_KELVIN,
     MAX_KELVIN,
+    RGBCW_BULB_STATE_PRODUCT_IDS,
+    RGBCW_BULB_WHITE_MODES,
     SYMPHONY_BG_COLOR_EFFECTS,
     SOUND_REACTIVE_MARKER,
     CANDLE_MODE_MARKER,
@@ -157,6 +161,32 @@ def kelvin_to_ww_cw(kelvin: int, brightness: int = 255) -> Tuple[int, int]:
     ww = int(warm_ratio * brightness)
     cw = int(cool_ratio * brightness)
     return (ww, cw)
+
+
+def decode_rgbcw_bulb_white(
+    product_id: int | None, mode_type: int, ww: int, cw: int
+) -> Tuple[int, int] | None:
+    """
+    Decode white/CCT state for the RGBCW bulbs in RGBCW_BULB_STATE_PRODUCT_IDS.
+
+    Source: ZENGGE RGBCWBulbDeviceInfo.o0() (white when the mode byte is
+    0x61/0x62/0x63/0xA1/0xA2 and WW or CW is above zero), brightness
+    (WW + CW) / 255, colour temperature CW / (WW + CW) mapped linearly from
+    2700 K to 6500 K (BaseDeviceInfo). Issue #106.
+
+    Returns (brightness 0-255, kelvin) in white mode, or None when the product
+    is not one of these bulbs or the frame is RGB (WW = CW = 0 included).
+    """
+    if product_id not in RGBCW_BULB_STATE_PRODUCT_IDS:
+        return None
+    if mode_type not in RGBCW_BULB_WHITE_MODES:
+        return None
+    total = ww + cw
+    if total <= 0:
+        return None
+    brightness = min(255, total)
+    kelvin = int(MIN_KELVIN + (MAX_KELVIN - MIN_KELVIN) * cw / total)
+    return (brightness, kelvin)
 
 
 # =============================================================================
@@ -488,6 +518,56 @@ def build_iotbt_e0_paint_command(
         white = round(bright * max(0, min(255, w)) / 255)
         raw_cmd += bytearray([0x00, hs_hi, hs_lo, val, 0x00, white, 0x00])
     return wrap_command(raw_cmd, cmd_family=0x0A)
+
+
+def build_iotbt_e0_multicolour_command(
+    colors: list[tuple[int, int, int]] | tuple[tuple[int, int, int], ...],
+    brightness: int = 100,
+) -> bytearray:
+    """Static multi-colour preset (EC 07) for the E0 01 family.
+
+        EC 07 00 <brightness 1-100> <n> n * [hs_hi hs_lo V cct cctV]
+
+    hs = ((hue & 0x1FF) << 7) | (sat & 0x7F), hue 0-359, sat and V 0-100, cct
+    and cctV 0. No checksum. From buildP3StaticColorfulRandomCmd in both
+    vendor apps (Dazzle Bright :279, ZENGGE
+    command_protocol_lib/wifi&ble/P3_1314_EC.dart:265). Confirmed on product
+    197 (issue #126): EC 07 00 64 02 05 64 64 00 00 87 64 64 00 00 lit the
+    string orange and purple (hue 10 and 270, sat 100).
+
+    colors: (r, g, b), 0-255. Each entry's V is the colour's own value (100
+    for a fully saturated or white colour); the overall level goes in byte 3.
+    cmd_family 0x0A, as EC 13 for this family.
+    """
+    raw_cmd = bytearray([0xEC, 0x07, 0x00, max(1, min(100, brightness)), len(colors) & 0xFF])
+    for r, g, b in colors:
+        h, s, v = rgb_to_hsv(r, g, b)
+        hs_hi, hs_lo = pack_hue_saturation(h % 360, max(0, min(100, s)))
+        raw_cmd += bytearray([hs_hi, hs_lo, max(0, min(100, v)), 0x00, 0x00])
+    return wrap_command(raw_cmd, cmd_family=0x0A)
+
+
+def parse_iotbt_e0_state2(data: bytes) -> dict | None:
+    """Read the mode, colour and speed fields of an E0 01 family EA 81 reply.
+
+    Layout (both vendor apps, Dazzle Bright analysis/C_state_parsing.md 3.1-3.3):
+    6 power, 7 mode, 8 mode value (fx), 9 speed, 10 colour type, 11-12 packed
+    hue/sat (hue = b11 << 1 | b12 >> 7, sat = b12 & 0x7F), 13 V 0-100, 14 cct,
+    15 cctV. What byte 7 means is per product (const.IOTBT_E0_READBACK_MODES).
+    None if the frame is too short.
+    """
+    if len(data) < 16 or data[0] != 0xEA or data[1] != 0x81:
+        return None
+    return {
+        "mode": data[7],
+        "fx": data[8],
+        "speed": data[9],
+        "hue": ((data[11] << 1) | (data[12] >> 7)) % 360,
+        "saturation": min(100, data[12] & 0x7F),
+        "value": min(100, data[13]),
+        "cct": data[14],
+        "cct_value": data[15],
+    }
 
 
 # Scene payloads (E1 21 ...) for the same family. Keyed like const.IOTBT_E0_EFFECTS.
@@ -933,6 +1013,10 @@ def iotbt_e0_hidden_scenes(
     if product_id not in IOTBT_E0_WARM_WHITE_PRODUCT_IDS:
         # White-LED scenes show nothing without a warm-white channel.
         hidden.update(IOTBT_E0_WHITE_SCENE_IDS)
+    if product_id not in IOTBT_E0_MULTICOLOUR_PRODUCT_IDS:
+        # EC 07 multi-colour presets: only the products the vendor app sends
+        # them to.
+        hidden.update(IOTBT_E0_MULTICOLOUR_PRESETS)
     for eid in IOTBT_E0_EFFECTS:
         template = table.get(eid)
         if template is None or eid in versioned:
@@ -1340,6 +1424,8 @@ def iotbt_music_default_sensitivity(effect_type: EffectType, effect_id: int) -> 
     if effect_id in (SOUND_REACTIVE_MARKER, CANDLE_MODE_MARKER):
         return None
     if effect_type == EffectType.IOTBT_E0:
+        if effect_id in IOTBT_E0_MULTICOLOUR_PRESETS:
+            return None
         if effect_id in IOTBT_E0_MUSIC_V2_MODES:
             return IOTBT_E0_MUSIC_V2_DEFAULT_SENSITIVITY
         if effect_id >= 0x100:
@@ -2318,6 +2404,11 @@ def build_effect_command(
           Speed parameter is used as mic sensitivity for music mode
     """
     if effect_type == EffectType.IOTBT_E0:
+        if effect_id in IOTBT_E0_MULTICOLOUR_PRESETS:
+            # EC 07 multi-colour preset; no speed.
+            return build_iotbt_e0_multicolour_command(
+                IOTBT_E0_MULTICOLOUR_PRESETS[effect_id], brightness
+            )
         if effect_id in IOTBT_E0_MUSIC_V2_MODES:
             # E1 24 music mode; speed carries the mic sensitivity here too.
             return build_iotbt_e0_music_v2_command(effect_id, brightness, speed)
@@ -3539,11 +3630,37 @@ def parse_manufacturer_data(
         effect_id = None
         effect_speed = None
 
+        # RGBCW bulbs (RGBCW_BULB_STATE_PRODUCT_IDS) in white mode: brightness
+        # 0-255 and kelvin, same decode as the 0x81 reply (issue #106)
+        white_brightness = None
+        white_kelvin = None
+
         if ble_version >= 5 and len(data) >= 22:
             mode_type = data[15]  # 0x61=color/white, 0x25=effect
             sub_mode = data[16]
 
-            if mode_type == 0x61:
+            # The state block mirrors the 0x81 reply from byte 2: WW is
+            # data[21] and CW data[23]
+            rgbcw_white = None
+            if len(data) >= 24:
+                rgbcw_white = decode_rgbcw_bulb_white(
+                    product_id, mode_type, data[21], data[23]
+                )
+
+            if rgbcw_white is not None:
+                white_brightness, white_kelvin = rgbcw_white
+                color_mode = 'cct'
+                brightness_percent = round(white_brightness * 100 / 255)
+                color_temp_percent = round(
+                    (white_kelvin - MIN_KELVIN) * 100 / (MAX_KELVIN - MIN_KELVIN)
+                )
+                _LOGGER.debug(
+                    "%sManu data RGBCW bulb white (0x%02X/0x%02X): WW=%d CW=%d -> "
+                    "brightness=%d, %dK",
+                    log_prefix, mode_type, sub_mode, data[21], data[23],
+                    white_brightness, white_kelvin,
+                )
+            elif mode_type == 0x61:
                 # Color or white mode
                 if simple_effects and sub_mode == 0x23:
                     # SIMPLE devices echo the power state into sub_mode instead
@@ -3608,6 +3725,16 @@ def parse_manufacturer_data(
                     _LOGGER.debug(
                         "%sManu data unified state (0x61/0x%02X, flag 0x%02X): mode=%s rgb=%s",
                         log_prefix, sub_mode, data[24], color_mode, rgb
+                    )
+                elif product_id in RGBCW_BULB_STATE_PRODUCT_IDS:
+                    # RGBCW bulbs: byte 16 is not a colour-mode flag (0x17 on
+                    # 0x35, issue #106). WW and CW are zero here, so this is RGB
+                    # (ZENGGE RGBCWBulbDeviceInfo.o0()).
+                    color_mode = 'rgb'
+                    rgb = (data[18], data[19], data[20])
+                    _LOGGER.debug(
+                        "%sManu data RGBCW bulb RGB (0x61/0x%02X): rgb=%s",
+                        log_prefix, sub_mode, rgb
                     )
                 else:
                     # Log full state bytes for debugging unknown sub-modes
@@ -3730,6 +3857,9 @@ def parse_manufacturer_data(
             "brightness_percent": brightness_percent,
             "effect_id": effect_id,
             "effect_speed": effect_speed,
+            # RGBCW bulb white mode only (issue #106), else None
+            "white_brightness": white_brightness,
+            "white_kelvin": white_kelvin,
         }
 
         # Log comprehensive summary of parsed manufacturer data

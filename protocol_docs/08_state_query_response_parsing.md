@@ -118,7 +118,9 @@ The app's V1 parser derives white state from the two white levels: `cct% = CW / 
 | CCT lamps 9 and 28 (`wifibleLightStandardV1_1`) | Brightness = byte 11, cool share = byte 9, in modes 61/62/63, no byte 4 test. | **[java]** ZENGGE `StandardCCTDeviceInfo.java:16-62`; **[asm]** Dazzle `base_device.dart:2333, 2837` |
 | Dimmers (23, 33, 65; move to V2 at LED version 4) | Brightness = byte 6, no mode test. | **[asm]**, **[java]** |
 
-The integration does not follow these rules yet: it takes white only when byte 4 is `0F`, reads CCT-only products as HSV of bytes 6-8, and reads 9 and 28 from byte 5. After a `31 00 00 00 WW CW` white command the reply carries RGB `00 00 00`, so a SIMPLE RGBCW device reads back at brightness 0 **[inferred]**. No capture of SIMPLE RGBW/RGBCW white, CCT-only, 9/28 or dimmer replies exists.
+**RGBCW bulbs 0x35, 0x0E, 0x1E, 0x29, 0x3B (issue #106).** The integration decodes these the ZENGGE way, in the `81` reply and the advert state block (WW at manufacturer byte 21, CW at 23). White when byte 3 is `61`/`62`/`63`/`A1`/`A2` and WW or CW is above zero, whatever byte 4 holds (`17` on a Bulb_RGBCW_R120 at LED version 9). HA brightness = min(255, WW + CW), kelvin = 2700 + 3800 x CW / (WW + CW). Otherwise RGB from bytes 6-8. Byte 12 is not read: Dazzle reads it as the mode (`F0`/`0F`/`5A`, `parserWifiBleV1LightStandardState`), but it is `F0` on 0x08 at all times and `0F` on an RGB-only 0x33 showing colour. Sources: **[java]** ZENGGE `RGBCWBulbDeviceInfo.java:66, 192`, `BaseDeviceInfo.java:586-587`, `COMM/Protocol/b.java:45-68`; **[asm]** Dazzle `default_state_prootocol_parser.dart:7910-8130`; **[capture]** issue #106 `81 35 23 61 17 01 00 00 00 FF 09 00 0F 69` (warm white, full brightness).
+
+For the other products the integration does not follow these rules yet: it takes white only when byte 4 is `0F`, reads CCT-only products as HSV of bytes 6-8, and reads 9 and 28 from byte 5. After a `31 00 00 00 WW CW` white command the reply carries RGB `00 00 00`, so a SIMPLE RGBCW device reads back at brightness 0 **[inferred]**. No capture of SIMPLE RGBW/RGBCW white, CCT-only, 9/28 or dimmer replies exists.
 
 **Checksum.** ZENGGE's legacy Java checks the byte 13 checksum of `81` replies and the last byte of `63` replies (`b.java:44-51, 157-159`) **[java]**. The integration accepts them unchecked; every capture in the repository passes the check.
 
@@ -214,11 +216,32 @@ The CarrierWave tail has not been checked against a device. Product 253 has no d
 |---|---|
 | All `IOTBT` | Power (byte 6). Product ID (bytes 3-4), when no advert has given one. |
 | Segment | Segment count (23), LEDs per segment (17-18), IC type id (16, as the `ic_type_id` attribute), white mode and white brightness (15), scene speed (9) |
-| E0 01, curtain-light, v3 | Nothing else. Changes made with a remote or the app are not followed, apart from power. |
+| E0 01, products 197, 253, 100 | Static colour (H/S from 11-12, V from 13 as brightness) when byte 8 is `0x14`; multi-colour preset running when byte 8 is `0x01`; scene speed (9). See "E0 01 read-back" below |
+| E0 01, other products; curtain-light; v3 | Nothing else. Changes made with a remote or the app are not followed, apart from power. |
 
 Segment colour bytes (11-13) are not applied: the bytes lag by one command **[capture]** (issue #114), so applying them would make the colour picker jump back. The scene is not mapped back to a name, because several scenes share a `performMode`.
 
 Dimming a running scene with the IR remote changes no byte of the E0 01 reply **[capture]** (issue #130).
+
+### E0 01 read-back
+
+Fields **[asm]** (both apps, Dazzle Bright `analysis/C_state_parsing.md` 3.1-3.3): 6 power (`0x23` on), 7 mode, 8 mode value (fx), 9 speed, 10 colour type, 11-12 packed hue/sat (hue = `b11 << 1 | b12 >> 7`, sat = `b12 & 0x7F`, 0-100), 13 V 0-100, 14 cct, 15 cctV.
+
+| Product | Static | Scene | Source |
+|---|---|---|---|
+| 197, 253 | `0x24` | `0x25` | **[capture]** issues #126, #130 |
+| 100 | `0xA3` | `0x71` | **[capture]** direct writes, doc 10 |
+| 134 | `0x66` after `EC 13` zones | | **[device]** issue #155; read as neither, state left alone |
+| 87, 88, 195, 514 | | | Unknown: power only |
+
+In static mode byte 8 is `0x14` for one solid colour and `0x01` after an `EC 07` multi-colour preset; bytes 11-13 then hold only the last palette colour, so no colour is applied and only a preset's effect name is kept. The scene speed byte can exceed 100 (`0xC8` was accepted on 197) and is clamped to 1-100. Scene brightness is not readable. Several scenes share an fx byte, so the scene name is never guessed: the current effect is kept if its template has the reported fx byte, else the effect is cleared. Implementation: `LEDNetWFDevice._apply_iotbt_e0_state`, `protocol.parse_iotbt_e0_state2`, `const.IOTBT_E0_READBACK_MODES`.
+
+**Stale-reply rule.** The notification straight after a colour command carries the colour from before that command; a state query later returns the right colour **[capture]** (issue #114, segment family). Both vendor apps query only on connect (ZENGGE also when a page opens), buffer incoming state for 2 s, and never re-query after commands **[asm]**. The integration, on products 197, 253 and 100 only, is optimistic about its own commands:
+1. A state frame arriving within `OWN_COMMAND_REPLY_IGNORE_SECONDS` (2 s) of our last command is the reply to that command and is dropped whole, power included. HA keeps what it sent. Each command restarts the window.
+2. A frame with no command of ours in the last 2 s (IR remote, vendor app) applies in full, as does the reply to an explicit state query (on connect).
+3. No state query is sent after commands, as in both apps.
+
+Whether the E0 01 family has the same one-command lag as the segment family is **[inferred]**: no E0 01 capture shows it either way. Dropping the reply costs nothing if it does not, because HA already shows what it sent. A remote press within 2 s of an HA command is missed until the next frame or reconnect.
 
 ---
 
@@ -231,7 +254,7 @@ Dimming a running scene with the IR remote changes no byte of the E0 01 reply **
 
 - White state read-back on SIMPLE RGBW/RGBCW, CCT-only, 9/28 and dimmer products (see "White state in the app"). One capture of each is worth having before the code changes.
 - What the 0xA1 frame shows in bytes 3-4 while an effect runs.
-- Parsing the E0 01 family's `EA 81` frame: speed, colour, white, point count and the shape bitmask. Needs one full-length reply from a product 197 and a product 253 first.
+- E0 01 `EA 81`: white (cct/cctV) on the warm-white products, point count and the shape bitmask, and the mode byte values of 134 (outside zones), 87, 88, 195 and 514.
 - Applying the LED count from bytes 17-18 for curtain and ceiling-lamp products.
 - Whether a ring light or fill light (products 0x53, 0x1D) answers `EA 81 8A 8B`.
 - The curtain-light family's mode values `66`/`67` appear nowhere in the Flutter app's parser.

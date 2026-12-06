@@ -28,11 +28,13 @@ Known leftovers from the 3.0.1 reviews:
 
 | ID | What | Why deferred |
 |---|---|---|
-| M16 `state_parsing-simple-white-readback` | SIMPLE RGBW/RGBCW white mode read from byte 4, which is colour order + wiring | Changes what HA shows on every RGBW/RGBCW lamp; get one RGBCW capture first |
+| M16 `state_parsing-simple-white-readback` | SIMPLE RGBW/RGBCW white mode read from byte 4, which is colour order + wiring | **Done** for RGBCW bulbs 0x35, 0x0E, 0x1E, 0x29, 0x3B after the issue #106 capture (6 December 2026, `RGBCW_BULB_STATE_PRODUCT_IDS`). The RGBW products (4, 32, 37, 38, 68, 84) and controllers 0x06/0x07 are unchanged. |
 | M17 `state_parsing-cct-products` | CCT-only products never read back colour temperature; brightness from wrong bytes | Same: capture first |
 | `adverts_routing-15` | Format B advert white read as percentages instead of WW/CW levels | V1 products only, after one capture |
 | M18 `state_parsing-a1-u16-mode` | 0xA1 mode is 16 bits (bytes 3-4) | 3.0.1 logs the raw bytes; decide from a user log |
 | M3 full fix | 0xA1 LED settings: 13-byte `62` write with IC timing table, 12-byte reply | 3.0.1 only hides the settings on 161 |
+| Segment colour read-back | Apply `EA 81` colour on the segment family with the E0 01 rule (drop the frame within 2 s of our own command) | The rule is new on E0 01; see how it behaves there first. Doc 08 |
+| Advert colour on IOTBT lights (#166) | Decode colour, mode, scene and speed from IOTBT adverts; today only power is read | Adverts can lag minutes behind the real state (DISCOVERIES, 30 November 2026). Needs a freshness rule from the apps and a capture. Tracked in issue #166 |
 
 ## Missing features (decisions, 5 December 2026)
 
@@ -42,7 +44,7 @@ Known leftovers from the 3.0.1 reviews:
 | 3 | Standalone brightness `3B 01` for ~40 products | Yes, beta only; keep the #99 rule |
 | 4 | Per-segment colours on the segment family via `set_zones` + E1 03 | Yes, beta |
 | 5 | Colour temperature on 62, segment lamps with a white tab, 0xA3/A4/A6, RGBW curtains | Yes, after a capture |
-| 7 | Fuller state read-back (E0 family EA 81 speed/HSV/CCT, mic state) | Yes, beta |
+| 7 | Fuller state read-back (E0 family EA 81 speed/HSV/CCT, mic state) | E0 01 part done 6 December 2026 for 197, 253, 100 (colour, scene speed, scene/preset running; stale-reply rule in doc 08). CCT, mic state and the other products still open |
 | 10 | Candle on more products via `E0 03` | No for now: Candle Mode already exists on 0x08/0x3C/0x54/0x5B; E0 03 needs a capture |
 | 2 | Power-on behaviour (E0 0B / E0 0C) | Not now: low value |
 | 6 | Device-side sleep timer | No |
@@ -53,6 +55,8 @@ Known leftovers from the 3.0.1 reviews:
 
 | ID | What |
 |---|---|
+| `EC 01` on 253 / 514 | Static multi-colour (`buildP3StaticColorfulCmd`), the app's colourful tab. Not implemented |
+| `EC 07` on 203 / 231 / 232 / 2456 | Dazzle's database gives these `p3_random_colorful`; ZENGGE sends `EC 07` on 134 and 197 only, which is all the integration offers |
 | M5 | LEDnetWF-named 170-173, 83, 86 get legacy Symphony commands; both apps use E1/E0 (or E2) |
 | M7 `classic_effects-02` | E0 02 IDs 37-56 on classic SIMPLE v3; app uses 1-36 RGB, 37-44 CCT |
 | M8 `classic_effects-06` | 0x54 gets Candle Mode and 0x38 effects its DB row does not declare |

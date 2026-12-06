@@ -294,11 +294,27 @@ The two pages have different mode lists **[asm]**.
 
 **Status: not captured and not tested on a device.** The layout, the mode numbers and each mode's defaults are from the app. The isOpen value is an assumption. An earlier report gave both pages the eight `musicDefaultList` modes; the Symphony page has its own list.
 
+## Multi-colour presets (`EC 07`, E0 01 family)
+
+`EC 07 00 <brightness 01-64> <count> count x [hs_hi hs_lo V cct cctV]`, no checksum, cmdId `0x0A`. hs = ((hue & 0x1FF) << 7) | (sat & 0x7F), hue 0-359, sat and V 0-100, cct and cctV 0. Builder: `buildP3StaticColorfulRandomCmd` in both apps (Dazzle Bright :279, ZENGGE `command_protocol_lib/wifi&ble/P3_1314_EC.dart:265`) **[asm]**. Confirmed on product 197 (issue #126): `EC 07 00 64 02 05 64 64 00 00 87 64 64 00 00` lit the string orange and purple (hue 10 and 270) **[capture]**. The colour list is a palette the controller spreads along the string, not a bulb map.
+
+Implemented as effects (`protocol.build_iotbt_e0_multicolour_command`, `const.IOTBT_E0_MULTICOLOUR_PRESETS`) on products 134 and 197 only: ZENGGE hard-codes `[134, 197]` for this page. The Dazzle Bright database also gives function `p3_random_colorful` to 203, 231, 232 and 2456; those are not offered until a capture confirms them. The five presets are the apps' `getDefaultMultiColorList` (identical in both apps, `voice_control_ii_biz_component/data/static_color_internal_data.dart:6`), each colour at V 100:
+
+| Effect ID | Name | Colours |
+|---|---|---|
+| `0xE701` | Multi-colour: Red / Green | FF0000, 00FF00 |
+| `0xE702` | Multi-colour: Red / White / Blue | FF0000, FFFFFF (sat 0), 0000FF |
+| `0xE703` | Multi-colour: Yellow / Red | FFFF00, FF0000 |
+| `0xE704` | Multi-colour: Purple / Orange-Red | 8500FF (hue 271), FF2300 (hue 8) |
+| `0xE705` | Multi-colour: Rainbow | FF0000, 00FF00, 0000FF, 00FFFF, 8500FF, FFFF00, FF2300 |
+
+Byte 3 is HA's brightness (0-255 scaled to 1-100). A brightness change while a preset runs resends `EC 07` at the new level. The preset has no speed. Afterwards the state reply shows the static mode with byte 8 `0x01`, and bytes 11-13 hold only the last palette colour, so no colour is read back (see doc 08). Only the 197 capture above has been seen on hardware; the five preset payloads and product 134 are from the app.
+
 ## Related commands that are not implemented
 
 | Command | Layout | Evidence |
 |---|---|---|
-| `EC 07` | Multi-colour static on the E0 01 family: `EC 07 00 <bright> <count> count x 5-byte colour` | **[capture]** issue #126 |
+| `EC 01` | Static multi-colour, the app's "colourful" tab: `EC 01 00 <arg> + 5 bytes per colour`, same colour unit | **[asm]** `buildP3StaticColorfulCmd` :6. Not implemented: no capture (253 and 514 would be the products to test) |
 | `E1 30` | Multi-colour static with white: `E1 30 <preview> <allBrightness> <n> n x 5-byte colour`, n up to 8 | **[asm]** `symphony2.0_E1.dart:1219` |
 | `E1 06` / `E1 25` | Music state query, V1 / V2 | **[asm]** `magichome2_send_command/src/mic/builder.dart:6-121` |
 | `E1 27` / `E1 28` / `E1 2A` | Music carousel: switch, switch query, brightness and sensitivity | **[asm]** `music/builder.dart:6-227` |

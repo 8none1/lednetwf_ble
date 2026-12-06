@@ -44,6 +44,10 @@ from .const import (
     SOUND_REACTIVE_MARKER,
     CANDLE_MODE_MARKER,
     IOTBT_E0_PRODUCT_IDS,
+    IOTBT_E0_MULTICOLOUR_EFFECTS,
+    IOTBT_E0_READBACK_FX_MULTICOLOUR,
+    IOTBT_E0_READBACK_FX_SOLID,
+    IOTBT_E0_READBACK_MODES,
     IOTBT_E0_WARM_WHITE_PRODUCT_IDS,
     IOTBT_E0_PAINT_WHITE_PRODUCT_IDS,
     IOTBT_V3_PRODUCT_IDS,
@@ -72,6 +76,15 @@ _LOGGER = logging.getLogger(__name__)
 # How long after the last command a state frame is treated as possibly stale.
 # Replies seen on product 0xA3 and 0x1D arrive 100-200 ms after their command.
 STATE_SETTLE_SECONDS = 0.5
+
+# E0 01 family read-back (has_e0_readback). The notification straight after a
+# colour command carries the colour from before that command [capture] (issue
+# #114, segment family). HA is optimistic about its own commands, so a state
+# frame arriving within this long of our last command is dropped whole. A frame
+# with no recent command (IR remote, vendor app) applies, and so does the reply
+# to an explicit state query (connect). Neither vendor app re-queries after a
+# command.
+OWN_COMMAND_REPLY_IGNORE_SECONDS = 2.0
 
 
 def _client_mtu(client: Any) -> int | None:
@@ -230,6 +243,10 @@ class LEDNetWFDevice:
         self._last_command_time: float = float("-inf")
         self._held_state_frame: bytes | None = None
         self._held_state_timer: asyncio.TimerHandle | None = None
+
+        # E0 01 family read-back: the debounced state query after commands,
+        # and whether its reply is still due (it then counts as a reply to an
+        # explicit query and bypasses both holds).
 
     @property
     def address(self) -> str:
@@ -919,6 +936,19 @@ class LEDNetWFDevice:
         return self._advertised_product_id in IOTBT_E0_PRODUCT_IDS
 
     @property
+    def has_e0_readback(self) -> bool:
+        """Return True if this E0 01 product's EA 81 colour and mode are read.
+
+        Only products whose byte 7 values are known from captures
+        (IOTBT_E0_READBACK_MODES: 197, 253, 100). On these, the reply to our
+        own command is dropped (OWN_COMMAND_REPLY_IGNORE_SECONDS).
+        """
+        return (
+            self.is_iotbt_e0
+            and self._advertised_product_id in IOTBT_E0_READBACK_MODES
+        )
+
+    @property
     def is_iotbt_v3(self) -> bool:
         """Return True if device is an IOTBT "v3" variant.
 
@@ -1485,7 +1515,14 @@ class LEDNetWFDevice:
             elif seg_state["is_scene_mode"] and 1 <= seg_state["speed"] <= 100:
                 self._effect_speed = seg_state["speed"]
 
-        # NOTE: DeviceState2 format (IOTBT devices) does NOT use standard RGB encoding
+        # E0 01 family (products in IOTBT_E0_READBACK_MODES): colour, effect
+        # and speed. Replies to our own commands never get here (see
+        # _handle_state_frame and OWN_COMMAND_REPLY_IGNORE_SECONDS).
+        if self.has_e0_readback:
+            self._apply_iotbt_e0_state(data)
+
+        # NOTE (apart from the E0 01 read-back above, which decodes H/S/V):
+        # DeviceState2 format (IOTBT devices) does NOT use standard RGB encoding
         # in bytes 7-9. IOTBT devices use hue-based color commands (0xE2) not RGB.
         # The values in bytes 7-9 are unreliable for color display.
         # DO NOT parse RGB from DeviceState2 - it would overwrite user's color selection
@@ -1538,14 +1575,118 @@ class LEDNetWFDevice:
 
         self._notify_callbacks()
 
+    def _apply_iotbt_e0_state(self, data: bytes) -> None:
+        """Apply the mode, colour and speed of an E0 01 family EA 81 reply.
+
+        Only frames with no recent command of ours (IR remote, vendor app)
+        and replies to an explicit state query get here: _handle_state_frame
+        drops the reply to our own command (OWN_COMMAND_REPLY_IGNORE_SECONDS).
+        """
+        state = protocol.parse_iotbt_e0_state2(data)
+        if state is None:
+            return
+        static_mode, scene_mode = IOTBT_E0_READBACK_MODES[self._advertised_product_id]
+
+        mode, fx = state["mode"], state["fx"]
+        if self._iotbt_e0_music_running():
+            # A music mode (EC 03 / E1 24) is running. What those report in bytes 7-8 has not been captured,
+            # so the effect and colour are left as HA set them; otherwise a
+            # state frame would clear a running music effect after it
+            # started.
+            _LOGGER.debug(
+                "[%s] E0 read-back: mode=0x%02X fx=0x%02X not applied while %s runs",
+                self._name, mode, fx, self._effect,
+            )
+            return
+        if mode == static_mode and fx == IOTBT_E0_READBACK_FX_SOLID:
+            if state["value"] == 0:
+                _LOGGER.debug("[%s] E0 read-back: static colour with V 0, not applied", self._name)
+                return
+            self._rgb = protocol.hsv_to_rgb(state["hue"], state["saturation"], 100)
+            self._brightness = round(state["value"] * 255 / 100)
+            self._color_temp_kelvin = None
+            self._effect = None
+            _LOGGER.debug(
+                "[%s] E0 read-back: static colour h=%d s=%d v=%d applied (rgb=%s)",
+                self._name, state["hue"], state["saturation"], state["value"], self._rgb,
+            )
+        elif mode == static_mode and fx == IOTBT_E0_READBACK_FX_MULTICOLOUR:
+            # Bytes 11-13 hold only the last palette colour, so no colour applies.
+            if self._effect not in IOTBT_E0_MULTICOLOUR_EFFECTS.values():
+                self._effect = None
+            _LOGGER.debug(
+                "[%s] E0 read-back: multi-colour static, effect now %s",
+                self._name, self._effect,
+            )
+        elif mode == scene_mode:
+            # The speed byte can exceed 100; the app's range is 1-100.
+            self._effect_speed = max(1, min(100, state["speed"]))
+            # Several scenes share an fx byte, so the name is never guessed:
+            # the current effect stays if its template has this fx byte.
+            if self._iotbt_e0_scene_fx(self._effect) != fx:
+                self._effect = None
+            _LOGGER.debug(
+                "[%s] E0 read-back: scene fx=0x%02X speed=%d, effect now %s",
+                self._name, fx, self._effect_speed, self._effect,
+            )
+        else:
+            _LOGGER.debug(
+                "[%s] E0 read-back: mode=0x%02X fx=0x%02X not read, state left alone",
+                self._name, mode, fx,
+            )
+
+    def _iotbt_e0_music_running(self) -> bool:
+        """Return True if the current effect is an E0 01 music mode (ID >= 0x100)."""
+        if not self._effect or self._effect in IOTBT_E0_MULTICOLOUR_EFFECTS.values():
+            return False
+        effect_id = get_effect_id(
+            self._effect, EffectType.IOTBT_E0,
+            iotbt_e0_hidden_scenes=self.iotbt_e0_hidden_scenes,
+        )
+        return effect_id is not None and effect_id >= 0x100
+
+    def _iotbt_e0_scene_fx(self, effect_name: str | None) -> int | None:
+        """Return the fx byte (byte 4) of an E1 21 scene's template, or None."""
+        if not effect_name:
+            return None
+        effect_id = get_effect_id(
+            effect_name, EffectType.IOTBT_E0,
+            iotbt_e0_hidden_scenes=self.iotbt_e0_hidden_scenes,
+        )
+        if effect_id is None:
+            return None
+        template = protocol.iotbt_e0_scene_table(self._advertised_product_id).get(effect_id)
+        if template is None:
+            return None
+        return int(template[8:10], 16)
+
     def _handle_state_frame(self, payload: bytes) -> None:
         """Apply a state frame now, or hold it while commands are still going out.
 
         A reply to an explicit state query is always applied at once, because a
         caller is waiting on it.
+
+        On the E0 01 read-back products, a frame within
+        OWN_COMMAND_REPLY_IGNORE_SECONDS of our last command is the light's
+        reply to that command, which carries the state from before it (issue
+        #114). HA keeps what it sent, so the frame is dropped whole.
         """
         since = time.monotonic() - self._last_command_time
-        if self._pending_state_response is None and since < STATE_SETTLE_SECONDS:
+        if (
+            self.has_e0_readback
+            and self._pending_state_response is None
+            and since < OWN_COMMAND_REPLY_IGNORE_SECONDS
+        ):
+            _LOGGER.debug(
+                "Dropping state frame from %s: %.0f ms after our last command "
+                "(reply to our own command)",
+                self._name, since * 1000,
+            )
+            return
+        if (
+            self._pending_state_response is None
+            and since < STATE_SETTLE_SECONDS
+        ):
             _LOGGER.debug(
                 "Holding state frame from %s (%.0f ms after last command)",
                 self._name, since * 1000,
@@ -1748,6 +1889,24 @@ class LEDNetWFDevice:
                 "(byte 9=%d%%)",
                 self._product_id, self._brightness, bright_pct,
                 self._color_temp_kelvin, cool_pct,
+            )
+
+        elif (
+            rgbcw_white := protocol.decode_rgbcw_bulb_white(
+                self._product_id, result["mode_type"], result["ww"], result["cw"]
+            )
+        ) is not None:
+            # RGBCW bulbs (0x35, 0x0E, 0x1E, 0x29, 0x3B), issue #106: white
+            # when the mode byte is 0x61/0x62/0x63/0xA1/0xA2 and WW (byte 9)
+            # or CW (byte 11) is above zero, whatever byte 4 holds. ZENGGE
+            # RGBCWBulbDeviceInfo; frames with WW = CW = 0 fall through to RGB.
+            self._effect = None
+            self._rgb = None
+            self._brightness, self._color_temp_kelvin = rgbcw_white
+            _LOGGER.debug(
+                "RGBCW bulb white (0x%02X/0x%02X): WW=%d CW=%d -> brightness=%d, %dK",
+                result["mode_type"], result["sub_mode"], result["ww"], result["cw"],
+                self._brightness, self._color_temp_kelvin,
             )
 
         elif result.get("is_white_mode"):
@@ -2102,6 +2261,8 @@ class LEDNetWFDevice:
                 return IOTBT_E0_MUSIC_EFFECTS[effect_id]
             if effect_id in IOTBT_E0_MUSIC_V2_EFFECTS:
                 return IOTBT_E0_MUSIC_V2_EFFECTS[effect_id]
+            if effect_id in IOTBT_E0_MULTICOLOUR_EFFECTS:
+                return IOTBT_E0_MULTICOLOUR_EFFECTS[effect_id]
             return IOTBT_E0_EFFECTS.get(effect_id)
         elif eff_type == EffectType.IOTBT_SEGMENT:
             # IOTBT segment variant: scenes (1-255) and music modes (0x100+)
@@ -3552,6 +3713,22 @@ class LEDNetWFDevice:
             # CCT/White mode - update color temperature
             temp_pct = result.get("color_temp_percent")
             bright_pct = result.get("brightness_percent")
+            white_kelvin = result.get("white_kelvin")
+            white_brightness = result.get("white_brightness")
+
+            if white_kelvin is not None and white_brightness is not None:
+                # RGBCW bulb (issue #106): already in kelvin and 0-255, the
+                # same values the 0x81 reply gives, so the two never disagree
+                if self._color_temp_kelvin != white_kelvin:
+                    self._color_temp_kelvin = white_kelvin
+                    changed = True
+                if self._brightness != white_brightness:
+                    self._brightness = white_brightness
+                    changed = True
+                # Clear a stale colour or effect even when the values match
+                if self._rgb is not None or self._effect is not None:
+                    changed = True
+                temp_pct = bright_pct = None
 
             if temp_pct is not None and not self.has_fixed_white:
                 # Convert percent to Kelvin
