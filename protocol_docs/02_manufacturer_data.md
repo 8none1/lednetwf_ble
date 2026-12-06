@@ -29,10 +29,10 @@ One case is still unexplained: a proxy once relayed a full packet with an old st
 
 | Company ID | Format |
 |---|---|
-| `0x5A00`-`0x5AFF` (23040-23295) | Zengge format. This is the range the integration accepts. |
+| `0x5A00`-`0x5CFF` (23040-23807) | Zengge format. This is the range the integration accepts (`protocol.is_zengge_company_id`, since 3.0.2). |
 | `0x1102` (4354) | Telink. Used by some older `IOTBT` devices. |
 
-**[java]** The app accepts a high byte of `0x5A`, `0x5B` or `0x5C` for manufacturer data. No device with `0x5Bxx` or `0x5Cxx` manufacturer data has been seen. Service UUIDs `0x5Axx` to `0x5Exx` are accepted for service data.
+**[java]** The app accepts a high byte of `0x5A`, `0x5B` or `0x5C` for manufacturer data (`ZGHBDevice.java` `getManufacturer`, :380-385, Dazzle Bright and ZENGGE builds; the older Surplife build accepts `0x5A` and `0x5B` only). No device with `0x5Bxx` or `0x5Cxx` manufacturer data has been seen. Service UUIDs `0x5Axx` to `0x5Exx` are accepted for service data.
 
 ## Format B: manufacturer data only (27 bytes)
 
@@ -85,7 +85,7 @@ Newer firmware sends both. Identity is in the service data. The manufacturer dat
 | 8-9 | **Product ID**, big-endian | Once mislabelled "mesh address" |
 | 10 | Firmware version, low byte | Once mislabelled "led_version". Moved from 14 to 29 across a firmware update on an IOTBT812. |
 | 11 | LED version | Once mislabelled "mode". Equals byte 5 of the `EA 81` state frame. |
-| 12 | Bits 0-1 check key. On BLE v6+, bits 2-7 are the high bits of the firmware version. | **[asm]** `fwVersion = ((b12 >> 2) << 8) OR b10`. The integration reads the low byte only for this form. |
+| 12 | Bits 0-1 check key. On BLE v6+, bits 2-7 are the high bits of the firmware version. Bits 0-4 are the firmware tag. | **[asm]** `fwVersion = ((b12 >> 2) << 8) OR b10`, `fwTag = b12 & 0x1F` (`ble_stack.dart` `_parseZGBleDevice`). The integration reads the low byte only for the version, and reports `b12 & 0x1F` as `firmware_flag` (since 3.0.2; it used to report the whole byte). |
 | 13 | `flags2` | Bit `0x08` is the integration's last-resort hint for the segment family, see [19_iotbt_families_and_routing.md](19_iotbt_families_and_routing.md). The two app layers disagree about where the firmware tag is (byte 12 in Dart, byte 13 in Java). ZENGGE reads this byte as `firmwareFlag`, for OTA files only (**[java]** `FlutterOTAPlugin.java:212`); neither app routes on it. |
 
 Captures:
@@ -103,7 +103,7 @@ Captures:
 
 ### Manufacturer data: the 25-byte V2 state
 
-**[java]** `state = raw[3:28]` when `bleVersion >= 7`. **[asm]** The Dart layer uses the V2 path from `bleVersion >= 6`.
+**[java]** `state = raw[3:28]` when `bleVersion >= 7`, so Bleak `data[1:26]`. The copy needs 26 Bleak bytes or more; a 27th byte, when present, is the icon flag (`ZGHBDevice.java:150-160`). At BLE v5 and v6 the state is `raw[3:]`, Bleak `data[1:]`. **[asm]** The Dart layer uses the V2 path from `bleVersion >= 6`. The integration accepts a state-only entry of 26 bytes or more (it used to need exactly 27); Format B still needs exactly 27.
 
 | Byte | Field |
 |---|---|
@@ -139,9 +139,44 @@ What the integration decodes from this format:
 | Device | Decoded |
 |---|---|
 | Not named `IOTBT`, with service data (`format: "v7_state"`) | Power, and dimmer brightness from `data[10]` |
-| Named `IOTBT` | Power only. With no service data and a 27-byte Format B entry, also the product ID from bytes 8-9 (and power from byte 14 at BLE v5+), as ZENGGE `ZGHBDevice.newDevice` does (3.0.1) |
+| Named `IOTBT` | Power. With no service data and a 27-byte Format B entry, also the product ID from bytes 8-9 (and power from byte 14 at BLE v5+), as ZENGGE `ZGHBDevice.newDevice` does (3.0.1) |
+| Any BLE v6+ device with service data and a state-only entry (since 3.0.2) | The V2 frame below, through the same `EA 81` parser as notifications |
 
-Colour, effect, white and LED count are in the advert but are not decoded yet. Open item.
+### V2 advert state through the `EA 81` parser (3.0.2)
+
+As the app does (Dazzle Bright `DeviceStateBusiness._onBLEChannelDeviceUpdate`, `business.dart:8539` and `8757-8840`), the integration builds `EA 81 00 <product hi> <product lo> <ledVersion>` + state and passes the frame to `_parse_device_state2_response` directly (`protocol.advert_v2_state`, `protocol.build_advert_state_frame`). The own-command drop and the settle hold in `_handle_state_frame` are for notifications and are not used, and the frame never counts as a reply to a state query.
+
+| Advert byte (Bleak) | `EA 81` byte | Field | Source |
+|---|---|---|---|
+| `data[1]` | 6 | Power, `23` on | [asm] shared V2 prefix |
+| `data[2]` | 7 | Mode (per product, `const.IOTBT_E0_READBACK_MODES` on E0 01) | [asm] |
+| `data[3]` | 8 | Mode value (fx) | [asm] |
+| `data[4]` | 9 | Speed | [asm] |
+| `data[5]` | 10 | Colour type, `F0` colour, `0F` white | [asm] |
+| `data[6:8]` | 11-12 | Hue and saturation, `hue = b11 << 1 OR b12 >> 7`, `sat = b12 & 0x7F` | [asm] |
+| `data[8]` | 13 | Colour value 0-100 | [asm] |
+| `data[9]`, `data[10]` | 14, 15 | Colour temperature, white brightness | [asm] |
+| `data[11]` | 16 | IC type id (segment family, read only) | [asm] `symphony_device_info.dart` |
+| `data[12:14]` | 17-18 | LEDs per segment (segment family) or LED count (Symphony, curtain) | [asm] |
+| `data[18]` | 23 | Segment count (segment family) | [asm] |
+| `data[20:22]` | 25-26 | Point count (CarrierWave layout) | [asm], not read by the integration |
+
+What each family takes is what its notification path takes from the same frame: the E0 01 family gets colour, mode, scene and speed through `_apply_iotbt_e0_state` (per-product mode table, music guard), the segment family gets white brightness, scene speed and the LED configuration (colour bytes are not applied, they lag), and other devices get power. The product ID and LED version in the frame come from the advert and are not stored again.
+
+### When advert state is applied (freshness rules, 3.0.2)
+
+The apps have no counter byte and no time window. They ignore adverts while connected to the light (**[java]** Dazzle Bright `ZGHBDeviceHandler.java:165-185`) and skip an advert whose status and state bytes equal the last state pushed, last value only (**[java]** `BleDeviceManagerServer.java:226, 1359-1364`). The integration applies advert state (power, colour, mode, effect, speed, brightness, LED count) only when all of these hold:
+
+1. No live connection, and no connection being opened.
+2. At least `ADVERT_STATE_IGNORE_AFTER_DISCONNECT_SECONDS` (60) since the last disconnect. A maintainer choice, not from the apps: the light can keep advertising the state from before our last commands for a while.
+3. At least `ADVERT_STATE_IGNORE_AFTER_COMMAND_SECONDS` (5) since our last command.
+4. The raw packet carries manufacturer data (`protocol.fresh_advert_data`), and that data differs from the last advert applied (last value only; the beta29 "seen set" is not used).
+
+Identity (product ID, versions, `flags2`) is taken from every advert. Each advert gets one `Advert via <source> (rssi N): ble_v=... manu=... svc=... raw=... state: ... -> <decision>` debug line, where the decision is `applied` or `skipped (connected)`, `skipped (N s after disconnect)`, `skipped (N s after our last command)`, `skipped (same as last)` or `skipped (no state in packet)`. Identical raw bytes with the same decision are logged at most once every 30 seconds.
+
+Sound Reactive from a Format B advert (mode `5D` / `62`) is applied only on products with a built-in mic, as on the `0x81` reply path (audit item `music-07`).
+
+**[inferred]** Whether the advert state is live or one command behind on the E0 01 and segment families has not been captured yet (issue #166 asks for a log). The 60-second window keeps a lagging advert from undoing a change HA has just made.
 
 An older branch treats manufacturer data with zero in bytes 8-9 and a power marker in byte 1 as an `IOTBT` device without service data (`format: "iotbt_5axx"`). Since 2.0.1-beta33 that branch does not run when service data is present, because bytes 8-9 of a V2 state are the colour value and colour temperature and are both zero for a light in warm white. Since 3.0.1 that branch reports no product ID (it used to store 0x00), and the config flow falls back to the product ID in the long `LEDnetWF` name, or probes.
 
@@ -171,7 +206,7 @@ The Telink company ID says nothing about the command set. The command family thi
 
 ## Open items
 
-- Decode the full V2 state from adverts for BLE v6+ devices.
-- Manufacturer data under `0x5Bxx` / `0x5Cxx`.
+- A capture showing whether V2 advert state is live or one command behind (issue #166). Format B adverts of BLE v6 devices without service data still use the older Format B decode, not the V2 frame.
+- No capture of manufacturer data under `0x5Bxx` / `0x5Cxx` yet (accepted since 3.0.2).
 - The high bits of the firmware version in the 14-byte service data.
 - Which advert byte carries the Sound Reactive sensitivity is not confirmed from the app (its state mixins were not dumped). Byte 17 is what the integration reads.
