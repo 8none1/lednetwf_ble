@@ -34,7 +34,7 @@ Known leftovers from the 3.0.1 reviews:
 | M18 `state_parsing-a1-u16-mode` | 0xA1 mode is 16 bits (bytes 3-4) | 3.0.1 logs the raw bytes; decide from a user log |
 | M3 full fix | 0xA1 LED settings: 13-byte `62` write with IC timing table, 12-byte reply | 3.0.1 only hides the settings on 161 |
 | Segment colour read-back | Apply `EA 81` colour on the segment family with the E0 01 rule (drop the frame within 2 s of our own command) | The rule is new on E0 01; see how it behaves there first. Doc 08 |
-| Advert colour on IOTBT lights (#166) | Decode colour, mode, scene and speed from IOTBT adverts; today only power is read | Adverts can lag minutes behind the real state (DISCOVERIES, 30 November 2026). Needs a freshness rule from the apps and a capture. Tracked in issue #166 |
+| Advert colour on IOTBT lights (#166) | Decode colour, mode, scene and speed from IOTBT adverts; today only power is read | In PR (not merged), branch `feat/166-advert-state`: the apps' rules (no advert state while connected, skip an advert equal to the last one) plus 60 s after a disconnect and 5 s after a command; V2 state through the `EA 81` parser. Still needs a capture showing whether adverts lag. Tracked in issue #166 |
 
 ## Missing features (decisions, 5 December 2026)
 
@@ -84,7 +84,7 @@ Known leftovers from the 3.0.1 reviews:
 ## Other low risks, no action unless a report points here
 
 `power_brightness-bright-not-version-checked`, `colour_white_cct-9`, `colour_white_cct-14`, `inline_colour31_template_vs_builder`,
-`classic_effects-08`, `music-04`, `music-05`, `music-07`, `music-15`, `led_settings-a1-query-conflict`, `led_settings-limits`,
+`classic_effects-08`, `music-04`, `music-05`, `music-15` (`music-07` is in the #166 PR), `led_settings-a1-query-conflict`, `led_settings-limits`,
 `iotbt_telink_v3-v3-fw-gate`, `iotbt_e0-zones-voicecontrolpage`, `iotbt_e0-smear-byte2`, `iotbt_e0-cmd-family`,
 `state_parsing-no-checksum`, `state_parsing-dimmer-mode-test`, `state_parsing-unknown-product-default`, M24 `adverts_routing-02`,
 `adverts_routing-05`, `adverts_routing-06`, `adverts_routing-09`, `adverts_routing-10`.
