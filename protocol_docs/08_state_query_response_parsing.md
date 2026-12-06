@@ -236,12 +236,12 @@ Fields **[asm]** (both apps, Dazzle Bright `analysis/C_state_parsing.md` 3.1-3.3
 
 In static mode byte 8 is `0x14` for one solid colour and `0x01` after an `EC 07` multi-colour preset; bytes 11-13 then hold only the last palette colour, so no colour is applied and only a preset's effect name is kept. The scene speed byte can exceed 100 (`0xC8` was accepted on 197) and is clamped to 1-100. Scene brightness is not readable. Several scenes share an fx byte, so the scene name is never guessed: the current effect is kept if its template has the reported fx byte, else the effect is cleared. Implementation: `LEDNetWFDevice._apply_iotbt_e0_state`, `protocol.parse_iotbt_e0_state2`, `const.IOTBT_E0_READBACK_MODES`.
 
-**Stale-reply rule.** The notification straight after a colour command carries the colour from before that command; a state query later returns the right colour **[capture]** (issue #114, segment family). Both vendor apps query only on connect (ZENGGE also when a page opens), buffer incoming state for 2 s, and never re-query after commands **[asm]**. The integration, on products 197, 253 and 100 only:
-1. Keeps HA's optimistic state after its own commands: colour, brightness and the scene fields of frames arriving within `COLOUR_READBACK_HOLD_SECONDS` (1.5 s) of the last command are skipped. Power still applies.
-2. Sends `EA 81 8A 8B` `E0_READBACK_QUERY_DELAY_SECONDS` (2 s) after the last command, only if the link is still up (it never connects for this). Each new command restarts the timer; a disconnect or unload cancels it. The reply counts as an explicit query and applies at once.
-3. Applies frames at once when HA has sent nothing recently (IR remote, vendor app).
+**Stale-reply rule.** The notification straight after a colour command carries the colour from before that command; a state query later returns the right colour **[capture]** (issue #114, segment family). Both vendor apps query only on connect (ZENGGE also when a page opens), buffer incoming state for 2 s, and never re-query after commands **[asm]**. The integration, on products 197, 253 and 100 only, is optimistic about its own commands:
+1. A state frame arriving within `OWN_COMMAND_REPLY_IGNORE_SECONDS` (2 s) of our last command is the reply to that command and is dropped whole, power included. HA keeps what it sent. Each command restarts the window.
+2. A frame with no command of ours in the last 2 s (IR remote, vendor app) applies in full, as does the reply to an explicit state query (on connect).
+3. No state query is sent after commands, as in both apps.
 
-Whether the E0 01 family has the same one-command lag as the segment family is **[inferred]**: no E0 01 capture shows it either way. The rule costs only a short delay if it does not.
+Whether the E0 01 family has the same one-command lag as the segment family is **[inferred]**: no E0 01 capture shows it either way. Dropping the reply costs nothing if it does not, because HA already shows what it sent. A remote press within 2 s of an HA command is missed until the next frame or reconnect.
 
 ---
 

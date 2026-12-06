@@ -22,8 +22,8 @@ the `81` reply and the advert. The slider then sends legacy `31 00 00 00 WW CW 0
   per product: 197 and 253 `0x24`/`0x25`, 100 `0xA3`/`0x71`, 134 `0x66` after zones. Byte 8 `0x14` solid, `0x01`
   after `EC 07` (bytes 11-13 then hold only the last palette colour). Read back on 197, 253 and 100 only.
 - Stale replies: the frame straight after a colour command carries the previous colour (issue #114, segment).
-  Both apps query only on connect and never after commands. The integration skips colour and scene fields for
-  1.5 s after its own command and queries `EA 81` 2 s after the last command if still connected. Doc 08.
+  Both apps query only on connect and never after commands. The integration is optimistic: a frame within 2 s of its
+  own command is dropped whole; frames with no recent command (IR remote, app) apply. No query after commands. Doc 08.
 - `EC 07` presets: ZENGGE sends them on [134, 197] only; Dazzle's database adds 203, 231, 232, 2456 (not offered).
   The five presets are `getDefaultMultiColorList`. Hardware-confirmed only by the #126 orange/purple write. Doc 20.
 

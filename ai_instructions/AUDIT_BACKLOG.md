@@ -33,7 +33,7 @@ Known leftovers from the 3.0.1 reviews:
 | `adverts_routing-15` | Format B advert white read as percentages instead of WW/CW levels | V1 products only, after one capture |
 | M18 `state_parsing-a1-u16-mode` | 0xA1 mode is 16 bits (bytes 3-4) | 3.0.1 logs the raw bytes; decide from a user log |
 | M3 full fix | 0xA1 LED settings: 13-byte `62` write with IC timing table, 12-byte reply | 3.0.1 only hides the settings on 161 |
-| Segment colour read-back | Apply `EA 81` colour on the segment family with the E0 01 rule (hold after our commands, delayed `EA 81` query) | The rule is new on E0 01; see how it behaves there first. Doc 08 |
+| Segment colour read-back | Apply `EA 81` colour on the segment family with the E0 01 rule (drop the frame within 2 s of our own command) | The rule is new on E0 01; see how it behaves there first. Doc 08 |
 
 ## Missing features (decisions, 5 December 2026)
 

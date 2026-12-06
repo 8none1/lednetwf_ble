@@ -16,8 +16,7 @@ import pytest
 from lednetwf_ble import device as device_mod
 from lednetwf_ble import protocol
 from lednetwf_ble.device import (
-    COLOUR_READBACK_HOLD_SECONDS,
-    E0_READBACK_QUERY_DELAY_SECONDS,
+    OWN_COMMAND_REPLY_IGNORE_SECONDS,
     STATE_SETTLE_SECONDS,
     LEDNetWFDevice,
 )
@@ -158,34 +157,34 @@ def test_unknown_mode_leaves_state_alone(clock):
     assert d.effect == "Christmas 1"
 
 
-# ----- stale-reply hold -----
+# ----- reply to our own command is dropped -----
 
-def test_frame_within_hold_after_command_keeps_colour(clock):
+def test_frame_within_window_after_command_is_dropped_whole(clock):
     d = make_device(197)
     d._rgb = (255, 0, 0)
     d._brightness = 255
+    d._is_on = True
     d._last_command_time = clock.now
-    # Past the settle window, inside the colour hold: power applies, colour not
-    clock.now += STATE_SETTLE_SECONDS + 0.2
-    assert STATE_SETTLE_SECONDS + 0.2 < COLOUR_READBACK_HOLD_SECONDS
+    clock.now += OWN_COMMAND_REPLY_IGNORE_SECONDS - 0.1
     d._handle_state_frame(frame(197, 0x24, hue=240, val=50, power=0x24))
+    # Nothing applies, power included: HA keeps what it sent
     assert d.rgb_color == (255, 0, 0)
     assert d.brightness == 255
-    assert d.is_on is False
+    assert d.is_on is True
+    assert d._held_state_frame is None
 
 
-def test_settle_held_frame_still_skips_colour(clock):
+def test_frame_inside_settle_window_is_dropped_not_held(clock):
     d = make_device(197)
     d._rgb = (255, 0, 0)
     d._last_command_time = clock.now
     clock.now += 0.05
     d._handle_state_frame(frame(197, 0x24, hue=240))
-    clock.now = d._last_command_time + STATE_SETTLE_SECONDS + 0.01
-    d._apply_held_state()
+    assert d._held_state_frame is None
     assert d.rgb_color == (255, 0, 0)
 
 
-def test_scene_fields_held_too(clock):
+def test_scene_fields_dropped_too(clock):
     d = make_device(197)
     d._effect = "Christmas 1"
     d._effect_speed = 40
@@ -196,7 +195,17 @@ def test_scene_fields_held_too(clock):
     assert d.effect_speed == 40
 
 
-def test_query_reply_inside_hold_applies(clock):
+def test_frame_after_window_applies(clock):
+    d = make_device(197)
+    d._rgb = (255, 0, 0)
+    d._last_command_time = clock.now
+    clock.now += OWN_COMMAND_REPLY_IGNORE_SECONDS + 0.1
+    d._handle_state_frame(frame(197, 0x24, hue=240, power=0x24))
+    assert d.rgb_color == (0, 0, 255)
+    assert d.is_on is False
+
+
+def test_query_reply_inside_window_applies(clock):
     d = make_device(197)
     d._rgb = (255, 0, 0)
     d._last_command_time = clock.now
@@ -204,19 +213,6 @@ def test_query_reply_inside_hold_applies(clock):
     d._pending_state_response = asyncio.Event()
     d._handle_state_frame(frame(197, 0x24, hue=240))
     assert d.rgb_color == (0, 0, 255)
-
-
-def test_delayed_query_reply_bypasses_both_holds(clock):
-    d = make_device(197)
-    d._rgb = (255, 0, 0)
-    d._last_command_time = clock.now
-    clock.now += 0.1
-    d._readback_query_outstanding = True
-    d._handle_state_frame(frame(197, 0x24, hue=240))
-    assert d.rgb_color == (0, 0, 255)
-    assert d._held_state_frame is None
-    # One reply only
-    assert d._readback_query_outstanding is False
 
 
 def test_unsolicited_frame_applies_at_once(clock):
@@ -227,108 +223,32 @@ def test_unsolicited_frame_applies_at_once(clock):
     assert d.rgb_color == (0, 255, 0)
 
 
-# ----- delayed query -----
+@pytest.mark.parametrize("pid", [87, 134, 195, 514])
+def test_other_products_keep_the_settle_hold(clock, pid):
+    # The drop rule covers the read-back products only; others are held and
+    # applied as before.
+    d = make_device(pid)
+    d._last_command_time = clock.now
+    clock.now += 0.05
+    payload = frame(pid, 0x24)
+    d._handle_state_frame(payload)
+    assert d._held_state_frame == payload
 
-def connected(d: LEDNetWFDevice) -> MagicMock:
+
+def test_no_query_is_sent_after_a_command(clock):
+    d = make_device(197)
     client = MagicMock()
     client.is_connected = True
     client.write_gatt_char = AsyncMock()
     d._client = client
-    return client
 
-
-def send_via_real_path(d: LEDNetWFDevice, client) -> None:
     async def ensure(*a, **k):
         return client
     d._ensure_connected = ensure
     asyncio.run(d._send_command(protocol.build_iotbt_e0_power_command(True)))
-
-
-@pytest.mark.parametrize("pid", [197, 253, 100])
-def test_command_schedules_delayed_query(pid):
-    d = make_device(pid)
-    client = connected(d)
-    send_via_real_path(d, client)
-    d._hass.loop.call_later.assert_called_once_with(
-        E0_READBACK_QUERY_DELAY_SECONDS, d._fire_readback_query
-    )
-
-
-@pytest.mark.parametrize("pid", [87, 134, 195, 514])
-def test_no_delayed_query_for_other_products(pid):
-    d = make_device(pid)
-    client = connected(d)
-    send_via_real_path(d, client)
+    assert client.write_gatt_char.await_count == 1
     d._hass.loop.call_later.assert_not_called()
 
 
-def test_query_itself_does_not_schedule():
-    d = make_device(197)
-    client = connected(d)
-
-    async def ensure(*a, **k):
-        return client
-    d._ensure_connected = ensure
-    asyncio.run(d.query_state())
-    d._hass.loop.call_later.assert_not_called()
-
-
-def test_new_command_restarts_timer():
-    d = make_device(197)
-    client = connected(d)
-    first = MagicMock()
-    second = MagicMock()
-    d._hass.loop.call_later.side_effect = [first, second]
-    send_via_real_path(d, client)
-    send_via_real_path(d, client)
-    first.cancel.assert_called_once()
-    assert d._readback_query_timer is second
-
-
-def test_disconnect_cancels_timer():
-    d = make_device(197)
-    client = connected(d)
-    timer = MagicMock()
-    d._hass.loop.call_later.return_value = timer
-    send_via_real_path(d, client)
-    d._on_disconnected(client)
-    timer.cancel.assert_called_once()
-    assert d._readback_query_timer is None
-
-
-def test_stop_cancels_timer():
-    d = make_device(197)
-    client = connected(d)
-    timer = MagicMock()
-    d._hass.loop.call_later.return_value = timer
-    send_via_real_path(d, client)
-    client.is_connected = False
-    asyncio.run(d.stop())
-    timer.cancel.assert_called()
-    assert d._readback_query_timer is None
-
-
-def test_fire_when_disconnected_sends_nothing_and_never_connects():
-    d = make_device(197)
-    d._client = None
-    d._ensure_connected = AsyncMock()
-    d._fire_readback_query()
-    d._hass.async_create_background_task.assert_not_called()
-    d._ensure_connected.assert_not_called()
-
-
-def test_fire_when_connected_sends_ea81_query():
-    d = make_device(197)
-    client = connected(d)
-    d._ensure_connected = AsyncMock()
-    d._hass.async_create_background_task.side_effect = lambda coro, name: asyncio.run(coro)
-    d._fire_readback_query()
-    client.write_gatt_char.assert_awaited_once()
-    packet = client.write_gatt_char.await_args.args[1]
-    assert bytes(packet[8:]) == bytes.fromhex("EA818A8B")
-    assert d._readback_query_outstanding is True
-    d._ensure_connected.assert_not_called()
-
-
-def test_delay_is_longer_than_hold():
-    assert E0_READBACK_QUERY_DELAY_SECONDS > COLOUR_READBACK_HOLD_SECONDS > STATE_SETTLE_SECONDS
+def test_window_is_longer_than_settle():
+    assert OWN_COMMAND_REPLY_IGNORE_SECONDS > STATE_SETTLE_SECONDS

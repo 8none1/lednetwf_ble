@@ -272,8 +272,8 @@ IOTBT_E0_NO_EC03_MUSIC_PRODUCT_IDS: Final = (
 )
 
 # EA 81 read-back for the E0 01 family: the byte 7 values that mean static
-# colour and scene, per product. Products not listed keep power-only read-back,
-# and get no delayed state query (LEDNetWFDevice.has_e0_readback).
+# colour and scene, per product. Products not listed keep power-only read-back
+# (LEDNetWFDevice.has_e0_readback).
 # 197 and 253: 0x24 static, 0x25 scene [capture] (issues #126, #130).
 # 100: 0xA3 static, 0x71 scene [capture] (direct writes, see
 # protocol_docs/10_device_specific.md).

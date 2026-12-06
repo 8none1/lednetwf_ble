@@ -79,14 +79,12 @@ STATE_SETTLE_SECONDS = 0.5
 
 # E0 01 family read-back (has_e0_readback). The notification straight after a
 # colour command carries the colour from before that command [capture] (issue
-# #114, segment family), so colour, colour-derived brightness and the scene
-# fields of frames that arrive within this long of our last command are not
-# applied. Power still is.
-COLOUR_READBACK_HOLD_SECONDS = 1.5
-# This long after the last command, an EA 81 state query is sent if the link is
-# still up, so HA picks up the settled colour. Restarted by every command. Must
-# be longer than COLOUR_READBACK_HOLD_SECONDS.
-E0_READBACK_QUERY_DELAY_SECONDS = 2.0
+# #114, segment family). HA is optimistic about its own commands, so a state
+# frame arriving within this long of our last command is dropped whole. A frame
+# with no recent command (IR remote, vendor app) applies, and so does the reply
+# to an explicit state query (connect). Neither vendor app re-queries after a
+# command.
+OWN_COMMAND_REPLY_IGNORE_SECONDS = 2.0
 
 
 def _client_mtu(client: Any) -> int | None:
@@ -249,8 +247,6 @@ class LEDNetWFDevice:
         # E0 01 family read-back: the debounced state query after commands,
         # and whether its reply is still due (it then counts as a reply to an
         # explicit query and bypasses both holds).
-        self._readback_query_timer: asyncio.TimerHandle | None = None
-        self._readback_query_outstanding: bool = False
 
     @property
     def address(self) -> str:
@@ -944,8 +940,8 @@ class LEDNetWFDevice:
         """Return True if this E0 01 product's EA 81 colour and mode are read.
 
         Only products whose byte 7 values are known from captures
-        (IOTBT_E0_READBACK_MODES: 197, 253, 100). These also get the delayed
-        state query after commands; every other device sees no extra traffic.
+        (IOTBT_E0_READBACK_MODES: 197, 253, 100). On these, the reply to our
+        own command is dropped (OWN_COMMAND_REPLY_IGNORE_SECONDS).
         """
         return (
             self.is_iotbt_e0
@@ -1254,7 +1250,6 @@ class LEDNetWFDevice:
 
     async def _disconnect(self) -> None:
         """Disconnect from the device."""
-        self._cancel_readback_query()
         if self._client and self._client.is_connected:
             _LOGGER.debug("Disconnecting from %s", self._name)
             try:
@@ -1272,7 +1267,6 @@ class LEDNetWFDevice:
         """Handle disconnection."""
         _LOGGER.debug("Disconnected from %s", self._name)
         self._client = None
-        self._cancel_readback_query()
         self._link_lost.set()
 
     def _on_notification(self, sender: int, data: bytearray) -> None:
@@ -1522,10 +1516,10 @@ class LEDNetWFDevice:
                 self._effect_speed = seg_state["speed"]
 
         # E0 01 family (products in IOTBT_E0_READBACK_MODES): colour, effect
-        # and speed, with the stale-reply rule in _apply_iotbt_e0_state.
+        # and speed. Replies to our own commands never get here (see
+        # _handle_state_frame and OWN_COMMAND_REPLY_IGNORE_SECONDS).
         if self.has_e0_readback:
             self._apply_iotbt_e0_state(data)
-        self._readback_query_outstanding = False
 
         # NOTE (apart from the E0 01 read-back above, which decodes H/S/V):
         # DeviceState2 format (IOTBT devices) does NOT use standard RGB encoding
@@ -1584,36 +1578,20 @@ class LEDNetWFDevice:
     def _apply_iotbt_e0_state(self, data: bytes) -> None:
         """Apply the mode, colour and speed of an E0 01 family EA 81 reply.
 
-        Stale-reply rule: the notification straight after a colour command
-        carries the colour from before it (issue #114 capture). Both vendor
-        apps only query on connect and never after commands. So within
-        COLOUR_READBACK_HOLD_SECONDS of our last command the colour and
-        scene fields are skipped and HA's optimistic state stays; a reply to
-        an explicit query (query_state_and_wait, or the delayed read-back
-        query) and frames with no recent command (IR remote, vendor app)
-        apply at once.
+        Only frames with no recent command of ours (IR remote, vendor app)
+        and replies to an explicit state query get here: _handle_state_frame
+        drops the reply to our own command (OWN_COMMAND_REPLY_IGNORE_SECONDS).
         """
         state = protocol.parse_iotbt_e0_state2(data)
         if state is None:
             return
         static_mode, scene_mode = IOTBT_E0_READBACK_MODES[self._advertised_product_id]
-        explicit = (
-            self._pending_state_response is not None or self._readback_query_outstanding
-        )
-        since = time.monotonic() - self._last_command_time
-        if not explicit and since < COLOUR_READBACK_HOLD_SECONDS:
-            _LOGGER.debug(
-                "[%s] E0 read-back: mode=0x%02X fx=0x%02X skipped, %.0f ms after "
-                "our last command (stale-reply hold)",
-                self._name, state["mode"], state["fx"], since * 1000,
-            )
-            return
 
         mode, fx = state["mode"], state["fx"]
         if self._iotbt_e0_music_running():
             # A music mode (EC 03 / E1 24) is running. What those report in bytes 7-8 has not been captured,
-            # so the effect and colour are left as HA set them; otherwise the
-            # delayed query would clear a running music effect 2 s after it
+            # so the effect and colour are left as HA set them; otherwise a
+            # state frame would clear a running music effect after it
             # started.
             _LOGGER.debug(
                 "[%s] E0 read-back: mode=0x%02X fx=0x%02X not applied while %s runs",
@@ -1682,63 +1660,31 @@ class LEDNetWFDevice:
             return None
         return int(template[8:10], 16)
 
-    def _schedule_readback_query(self) -> None:
-        """(Re)start the delayed EA 81 query after a command (has_e0_readback only)."""
-        if not self.has_e0_readback:
-            return
-        self._readback_query_outstanding = False
-        if self._readback_query_timer is not None:
-            self._readback_query_timer.cancel()
-        self._readback_query_timer = self._hass.loop.call_later(
-            E0_READBACK_QUERY_DELAY_SECONDS, self._fire_readback_query
-        )
-
-    def _cancel_readback_query(self) -> None:
-        """Cancel a pending delayed read-back query (disconnect, unload)."""
-        if self._readback_query_timer is not None:
-            self._readback_query_timer.cancel()
-            self._readback_query_timer = None
-        self._readback_query_outstanding = False
-
-    def _fire_readback_query(self) -> None:
-        """Timer callback: send the delayed query if the link is still up."""
-        self._readback_query_timer = None
-        if self._stopping or not (self._client and self._client.is_connected):
-            _LOGGER.debug("[%s] E0 read-back query skipped: not connected", self._name)
-            return
-        self._hass.async_create_background_task(
-            self._send_readback_query(), f"lednetwf_ble read-back {self._address}"
-        )
-
-    async def _send_readback_query(self) -> None:
-        """Write EA 81 8A 8B on the current link. Never connects."""
-        client = self._client
-        if not (client and client.is_connected):
-            return
-        packet = protocol.build_iotbt_state_query()
-        self._seq = (self._seq + 1) % 256
-        packet[1] = self._seq
-        _LOGGER.debug(
-            "Sending delayed read-back query to %s: %s",
-            self._name, " ".join(f"0x{b:02X}" for b in packet),
-        )
-        self._readback_query_outstanding = True
-        try:
-            await client.write_gatt_char(WRITE_CHARACTERISTIC_UUID, packet, response=False)
-        except BleakError as ex:
-            self._readback_query_outstanding = False
-            _LOGGER.debug("Delayed read-back query to %s failed: %s", self._name, ex)
-
     def _handle_state_frame(self, payload: bytes) -> None:
         """Apply a state frame now, or hold it while commands are still going out.
 
         A reply to an explicit state query is always applied at once, because a
         caller is waiting on it.
+
+        On the E0 01 read-back products, a frame within
+        OWN_COMMAND_REPLY_IGNORE_SECONDS of our last command is the light's
+        reply to that command, which carries the state from before it (issue
+        #114). HA keeps what it sent, so the frame is dropped whole.
         """
         since = time.monotonic() - self._last_command_time
         if (
+            self.has_e0_readback
+            and self._pending_state_response is None
+            and since < OWN_COMMAND_REPLY_IGNORE_SECONDS
+        ):
+            _LOGGER.debug(
+                "Dropping state frame from %s: %.0f ms after our last command "
+                "(reply to our own command)",
+                self._name, since * 1000,
+            )
+            return
+        if (
             self._pending_state_response is None
-            and not self._readback_query_outstanding
             and since < STATE_SETTLE_SECONDS
         ):
             _LOGGER.debug(
@@ -2407,8 +2353,6 @@ class LEDNetWFDevice:
                 packet,
                 response=with_response,
             )
-            if not is_query:
-                self._schedule_readback_query()
             return True
 
         except BleakError as ex:
@@ -4099,7 +4043,6 @@ class LEDNetWFDevice:
     async def stop(self) -> None:
         """Stop the device and clean up."""
         self._stopping = True
-        self._cancel_readback_query()
         if self._keepalive_task and not self._keepalive_task.done():
             self._keepalive_task.cancel()
         self._keepalive_task = None

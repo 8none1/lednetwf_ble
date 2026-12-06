@@ -204,8 +204,8 @@ otherMode, direction and density bytes are named from the app and have not been 
 State notifications arrive as JSON-wrapped `EA 81` frames. On products 197, 253 and
 100 the integration reads power, solid colour and brightness, scene speed and whether a
 scene or multi-colour preset is running, so IR remote and app changes show up in Home
-Assistant. Frames within 1.5 s of a command keep HA's colour (the stale-reply rule), and
-a state query 2 s after the last command picks up the settled state. Other products of
+Assistant. A frame within 2 s of our own command is the reply to that command and is
+dropped (it carries the state from before the command). Other products of
 the family read power and the product ID only. Details in doc 08. Observed layout
 (full layout, including the point count and shape bitmask in the tail, in
 [08_state_query_response_parsing.md](08_state_query_response_parsing.md)):
