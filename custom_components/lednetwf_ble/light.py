@@ -397,6 +397,9 @@ class LEDNetWFLight(LightEntity):
                 )
             elif self._device.has_dim:
                 await self._device.set_brightness(brightness, transition)
+            elif self._device.is_iotbt_dual_color:
+                # No colour command: brightness goes out as effect 1 (warm white)
+                await self._device.set_dual_color_brightness(brightness)
             else:
                 _LOGGER.debug(
                     "Brightness change not sent: no colour, colour temperature or "

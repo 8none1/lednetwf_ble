@@ -176,9 +176,12 @@ History: these docs once labelled bytes 3-4 a "mesh address" with a `0x7FFF` mas
 | Family / product | Byte 7 | Byte 8 |
 |---|---|---|
 | Curtain-light set, product 194 | `66` static colour, `67` effect | Effect ID 1-17 |
+| Curtain-light set, product 73 (dual colour) **[device]** | `70` in every reply seen | Effect ID (byte 8); byte 9 speed, byte 10 brightness 1-100, byte 11 `64`. The app reads bytes 10-11 as the C1/C2 levels **[asm]** |
 | Segment, products 170 and 173 | `24` static colour, `25` white or scene | `01` for static colour. With `25`: `6F` white mode, otherwise the scene's `performMode`. |
 | E0 01, products 197 and 253 | `24` solid colour, `25` scene | With `24`: `14` solid, `01` multi-colour static. With `25`: the scene type. |
 | E0 01, product 100 | `A3` solid colour, `71` scene | Scene type |
+
+Product 73 (IOTBTDEF), after `E0 02 00 01 32 64`: `EA 81 01 00 49 09 23 70 01 32 64 64`. Bytes 8-10 always matched the `E0 02` just sent; byte 11 was `64` in every reply and is not read. Device notes in [19_iotbt_families_and_routing.md](19_iotbt_families_and_routing.md#dual-colour-lights-product-73).
 
 The app never interprets byte 7 for the E0 01 family **[asm]**, so the values are firmware behaviour and stay keyed by product.
 
@@ -214,7 +217,8 @@ The CarrierWave tail has not been checked against a device. Product 253 has no d
 |---|---|
 | All `IOTBT` | Power (byte 6). Product ID (bytes 3-4), when no advert has given one. |
 | Segment | Segment count (23), LEDs per segment (17-18), IC type id (16, as the `ic_type_id` attribute), white mode and white brightness (15), scene speed (9) |
-| E0 01, curtain-light, v3 | Nothing else. Changes made with a remote or the app are not followed, apart from power. |
+| Curtain-light, product 73 | Effect (8), speed (9), brightness (10), when byte 7 is `70` |
+| E0 01, other curtain-light products, v3 | Nothing else. Changes made with a remote or the app are not followed, apart from power. |
 
 Segment colour bytes (11-13) are not applied: the bytes lag by one command **[capture]** (issue #114), so applying them would make the colour picker jump back. The scene is not mapped back to a name, because several scenes share a `performMode`.
 
