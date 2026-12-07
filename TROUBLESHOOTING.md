@@ -112,7 +112,7 @@ Only one device can be connected to the light at a time. With the disconnect del
 
 ### A light stopped working after the upgrade from 1.x
 
-Delete the device in Home Assistant and add the device again.
+Delete the device in Home Assistant and add the device again. From 3.0.2, **Settings** > **Repairs** lists each light still set up by 1.x.
 
 ## Installing a beta release
 

@@ -51,5 +51,11 @@
         "name": "Effektgeschwindigkeit"
       }
     }
+  },
+  "issues": {
+    "legacy_1x_entry": {
+      "title": "{name} wurde mit Version 1.x hinzugefügt und muss neu hinzugefügt werden",
+      "description": "{name} wurde mit Version 1.x von LEDnetWF BLE eingerichtet. Version 1.x hat nicht gespeichert, um welches Produkt es sich handelt, und das lässt sich aus den alten Einstellungen nicht ermitteln. Die Leuchte läuft daher als unbekanntes Gerät: Einige Steuerelemente können fehlen oder wirkungslos sein.\n\nZur Behebung unter **Einstellungen** > **Geräte & Dienste** > **LEDnetWF BLE** das Gerät löschen und die Leuchte nach der Erkennung erneut hinzufügen. Automationen, Szenen und Dashboards mit den alten Entitäts-IDs müssen angepasst werden. Dieser Hinweis verschwindet, sobald das Gerät gelöscht ist."
+    }
   }
 }

@@ -209,6 +209,8 @@ Do this for **each** light, in this order:
 3. Add the light again when it is discovered, or with **Add integration** > **LEDnetWF BLE**.
 4. Fix any automations, scenes and dashboards that used the old entity IDs or effect names.
 
+From 3.0.2, a light still set up by 1.x shows a notice under **Settings** > **Repairs** with these steps. The notice goes away once the device is deleted.
+
 Lights added with any 2.x release (including the betas) do not need to be re-added.
 
 ## Upgrading from 2.x

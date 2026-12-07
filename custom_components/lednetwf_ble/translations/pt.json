@@ -51,5 +51,11 @@
         "name": "Velocidade do efeito"
       }
     }
+  },
+  "issues": {
+    "legacy_1x_entry": {
+      "title": "{name} foi adicionado com a versão 1.x e tem de ser adicionado de novo",
+      "description": "{name} foi configurado com a versão 1.x do LEDnetWF BLE. A versão 1.x não guardava qual é o produto, e isso não pode ser deduzido das definições antigas, por isso a luz funciona como um dispositivo desconhecido: alguns controlos podem faltar ou não fazer nada.\n\nPara corrigir, vá a **Definições** > **Dispositivos e serviços** > **LEDnetWF BLE**, elimine o dispositivo e adicione a luz de novo quando for detetada. As automações, cenas e painéis que usam os IDs de entidade antigos terão de ser atualizados. Este aviso desaparece quando o dispositivo é eliminado."
+    }
   }
 }

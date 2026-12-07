@@ -96,6 +96,8 @@ yalexs_ble) and the quality scale rules. Fixed in PR #169 (#168) and PR #170:
 - Polling only while the state is unknown.
 - Entity names from translation keys (de, es, fr, pt).
 - Firmware number from manufacturer data, plus the v6 high bits in both forms (was `adverts_routing-07`).
+- Repairs notice for an entry made by 1.x (`model` in the data, no product ID key), cleared when the entry is
+  deleted.
 
 Decided against (Will, 7 December 2026):
 
@@ -103,11 +105,11 @@ Decided against (Will, 7 December 2026):
 |---|---|
 | Lights never go unavailable once seen | Intended. A light that is briefly out of range must stay controllable. |
 | Failed commands return success to HA | Intended. Bluetooth is unreliable; an error on every missed write would be noise. |
+| Background light "unavailable" when no static effect runs | Intended. Staying available and rejecting `turn_on` trades one oddity for another. |
+| Migrating 1.x entries | Not possible. 1.x `model` is the first manufacturer-data byte, not a product ID, so the old data does not say what the light is. A Repairs notice tells the user to delete and re-add instead (3.0.2). |
 
 Not done, not yet discussed:
 
-- 1.x entries load without migration or a repair issue; the README tells users to delete and re-add.
-- The Background light uses "unavailable" to mean "no static effect running".
 - Translations: de, es, fr and pt each lack about 26 newer keys (HA falls back to
   English), and `chef.json` is not a language HA loads.
 
