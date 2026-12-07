@@ -4,6 +4,16 @@ This document tracks significant findings and corrections made during the revers
 
 ## Documentation Errors Found and Fixed
 
+### Firmware number from manufacturer data, and the v6 high bits
+
+**Date**: 7 December 2026 (PR #170)
+
+Lights that send no service data (0x1D, 0xA3) carry identity in the 27-byte manufacturer data only. The integration
+read byte 10 into a debug string but never set the firmware number, so the device page showed `1D.0000.05,V2`.
+Surplife `ZGHBDevice.setDeviceInfo` reads the firmware as byte 10, plus `(byte 12 >> 2) << 8` from BLE v6, and the
+feature flags as byte 13 & 0x1F (offsets +2 there for the company ID). The integration now does the same, and adds
+the v6 high bits to the 14-byte service data form too, where it read the low byte only. Display only: routing uses
+the LED version. Checked on a live 0x1D (firmware 15) and 0xA3 (firmware 45). Doc 02.
 ### Advert state: freshness rules and the V2 decode (issue #166)
 
 **Date**: 6 December 2026 (branch `feat/166-advert-state`)

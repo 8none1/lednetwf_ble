@@ -39,5 +39,17 @@
         }
       }
     }
+  },
+  "entity": {
+    "light": {
+      "background": {
+        "name": "Arrière-plan"
+      }
+    },
+    "number": {
+      "effect_speed": {
+        "name": "Vitesse de l'effet"
+      }
+    }
   }
 }

@@ -39,5 +39,17 @@
         }
       }
     }
+  },
+  "entity": {
+    "light": {
+      "background": {
+        "name": "Fundo"
+      }
+    },
+    "number": {
+      "effect_speed": {
+        "name": "Velocidade do efeito"
+      }
+    }
   }
 }

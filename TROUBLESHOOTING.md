@@ -47,6 +47,15 @@ Check that the file has these lines before you attach the file:
 | `Sending to` | The exact bytes of each command sent to the light. |
 | `Advert via ... raw=` | Each advertisement received from the light, the proxy or adapter that heard the advert, the raw packet, the state read from the advert, and whether that state was applied (`applied`, or `skipped` with the reason). Identical adverts are logged at most once every 30 seconds. A light stops advertising while connected, so a short log may have none of these lines. |
 
+## Downloading diagnostics
+
+From 3.0.2-beta3, each light has a diagnostics file. The file holds the light's identity, settings, capabilities, last known state and last advertisement, so you can attach it to an issue alongside the debug log.
+
+1. Go to **Settings** > **Devices & services** > **LEDnetWF BLE**.
+2. Open the three-dot menu on the light and click **Download diagnostics**.
+
+The file contains the light's Bluetooth MAC address.
+
 ## Attaching a log to an issue
 
 1. Read the log before posting. The log can contain Bluetooth MAC addresses and lines from other Home Assistant components. Remove anything you do not want to share.
@@ -95,6 +104,10 @@ The LED settings do not match the hardware. Open **Configure** on the device and
 - State from advertisements is not used while Home Assistant is connected to the light, nor for 60 seconds after the connection closes.
 
 **What to send us** when a change made with the remote or the vendor app does not show up: turn on debug logging, wait until Home Assistant has been disconnected from the light for more than a minute, change the light with the remote, wait 10 seconds, then download the log. Say what you changed and when. The `Advert via` lines show what the light advertised and whether Home Assistant applied it.
+
+### An IOTBT light shows "Retrying setup"
+
+Home Assistant has not heard an advertisement from the light since it started, so the integration cannot tell which model the light is. Setup waits rather than create the light with the wrong controls. Setup finishes by itself as soon as Home Assistant hears the light. If it never does, check that the light has power, close the vendor app, and move the light closer to an adapter or proxy.
 
 ### The vendor app cannot connect
 

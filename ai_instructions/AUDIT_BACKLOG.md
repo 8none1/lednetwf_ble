@@ -75,11 +75,44 @@ Known leftovers from the 3.0.1 reviews:
 | ID | Why |
 |---|---|
 | `classic_effects-05` | SYMPHONY fallback names for unknown products: not worth it |
-| `adverts_routing-07` | firmware_ver high bits: diagnostic only |
 | `template-noncontig`, `template-setonline`, `template-opcode-ignored` | Latent; no current template needs them. Fix only if a template-built write fails |
 | `transport-no-fragment`, `iotbt_e0-no-fragmentation` | No failures seen; the stack's MTU covers the longest write (232 B). 3.0.1 logs oversize writes |
 | `transport-v1-write`, M25 | v1 header / segmented notifications: only if a ble_version >= 8 device misbehaves |
 | `seq-no-reset`, `json-code-nonzero`, `classic_effects-12`, `classic_effects-20`, `state_parsing-settled-1-masked` | No user impact |
+
+## Home Assistant integration audit (7 December 2026, after #168)
+
+Issue #168 found that the device info carried no Bluetooth connection, so the lights showed as unknown devices on
+HA's Bluetooth map. A follow-up audit compared the integration with HA's Bluetooth integrations (led_ble,
+yalexs_ble) and the quality scale rules. Fixed in PR #169 (#168) and PR #170:
+
+- Setup retries (`ConfigEntryNotReady`) for a product-0x00 light with no stored advert.
+- Entity callbacks registered in `async_added_to_hass` (disabled entities wrote state with `hass` unset).
+- Advert callback: `connectable=False` and an explicit `ACTIVE` mode (`BluetoothChange.ADVERTISEMENT` had been
+  passed as the scanning mode).
+- Link closed on `EVENT_HOMEASSISTANT_STOP`.
+- Model and firmware learnt after setup pushed to the device registry.
+- Diagnostics download.
+- Polling only while the state is unknown.
+- Entity names from translation keys (de, es, fr, pt).
+- Firmware number from manufacturer data, plus the v6 high bits in both forms (was `adverts_routing-07`).
+
+Decided against (Will, 7 December 2026):
+
+| Finding | Why |
+|---|---|
+| Lights never go unavailable once seen | Intended. A light that is briefly out of range must stay controllable. |
+| Failed commands return success to HA | Intended. Bluetooth is unreliable; an error on every missed write would be noise. |
+
+Not done, not yet discussed:
+
+- 1.x entries load without migration or a repair issue; the README tells users to delete and re-add.
+- The Background light uses "unavailable" to mean "no static effect running".
+- Translations: de, es, fr and pt each lack about 26 newer keys (HA falls back to
+  English), and `chef.json` is not a language HA loads.
+
+Why these went unnoticed: the tests stub Home Assistant and cover only protocol and state logic, and CI runs only
+hassfest and HACS validation. Nothing loads an entry or checks the registries.
 
 ## Other low risks, no action unless a report points here
 
