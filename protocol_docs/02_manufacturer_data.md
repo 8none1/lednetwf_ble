@@ -44,9 +44,9 @@ Used by BLE v5 and v6 devices that send no service data. Most `LEDnetWF` devices
 | 1 | BLE version | |
 | 2-7 | MAC address | |
 | 8-9 | **Product ID**, big-endian | |
-| 10 | Firmware version, low byte | |
+| 10 | Firmware version, low byte | **[java]** `ZGHBDevice.setDeviceInfo` (offset +2 there for the company ID). Read since 3.0.2-beta3; before, lights without service data had no firmware number. |
 | 11 | LED version | The value compared with the database's minimum versions |
-| 12 | Bits 0-1 check key, bits 2-7 firmware version high bits (v6+) | |
+| 12 | Bits 0-1 check key, bits 2-7 firmware version high bits (v6+) | Firmware number = `byte10 OR ((byte12 >> 2) << 8)` from BLE v6 |
 | 13 | Firmware flags, bits 0-4 | |
 | 14-24 | **State** (11 bytes, BLE v5+) | Bytes 2-12 of the `0x81` state frame |
 | 25-26 | Reserved | |
@@ -85,7 +85,7 @@ Newer firmware sends both. Identity is in the service data. The manufacturer dat
 | 8-9 | **Product ID**, big-endian | Once mislabelled "mesh address" |
 | 10 | Firmware version, low byte | Once mislabelled "led_version". Moved from 14 to 29 across a firmware update on an IOTBT812. |
 | 11 | LED version | Once mislabelled "mode". Equals byte 5 of the `EA 81` state frame. |
-| 12 | Bits 0-1 check key. On BLE v6+, bits 2-7 are the high bits of the firmware version. | **[asm]** `fwVersion = ((b12 >> 2) << 8) OR b10`. The integration reads the low byte only for this form. |
+| 12 | Bits 0-1 check key. On BLE v6+, bits 2-7 are the high bits of the firmware version. | **[asm]** `fwVersion = ((b12 >> 2) << 8) OR b10`. The integration reads the same since 3.0.2-beta3. |
 | 13 | `flags2` | Bit `0x08` is the integration's last-resort hint for the segment family, see [19_iotbt_families_and_routing.md](19_iotbt_families_and_routing.md). The two app layers disagree about where the firmware tag is (byte 12 in Dart, byte 13 in Java). ZENGGE reads this byte as `firmwareFlag`, for OTA files only (**[java]** `FlutterOTAPlugin.java:212`); neither app routes on it. |
 
 Captures:
@@ -173,5 +173,4 @@ The Telink company ID says nothing about the command set. The command family thi
 
 - Decode the full V2 state from adverts for BLE v6+ devices.
 - Manufacturer data under `0x5Bxx` / `0x5Cxx`.
-- The high bits of the firmware version in the 14-byte service data.
 - Which advert byte carries the Sound Reactive sensitivity is not confirmed from the app (its state mixins were not dumped). Byte 17 is what the integration reads.

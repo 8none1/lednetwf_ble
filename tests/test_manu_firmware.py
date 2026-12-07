@@ -35,3 +35,14 @@ def test_device_takes_firmware_from_manufacturer_data():
     assert d.firmware_ver == 15
     assert d.firmware_flag == 0x01
     assert d.app_firmware_version == "1D.0015.05,V2"
+
+
+def test_service_data_v6_adds_high_bits():
+    sd = bytes.fromhex("5606" "E498BB000001" "0086" "1D" "05" "05" "08")
+    r = protocol.parse_service_data(sd)
+    assert r["firmware_ver"] == 0x11D
+
+
+def test_service_data_v5_low_byte_only():
+    sd = bytes.fromhex("5605" "E498BB000001" "0086" "1D" "05" "05" "08")
+    assert protocol.parse_service_data(sd)["firmware_ver"] == 0x1D

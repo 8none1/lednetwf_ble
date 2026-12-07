@@ -3987,6 +3987,10 @@ def parse_service_data(service_data: bytes) -> dict | None:
         led_version = service_data[11] & 0xFF
         flags = service_data[12] & 0xFF
         flags2 = service_data[13] & 0xFF
+        # From BLE v6 the high bits of the firmware number are byte 12 >> 2,
+        # as in the raw-AD branch below and both apps (doc 02).
+        if ble_version >= 6:
+            firmware_ver |= (flags >> 2) << 8
 
         mac_address = ":".join(f"{b:02X}" for b in mac_bytes)
 
