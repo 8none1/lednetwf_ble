@@ -6,7 +6,7 @@ import logging
 from homeassistant.components.number import NumberEntity, NumberMode
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.device_registry import CONNECTION_BLUETOOTH, DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN, DEFAULT_EFFECT_SPEED
@@ -69,6 +69,7 @@ class LEDNetWFEffectSpeed(NumberEntity):
         """Return device info."""
         return DeviceInfo(
             identifiers={(DOMAIN, self._device.address)},
+            connections={(CONNECTION_BLUETOOTH, self._device.address)},
         )
 
     @property

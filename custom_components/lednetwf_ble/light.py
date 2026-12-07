@@ -18,7 +18,7 @@ from homeassistant.components.light import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
-from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.device_registry import CONNECTION_BLUETOOTH, DeviceInfo
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_platform
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -175,6 +175,9 @@ class LEDNetWFLight(LightEntity):
 
         return DeviceInfo(
             identifiers={(DOMAIN, self._device.address)},
+            # Lets HA's Bluetooth map and other Bluetooth integrations find
+            # this device by its address (issue #168)
+            connections={(CONNECTION_BLUETOOTH, self._device.address)},
             name=self._device.name,
             manufacturer="LEDnetWF",
             model=model_str,
@@ -456,6 +459,7 @@ class LEDNetWFBackgroundLight(LightEntity):
         """Return device info - links to same device as main light."""
         return DeviceInfo(
             identifiers={(DOMAIN, self._device.address)},
+            connections={(CONNECTION_BLUETOOTH, self._device.address)},
             # Don't set name here - it will link to existing device with same identifiers
         )
 
