@@ -42,6 +42,9 @@ def _load_integration_init():
         )),
         ("homeassistant.core", ("Event",)),
         ("homeassistant.exceptions", ("ConfigEntryNotReady",)),
+        ("homeassistant.helpers.issue_registry", (
+            "IssueSeverity", "async_create_issue", "async_delete_issue",
+        )),
     ):
         mod = sys.modules.get(mod_name)
         if mod is None:
@@ -52,6 +55,11 @@ def _load_integration_init():
                 # Exceptions must be real classes to be raised
                 value = type(attr, (Exception,), {}) if attr.endswith("NotReady") else MagicMock()
                 setattr(mod, attr, value)
+    # "from homeassistant.helpers import issue_registry" looks on the package
+    helpers = sys.modules.setdefault(
+        "homeassistant.helpers", types.ModuleType("homeassistant.helpers")
+    )
+    helpers.issue_registry = sys.modules["homeassistant.helpers.issue_registry"]
     spec = importlib.util.spec_from_file_location(name, PKG_DIR / "__init__.py")
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module

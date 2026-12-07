@@ -15,9 +15,11 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_MAC, CONF_NAME, EVENT_HOMEASSISTANT_STOP, Platform
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.helpers import issue_registry as ir
 
 from .const import (
     DOMAIN,
+    CONF_MODEL,
     CONF_PRODUCT_ID,
     CONF_DISCONNECT_DELAY,
     CONF_LED_COUNT,
@@ -55,6 +57,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     name = entry.data.get(CONF_NAME, address)
     product_id = entry.data.get(CONF_PRODUCT_ID)
     disconnect_delay = entry.options.get(CONF_DISCONNECT_DELAY, DEFAULT_DISCONNECT_DELAY)
+
+    _report_legacy_1x_entry(hass, entry, name)
 
     _LOGGER.debug(
         "Setting up LEDnetWF device: %s (%s), product_id=0x%02X",
@@ -217,6 +221,54 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     device.start_keepalive()
 
     return True
+
+
+def _is_legacy_1x_entry(entry: ConfigEntry) -> bool:
+    """True for an entry made by a 1.x release.
+
+    1.x saved a "model" key (the first manufacturer-data byte, not a product
+    ID) and never a product ID. Every 2.x and 3.x entry has the product ID key,
+    even when its value is None, and none has "model".
+    """
+    return CONF_MODEL in entry.data and CONF_PRODUCT_ID not in entry.data
+
+
+def _legacy_issue_id(entry: ConfigEntry) -> str:
+    return f"legacy_1x_entry_{entry.entry_id}"
+
+
+def _report_legacy_1x_entry(hass: HomeAssistant, entry: ConfigEntry, name: str) -> None:
+    """Raise a Repairs notice for a 1.x entry, which cannot be migrated.
+
+    The 1.x data does not say which product the light is, so the light is set
+    up as an unknown device. The light still loads; the notice tells the user
+    to delete the device and add it again.
+    """
+    if not _is_legacy_1x_entry(entry):
+        return
+    _LOGGER.warning(
+        "%s (%s) was added by version 1.x of this integration and must be "
+        "deleted and added again", name, entry.data[CONF_MAC],
+    )
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        _legacy_issue_id(entry),
+        is_fixable=False,
+        is_persistent=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="legacy_1x_entry",
+        translation_placeholders={"name": name},
+        learn_more_url=(
+            "https://github.com/8none1/lednetwf_ble"
+            "#upgrading-from-1x-you-must-re-add-your-lights"
+        ),
+    )
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Clear the 1.x Repairs notice when its entry is deleted."""
+    ir.async_delete_issue(hass, DOMAIN, _legacy_issue_id(entry))
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

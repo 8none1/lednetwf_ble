@@ -51,5 +51,11 @@
         "name": "Vitesse de l'effet"
       }
     }
+  },
+  "issues": {
+    "legacy_1x_entry": {
+      "title": "{name} a été ajouté avec la version 1.x et doit être ajouté à nouveau",
+      "description": "{name} a été configuré avec la version 1.x de LEDnetWF BLE. La version 1.x n'enregistrait pas le type de produit, et il ne peut pas être déduit des anciens réglages : la lumière fonctionne donc comme un appareil inconnu et certaines commandes peuvent manquer ou rester sans effet.\n\nPour corriger cela, allez dans **Paramètres** > **Appareils et services** > **LEDnetWF BLE**, supprimez l'appareil, puis ajoutez à nouveau la lumière quand elle est découverte. Les automatisations, scènes et tableaux de bord qui utilisent les anciens identifiants d'entité devront être mis à jour. Cet avis disparaît quand l'appareil est supprimé."
+    }
   }
 }

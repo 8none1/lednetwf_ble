@@ -99,5 +99,11 @@
         "name": "Effect Speed"
       }
     }
+  },
+  "issues": {
+    "legacy_1x_entry": {
+      "title": "{name} was added by version 1.x and must be added again",
+      "description": "{name} was set up by version 1.x of LEDnetWF BLE. Version 1.x did not save which product the light is, and this cannot be worked out from the old settings, so the light runs as an unknown device: some controls may be missing or do nothing.\n\nTo fix this, go to **Settings** > **Devices & services** > **LEDnetWF BLE**, delete the device, then add the light again when it is discovered. Automations, scenes and dashboards that use the old entity IDs will need updating. This notice goes away when the device is deleted."
+    }
   }
 }
