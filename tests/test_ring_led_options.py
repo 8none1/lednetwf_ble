@@ -32,18 +32,26 @@ def _load_integration_init():
         return sys.modules[name]
     for mod_name, attrs in (
         ("homeassistant.components.bluetooth", (
-            "BluetoothCallbackMatcher", "BluetoothChange",
+            "BluetoothCallbackMatcher", "BluetoothChange", "BluetoothScanningMode",
             "BluetoothServiceInfoBleak", "async_last_service_info",
             "async_register_callback",
         )),
         ("homeassistant.config_entries", ("ConfigEntry",)),
-        ("homeassistant.const", ("CONF_MAC", "CONF_NAME", "Platform")),
+        ("homeassistant.const", (
+            "CONF_MAC", "CONF_NAME", "EVENT_HOMEASSISTANT_STOP", "Platform",
+        )),
+        ("homeassistant.core", ("Event",)),
+        ("homeassistant.exceptions", ("ConfigEntryNotReady",)),
     ):
-        if mod_name not in sys.modules:
+        mod = sys.modules.get(mod_name)
+        if mod is None:
             mod = types.ModuleType(mod_name)
-            for attr in attrs:
-                setattr(mod, attr, MagicMock())
             sys.modules[mod_name] = mod
+        for attr in attrs:
+            if not hasattr(mod, attr):
+                # Exceptions must be real classes to be raised
+                value = type(attr, (Exception,), {}) if attr.endswith("NotReady") else MagicMock()
+                setattr(mod, attr, value)
     spec = importlib.util.spec_from_file_location(name, PKG_DIR / "__init__.py")
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module

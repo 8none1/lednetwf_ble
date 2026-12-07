@@ -19,6 +19,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.device_registry import CONNECTION_BLUETOOTH, DeviceInfo
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_platform
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -149,29 +150,70 @@ class LEDNetWFLight(LightEntity):
             self._attr_min_color_temp_kelvin = device.min_color_temp_kelvin
             self._attr_max_color_temp_kelvin = device.max_color_temp_kelvin
 
-        # Register callback for state updates
-        device.register_callback(self._handle_state_update)
+    @property
+    def should_poll(self) -> bool:
+        """Poll only while the light's state is unknown.
 
-    async def async_will_remove_from_hass(self) -> None:
-        """Handle entity removal."""
-        self._device.unregister_callback(self._handle_state_update)
+        State is pushed by the device callbacks. Before the first state is
+        known, availability follows Bluetooth presence, which no callback
+        reports, so the 30 s poll refreshes it until then.
+        """
+        return self._device.is_on is None
+
+    async def async_added_to_hass(self) -> None:
+        """Listen for device state once HA has added the entity.
+
+        Registering here, not in __init__, matters for disabled entities: HA
+        builds them but never adds them, so a callback registered at
+        construction was never removed and wrote state with hass unset.
+        """
+        self._device.register_callback(self._handle_state_update)
+        self.async_on_remove(
+            lambda: self._device.unregister_callback(self._handle_state_update)
+        )
 
     @callback
     def _handle_state_update(self) -> None:
         """Handle state updates from the device."""
+        self._update_device_registry()
         self.async_write_ha_state()
+
+    def _registry_model(self) -> tuple[str, str | None]:
+        """Return the model and firmware strings for the device registry."""
+        # Model string: capability name from product ID mapping
+        model_str = self._device.capabilities.get("name", "Unknown")
+        # Software version: app-style firmware string
+        # Format: "{product_id:02X}.{firmware_ver:04d}.{ble_version:02d},V{led_version}"
+        # Example: "62.0008.05,V3" matching the LEDnetWF Android app display
+        return model_str, self._device.app_firmware_version
+
+    @callback
+    def _update_device_registry(self) -> None:
+        """Push a model or firmware learnt after setup to the device registry.
+
+        HA reads device_info only when the entity is added. The product ID
+        and firmware often arrive later, from an advert or the first state
+        reply, and the device page then kept "Unknown" and no firmware until
+        the next restart.
+        """
+        if self.registry_entry is None or self.registry_entry.device_id is None:
+            return
+        model, sw_version = self._registry_model()
+        if (model, sw_version) == getattr(self, "_registry_pushed", None):
+            return
+        self._registry_pushed = (model, sw_version)
+        # Never blank a firmware the registry already holds
+        updates: dict[str, str] = {"model": model}
+        if sw_version is not None:
+            updates["sw_version"] = sw_version
+        dr.async_get(self.hass).async_update_device(
+            self.registry_entry.device_id, **updates
+        )
 
     @property
     def device_info(self) -> DeviceInfo:
         """Return device info."""
-        # Model string: capability name from product ID mapping
-        cap_name = self._device.capabilities.get("name", "Unknown")
-        model_str = cap_name
-
-        # Software version: app-style firmware string
-        # Format: "{product_id:02X}.{firmware_ver:04d}.{ble_version:02d},V{led_version}"
-        # Example: "62.0008.05,V3" matching the LEDnetWF Android app display
-        sw_version = self._device.app_firmware_version
+        model_str, sw_version = self._registry_model()
 
         return DeviceInfo(
             identifiers={(DOMAIN, self._device.address)},
@@ -421,7 +463,7 @@ class LEDNetWFBackgroundLight(LightEntity):
     """
 
     _attr_has_entity_name = True
-    _attr_name = "Background"
+    _attr_translation_key = "background"
     _attr_icon = "mdi:layers-triple"
 
     def __init__(self, device: LEDNetWFDevice, entry: ConfigEntry) -> None:
@@ -442,12 +484,27 @@ class LEDNetWFBackgroundLight(LightEntity):
         # Track independent on/off state (brightness 0 = off)
         self._is_on = True
 
-        # Register callback for state updates
-        device.register_callback(self._handle_state_update)
+    @property
+    def should_poll(self) -> bool:
+        """Poll only while the light's state is unknown.
 
-    async def async_will_remove_from_hass(self) -> None:
-        """Handle entity removal."""
-        self._device.unregister_callback(self._handle_state_update)
+        State is pushed by the device callbacks. Before the first state is
+        known, availability follows Bluetooth presence, which no callback
+        reports, so the 30 s poll refreshes it until then.
+        """
+        return self._device.is_on is None
+
+    async def async_added_to_hass(self) -> None:
+        """Listen for device state once HA has added the entity.
+
+        Registering here, not in __init__, matters for disabled entities: HA
+        builds them but never adds them, so a callback registered at
+        construction was never removed and wrote state with hass unset.
+        """
+        self._device.register_callback(self._handle_state_update)
+        self.async_on_remove(
+            lambda: self._device.unregister_callback(self._handle_state_update)
+        )
 
     @callback
     def _handle_state_update(self) -> None:
