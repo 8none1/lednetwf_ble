@@ -179,14 +179,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     device.name, service_info.source,
                 )
             # Source and RSSI show which scanner or proxy relayed the advert,
-            # for tracking down stale states (0xA3, 30 Nov 2026).
-            _LOGGER.debug(
-                "[%s] Advert via %s (rssi %s): %s raw=%s",
-                device.name, service_info.source, service_info.rssi,
-                {k: v.hex() for k, v in manufacturer_data.items()},
-                raw.hex() if raw else None,
+            # for tracking down stale states (0xA3, 30 Nov 2026). The device
+            # writes the "Advert via ..." debug line with the decoded state and
+            # whether it was applied (issue #166).
+            device.update_from_advertisement(
+                manufacturer_data, service_data,
+                source=service_info.source, rssi=service_info.rssi, raw=raw,
             )
-            device.update_from_advertisement(manufacturer_data, service_data)
 
     # connectable=False: adverts relayed by passive or non-connectable scanners
     # carry the same state, and the matcher's default (True) dropped them.

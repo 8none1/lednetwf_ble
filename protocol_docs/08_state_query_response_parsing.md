@@ -243,6 +243,8 @@ In static mode byte 8 is `0x14` for one solid colour and `0x01` after an `EC 07`
 
 Whether the E0 01 family has the same one-command lag as the segment family is **[inferred]**: no E0 01 capture shows it either way. Dropping the reply costs nothing if it does not, because HA already shows what it sent. A remote press within 2 s of an HA command is missed until the next frame or reconnect.
 
+**Adverts use the same parser (3.0.2).** A BLE v6+ advert with service data carries the content array of this frame. The integration rebuilds `EA 81 00 <pid> <ledVersion>` + state, as the apps do, and calls `_parse_device_state2_response(frame, from_advert=True)` directly, so every family reads from an advert what it reads from a notification (table above). The own-command drop and the settle hold do not apply to advert frames, an advert frame never answers a state query, and its product ID and version are not stored again. Advert state is applied only with no live connection, 60 s or more after a disconnect and 5 s or more after our last command, and when the advert differs from the last one applied. Rules and field map: [02_manufacturer_data.md](02_manufacturer_data.md#when-advert-state-is-applied-freshness-rules-302).
+
 ---
 
 ## Timing

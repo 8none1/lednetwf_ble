@@ -86,6 +86,23 @@ STATE_SETTLE_SECONDS = 0.5
 # command.
 OWN_COMMAND_REPLY_IGNORE_SECONDS = 2.0
 
+# Advert state (power, colour, mode, effect, speed, brightness, LED count) is
+# applied only when HA has no live connection to the light: while connected the
+# vendor apps take state from notifications only and ignore adverts for that MAC
+# (Dazzle Bright ZGHBDeviceHandler.java:165-185). After a disconnect the light
+# keeps advertising the state from before our last commands for a while, so
+# advert state is also ignored for this long after a disconnect (a maintainer
+# choice; the apps have no time window, issue #166).
+ADVERT_STATE_IGNORE_AFTER_DISCONNECT_SECONDS = 60.0
+# Commands need a connection, so the disconnect window normally covers this as
+# well. Kept as a second check in case a command is sent without a connection
+# being recorded.
+ADVERT_STATE_IGNORE_AFTER_COMMAND_SECONDS = 5.0
+# The per-advert debug line is written at most once per this many seconds for
+# identical raw bytes and decision (several proxies relay every advert).
+ADVERT_LOG_REPEAT_SECONDS = 30.0
+ADVERT_DECISION_APPLIED = "applied"
+
 
 def _client_mtu(client: Any) -> int | None:
     """Return the client's ATT MTU, or None if it cannot be read.
@@ -241,6 +258,14 @@ class LEDNetWFDevice:
         # STATE_SETTLE_SECONDS of the last command are held, and only the newest
         # is applied once commands stop.
         self._last_command_time: float = float("-inf")
+        # Advert state rules (ADVERT_STATE_IGNORE_AFTER_DISCONNECT_SECONDS):
+        # when the link last went down, the manufacturer data of the last
+        # advert whose state was applied (an advert with the same bytes is
+        # skipped, as the apps do), and when each advert debug line was last
+        # written.
+        self._last_disconnect_time: float = float("-inf")
+        self._last_advert_state: bytes | None = None
+        self._advert_log_times: dict[tuple, float] = {}
         self._held_state_frame: bytes | None = None
         self._held_state_timer: asyncio.TimerHandle | None = None
 
@@ -1260,6 +1285,7 @@ class LEDNetWFDevice:
                 await self._client.disconnect()
             except BleakError:
                 pass
+            self._last_disconnect_time = time.monotonic()
         self._client = None
 
     @callback
@@ -1267,6 +1293,7 @@ class LEDNetWFDevice:
         """Handle disconnection."""
         _LOGGER.debug("Disconnected from %s", self._name)
         self._client = None
+        self._last_disconnect_time = time.monotonic()
         self._link_lost.set()
 
     def _on_notification(self, sender: int, data: bytearray) -> None:
@@ -1417,8 +1444,14 @@ class LEDNetWFDevice:
             self._is_iotbt_segment = True
             _LOGGER.info("[%s] IOTBT detected as segment from product ID", self._name)
 
-    def _parse_device_state2_response(self, data: bytes) -> None:
+    def _parse_device_state2_response(self, data: bytes, from_advert: bool = False) -> None:
         """Parse DeviceState2 format (0xEA 0x81 magic header).
+
+        from_advert: the frame was built from an advert's V2 state
+        (update_from_advertisement). The product ID and version in it came
+        from the advert already, so neither is taken again, and the frame is
+        not a reply to a state query: _last_state_response and a waiting query
+        are left alone.
 
         Used by IOTBT devices with firmware >= 11. Different byte positions
         than standard 0x81 format.
@@ -1448,11 +1481,13 @@ class LEDNetWFDevice:
         # before the family checks below, so this frame is read with the right
         # layout. No 0x7FFF mask: product IDs above 0x7FFF exist.
         product_id = (data[3] << 8) | data[4]
-        self._adopt_product_id_from_state(product_id, "EA 81")
+        if not from_advert:
+            self._adopt_product_id_from_state(product_id, "EA 81")
 
         # Byte 5 is the app's ledVersion, the same value as service data byte 11
         version = data[5] & 0xFF
-        self._led_version = version
+        if not from_advert:
+            self._led_version = version
         is_on = data[6] == 0x23
         mode = data[7] & 0xFF if len(data) > 7 else 0
 
@@ -1538,6 +1573,10 @@ class LEDNetWFDevice:
                 "DeviceState2 raw bytes 7-9: (0x%02X, 0x%02X, 0x%02X) - not parsed as RGB",
                 data[7], data[8], data[9]
             )
+
+        if from_advert:
+            self._notify_callbacks()
+            return
 
         # Store result for probing - DeviceState2 format provides limited info
         # but we need to populate _last_state_response for probe_capabilities() to work
@@ -3507,6 +3546,9 @@ class LEDNetWFDevice:
         self,
         manu_data: dict[int, bytes],
         service_data: dict[str, bytes] | None = None,
+        source: str | None = None,
+        rssi: int | None = None,
+        raw: bytes | None = None,
     ) -> bool:
         """Update state from manufacturer and service advertisement data.
 
@@ -3524,6 +3566,14 @@ class LEDNetWFDevice:
         - Firmware feature flags (byte 15, bits 0-4)
 
         Source: protocol_docs/17_device_configuration.md - Service Data Format
+
+        Identity (product ID, versions, flags2) is always taken. State is taken
+        only when _advert_state_decision allows it: no live connection, at least
+        ADVERT_STATE_IGNORE_AFTER_DISCONNECT_SECONDS after a disconnect and
+        ADVERT_STATE_IGNORE_AFTER_COMMAND_SECONDS after our last command, and
+        manufacturer data that differs from the last advert applied
+        (protocol_docs/02_manufacturer_data.md, issue #166). source, rssi and
+        raw are only for the debug line.
 
         Returns True if state was updated.
         """
@@ -3619,60 +3669,203 @@ class LEDNetWFDevice:
             simple_effects=self.effect_type == EffectType.SIMPLE,
             unified_color=self.uses_color_v2,
             has_service_data=bool(service_data),
-        )
-        if not result:
-            return False
+        ) if manu_data else None
 
         changed = False
 
-        # IOTBT device advertising Format B manufacturer data and no service
-        # data: the product ID comes from manufacturer bytes 8-9 instead. Set
-        # only for IOTBT names (parse_manufacturer_data reports it only there).
-        # Service data, when seen, sets the same field above.
-        mf_pid = result.get("advertised_product_id")
-        if self.is_iotbt and mf_pid is not None and mf_pid != self._advertised_product_id:
-            self._advertised_product_id = mf_pid
-            _LOGGER.info(
-                "[%s] Advertised product ID: 0x%02X (%d), from manufacturer "
-                "data (no service data). Capabilities still resolved as "
-                "product 0x00 for IOTBT devices.",
-                self._name, mf_pid, mf_pid,
+        # ----- Identity from manufacturer data (always applied) -----
+        if result:
+            # IOTBT device advertising Format B manufacturer data and no service
+            # data: the product ID comes from manufacturer bytes 8-9 instead. Set
+            # only for IOTBT names (parse_manufacturer_data reports it only there).
+            # Service data, when seen, sets the same field above.
+            mf_pid = result.get("advertised_product_id")
+            if self.is_iotbt and mf_pid is not None and mf_pid != self._advertised_product_id:
+                self._advertised_product_id = mf_pid
+                _LOGGER.info(
+                    "[%s] Advertised product ID: 0x%02X (%d), from manufacturer "
+                    "data (no service data). Capabilities still resolved as "
+                    "product 0x00 for IOTBT devices.",
+                    self._name, mf_pid, mf_pid,
+                )
+                # Same rule as the service-data path: a listed segment product is
+                # segment. _is_iotbt_segment also drives effect_type.
+                if mf_pid in IOTBT_SEGMENT_PRODUCT_IDS and not self._is_iotbt_segment:
+                    self._is_iotbt_segment = True
+
+            # Firmware version and BLE version from manufacturer data
+            if result.get("fw_version"):
+                self._fw_version = result["fw_version"]
+            # Also extract BLE version from manufacturer data if not already set from service data
+            # BLE version is byte 1 of manufacturer data and indicates firmware capabilities
+            if result.get("ble_version") is not None and self._ble_version is None:
+                self._ble_version = result["ble_version"]
+                _LOGGER.debug(
+                    "[%s] BLE version from manufacturer data: %d",
+                    self._name, self._ble_version
+                )
+            # LED version (byte 11 of identity-carrying manufacturer data). With
+            # service data present the manufacturer data is state only and the
+            # service data has already supplied the value.
+            if result.get("led_version") is not None and not service_data:
+                self._led_version = result["led_version"]
+            # Firmware number and flags, likewise only when the manufacturer data
+            # carries identity. Lights that send no service data (0x1D, 0xA3) had
+            # no firmware number at all, so the device page showed 0000.
+            if not service_data:
+                if result.get("firmware_ver") is not None:
+                    self._firmware_ver = result["firmware_ver"]
+                if result.get("firmware_flag") is not None:
+                    self._firmware_flag = result["firmware_flag"]
+
+        # BLE v6+ state-only manufacturer data: the apps build an EA 81 frame
+        # from it and parse it like a notification (protocol.advert_v2_state).
+        v2_frame = None
+        v2_state = protocol.advert_v2_state(manu_data, bool(service_data), self._ble_version)
+        if v2_state is not None:
+            v2_frame = protocol.build_advert_state_frame(
+                v2_state,
+                self._advertised_product_id or self._product_id or 0,
+                self._led_version or 0,
             )
-            # Same rule as the service-data path: a listed segment product is
-            # segment. _is_iotbt_segment also drives effect_type.
-            if mf_pid in IOTBT_SEGMENT_PRODUCT_IDS and not self._is_iotbt_segment:
-                self._is_iotbt_segment = True
+
+        has_state = v2_frame is not None or bool(
+            result and (result.get("power_state") is not None or result.get("color_mode"))
+        )
+        state_key = self._advert_state_key(manu_data)
+        decision = self._advert_state_decision(has_state, state_key)
+        self._log_advert(
+            decision, manu_data, service_data, result, v2_frame, source, rssi, raw,
+        )
+        if decision != ADVERT_DECISION_APPLIED:
+            return False
+        self._last_advert_state = state_key
+
+        # ----- State from manufacturer data (only when the rules above allow) -----
+        if result:
+            changed = self._apply_advert_result(result)
+
+        if v2_frame is not None:
+            # Called directly, not through _handle_state_frame: the own-command
+            # drop and the settle hold are for notifications, and this is not a
+            # reply to a state query. Notifies the callbacks itself.
+            self._parse_device_state2_response(v2_frame, from_advert=True)
+            changed = True
+        elif changed:
+            self._notify_callbacks()
+
+        return changed
+
+    @property
+    def has_live_connection(self) -> bool:
+        """Return True while HA is connected to the light or connecting to it."""
+        if self._client is not None and self._client.is_connected:
+            return True
+        return self._connect_lock.locked()
+
+    @staticmethod
+    def _advert_state_key(manu_data: dict[int, bytes] | None) -> bytes | None:
+        """Return the bytes that identify an advert's state (its manufacturer data).
+
+        The status byte and the state bytes are both in the manufacturer data,
+        and the rest of it (MAC, product ID, versions) does not change, so the
+        whole of it stands in for the app's (status, state) comparison
+        (BleDeviceManagerServer.java:226, 1359-1364).
+        """
+        if not manu_data:
+            return None
+        return b"".join(
+            cid.to_bytes(2, "big") + bytes(data) for cid, data in sorted(manu_data.items())
+        )
+
+    def _advert_state_decision(self, has_state: bool, state_key: bytes | None) -> str:
+        """Decide whether an advert's state may be applied.
+
+        Returns ADVERT_DECISION_APPLIED or a "skipped (...)" reason. Identity
+        fields (product ID, versions, flags2) are applied whatever this says.
+        """
+        if not has_state or state_key is None:
+            return "skipped (no state in packet)"
+        if self.has_live_connection:
+            return "skipped (connected)"
+        now = time.monotonic()
+        since_disconnect = now - self._last_disconnect_time
+        if since_disconnect < ADVERT_STATE_IGNORE_AFTER_DISCONNECT_SECONDS:
+            return f"skipped ({since_disconnect:.0f} s after disconnect)"
+        since_command = now - self._last_command_time
+        if since_command < ADVERT_STATE_IGNORE_AFTER_COMMAND_SECONDS:
+            return f"skipped ({since_command:.0f} s after our last command)"
+        if state_key == self._last_advert_state:
+            return "skipped (same as last)"
+        return ADVERT_DECISION_APPLIED
+
+    def _log_advert(
+        self,
+        decision: str,
+        manu_data: dict[int, bytes] | None,
+        service_data: dict[str, bytes] | None,
+        result: dict | None,
+        v2_frame: bytes | None,
+        source: str | None,
+        rssi: int | None,
+        raw: bytes | None,
+    ) -> None:
+        """Write one debug line per advert: raw data, decoded state, decision.
+
+        For "turn on debug, change the light with the remote, send the log".
+        Identical raw bytes with the same decision are logged at most once per
+        ADVERT_LOG_REPEAT_SECONDS, since several proxies relay every advert.
+        """
+        if not _LOGGER.isEnabledFor(logging.DEBUG):
+            return
+        manu_hex = {f"0x{k:04X}": bytes(v).hex() for k, v in (manu_data or {}).items()}
+        svc_hex = {k: bytes(v).hex() for k, v in (service_data or {}).items()}
+        now = time.monotonic()
+        key = (bytes(raw) if raw else repr((manu_hex, svc_hex)), decision)
+        last = self._advert_log_times.get(key)
+        if last is not None and now - last < ADVERT_LOG_REPEAT_SECONDS:
+            return
+        self._advert_log_times = {
+            k: t for k, t in self._advert_log_times.items()
+            if now - t < ADVERT_LOG_REPEAT_SECONDS
+        }
+        self._advert_log_times[key] = now
+
+        fields = protocol.advert_v2_fields(v2_frame) if v2_frame is not None else None
+        if fields is not None:
+            decoded = (
+                f"power=0x{fields['power']:02X} mode=0x{fields['mode']:02X} "
+                f"fx=0x{fields['fx']:02X} speed={fields['speed']} "
+                f"hue={fields['hue']} sat={fields['saturation']} V={fields['value']} "
+                f"cct={fields['cct']} cctV={fields['cct_value']}"
+            )
+        elif result:
+            decoded = (
+                f"power={result.get('power_state')} mode={result.get('color_mode')} "
+                f"fx={result.get('effect_id')} speed={result.get('effect_speed')} "
+                f"rgb={result.get('rgb')} V%={result.get('brightness_percent')} "
+                f"cct%={result.get('color_temp_percent')} ({result.get('format', 'format_b')})"
+            )
+        else:
+            decoded = "none"
+        _LOGGER.debug(
+            "[%s] Advert via %s (rssi %s): ble_v=%s manu=%s svc=%s raw=%s state: %s -> %s",
+            self._name, source, rssi, self._ble_version, manu_hex, svc_hex,
+            bytes(raw).hex() if raw else None, decoded, decision,
+        )
+
+    def _apply_advert_result(self, result: dict) -> bool:
+        """Apply the state fields parse_manufacturer_data read from an advert.
+
+        Returns True if anything changed. Does not notify the callbacks.
+        """
+        changed = False
 
         # Power state
         if result.get("power_state") is not None:
             if self._is_on != result["power_state"]:
                 self._is_on = result["power_state"]
                 changed = True
-
-        # Firmware version and BLE version from manufacturer data
-        if result.get("fw_version"):
-            self._fw_version = result["fw_version"]
-        # Also extract BLE version from manufacturer data if not already set from service data
-        # BLE version is byte 1 of manufacturer data and indicates firmware capabilities
-        if result.get("ble_version") is not None and self._ble_version is None:
-            self._ble_version = result["ble_version"]
-            _LOGGER.debug(
-                "[%s] BLE version from manufacturer data: %d",
-                self._name, self._ble_version
-            )
-        # LED version (byte 11 of identity-carrying manufacturer data). With
-        # service data present the manufacturer data is state only and the
-        # service data has already supplied the value.
-        if result.get("led_version") is not None and not service_data:
-            self._led_version = result["led_version"]
-        # Firmware number and flags, likewise only when the manufacturer data
-        # carries identity. Lights that send no service data (0x1D, 0xA3) had
-        # no firmware number at all, so the device page showed 0000.
-        if not service_data:
-            if result.get("firmware_ver") is not None:
-                self._firmware_ver = result["firmware_ver"]
-            if result.get("firmware_flag") is not None:
-                self._firmware_flag = result["firmware_flag"]
 
         # Color mode and associated values
         color_mode = result.get("color_mode")
@@ -3866,8 +4059,10 @@ class LEDNetWFDevice:
                     self._effect, self._rgb, self._effect_speed, self._brightness
                 )
 
-        elif color_mode == "sound_reactive":
-            # Sound reactive mode (built-in microphone)
+        elif color_mode == "sound_reactive" and self.has_builtin_mic:
+            # Sound reactive mode (built-in microphone). Only on products with
+            # a mic, as on the 0x81 reply path and in the effect list (audit
+            # item music-07); elsewhere the mode byte means something else.
             # Byte 17 is SENSITIVITY - shown on the speed slider while this mode runs
             # RGB from bytes 18-20 is real-time color (changes with sound)
             effect_speed = result.get("effect_speed")  # Sensitivity as 0-100%
@@ -3891,9 +4086,6 @@ class LEDNetWFDevice:
             if changed:
                 _LOGGER.debug("Advertisement updated sound reactive: sensitivity=%s%%",
                               self._mic_sensitivity)
-
-        if changed:
-            self._notify_callbacks()
 
         return changed
 

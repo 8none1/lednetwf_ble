@@ -45,7 +45,7 @@ Check that the file has these lines before you attach the file:
 |---|---|
 | `Device identity for` | Product IDs, firmware versions, the protocol override and the raw advertisement data. The integration writes the line before the first command of each debug session, so a command must be sent while debug logging is on. |
 | `Sending to` | The exact bytes of each command sent to the light. |
-| `Advert via ... raw=` | Each advertisement received from the light, the proxy or adapter that heard the advert, and the raw packet. A light stops advertising while connected, so a short log may have none of these lines. |
+| `Advert via ... raw=` | Each advertisement received from the light, the proxy or adapter that heard the advert, the raw packet, the state read from the advert, and whether that state was applied (`applied`, or `skipped` with the reason). Identical adverts are logged at most once every 30 seconds. A light stops advertising while connected, so a short log may have none of these lines. |
 
 ## Downloading diagnostics
 
@@ -101,6 +101,9 @@ The LED settings do not match the hardware. Open **Configure** on the device and
 - With several Bluetooth proxies, update to 2.0.1-beta34 or later. Earlier releases could apply an old state that a proxy had remembered.
 - A light takes a moment to report a change. State replies that arrive within half a second of a command are held back until commands stop.
 - Brightness changed with a remote while an effect is running is not reported by most lights, so Home Assistant cannot follow that change.
+- State from advertisements is not used while Home Assistant is connected to the light, nor for 60 seconds after the connection closes.
+
+**What to send us** when a change made with the remote or the vendor app does not show up: turn on debug logging, wait until Home Assistant has been disconnected from the light for more than a minute, change the light with the remote, wait 10 seconds, then download the log. Say what you changed and when. The `Advert via` lines show what the light advertised and whether Home Assistant applied it.
 
 ### An IOTBT light shows "Retrying setup"
 

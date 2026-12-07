@@ -3168,6 +3168,86 @@ def product_id_from_name(device_name: str | None) -> int | None:
 
 
 # AD types that carry data this integration reads from adverts.
+# Manufacturer data company IDs the vendor apps accept: high byte 0x5A, 0x5B or
+# 0x5C. Bleak gives the company ID as the dict key, so the range is
+# 0x5A00-0x5CFF. Both apps' native scanner (hagallbjarkan ZGHBDevice.java
+# getManufacturer, Dazzle Bright and ZENGGE builds) checks the high byte for 90,
+# 91 and 92 and nothing else. Service data UUIDs are matched more widely
+# (0x5A-0x5E, see get_service_data_from_advertisement).
+ZENGGE_COMPANY_ID_MIN: Final = 0x5A00
+ZENGGE_COMPANY_ID_MAX: Final = 0x5CFF
+
+
+def is_zengge_company_id(company_id: int) -> bool:
+    """Return True for a manufacturer data company ID the vendor apps accept."""
+    return ZENGGE_COMPANY_ID_MIN <= company_id <= ZENGGE_COMPANY_ID_MAX
+
+
+def advert_v2_state(
+    manu_data: dict[int, bytes] | None,
+    has_service_data: bool,
+    ble_version: int | None,
+) -> bytes | None:
+    """Return the V2 state array of a BLE v6+ state-only advert, or None.
+
+    When an advert also carries service data, the manufacturer data holds state
+    only (no MAC, no product ID). The native scanner (ZGHBDevice.java, service
+    data branch) takes the state from it as follows, in Bleak offsets (company
+    ID stripped):
+
+    - BLE v7 and later: data[1:26], 25 bytes, needing 26 bytes or more. A
+      27th byte, when present, is the icon flag and is not state.
+    - BLE v6: data[1:], all of it.
+
+    The app then prepends EA 81 00 <pid hi> <pid lo> <led ver> and runs the same
+    state parser as for notifications (Dazzle Bright
+    DeviceStateBusiness._onBLEChannelDeviceUpdate, business.dart:8539 and
+    8757-8840). So data[1 + c] is EA 81 byte c + 6.
+
+    BLE v5 and older adverts are not V2 state and return None: their decode is
+    in parse_manufacturer_data. Byte 1 must be a power marker (0x23 / 0x24),
+    the same test parse_manufacturer_data uses to tell state-only manufacturer
+    data from Format B identity data.
+    """
+    if not manu_data or not has_service_data or ble_version is None or ble_version < 6:
+        return None
+    for company_id, data in manu_data.items():
+        if not is_zengge_company_id(company_id) or len(data) < 2:
+            continue
+        if (data[1] & 0xFF) not in (0x23, 0x24):
+            continue
+        if ble_version >= 7:
+            if len(data) < 26:
+                continue
+            return bytes(data[1:26])
+        return bytes(data[1:])
+    return None
+
+
+def build_advert_state_frame(state: bytes, product_id: int, led_version: int) -> bytes:
+    """Build the EA 81 frame the vendor apps make from an advert's V2 state.
+
+    EA 81 00 <pid hi> <pid lo> <led ver> + state (business.dart:8757-8840).
+    """
+    return bytes([
+        0xEA, 0x81, 0x00, (product_id >> 8) & 0xFF, product_id & 0xFF, led_version & 0xFF,
+    ]) + bytes(state)
+
+
+def advert_v2_fields(frame: bytes) -> dict | None:
+    """Return the shared V2 fields of an advert EA 81 frame, for the debug log.
+
+    power [6], mode [7], fx [8], speed [9], colour type [10], hue/sat [11:13],
+    V [13], cct [14], cctV [15]. None if the frame is too short.
+    """
+    fields = parse_iotbt_e0_state2(frame)
+    if fields is None:
+        return None
+    fields["power"] = frame[6]
+    fields["colour_type"] = frame[10]
+    return fields
+
+
 _AD_TYPE_MANUFACTURER = 0xFF
 _AD_TYPES_SERVICE_DATA = frozenset({0x16, 0x20, 0x21})  # 16-, 32-, 128-bit UUID
 
@@ -3355,7 +3435,7 @@ def parse_manufacturer_data(
         advertised_product_id = None
         if not has_service_data:
             for manu_id, data in manu_data.items():
-                if not (0x5A00 <= manu_id <= 0x5AFF) or len(data) != 27:
+                if not is_zengge_company_id(manu_id) or len(data) != 27:
                     continue
                 if (data[1] & 0xFF) in (0x23, 0x24):
                     continue  # State-only frame, no identity in it
@@ -3485,19 +3565,21 @@ def parse_manufacturer_data(
                 log_prefix, len(data)
             )
 
-    # Find valid company ID in 0x5A** range (23040-23295)
-    # Source: protocol_docs/03_manufacturer_data_parsing.md
-    VALID_COMPANY_ID_MIN = 23040  # 0x5A00
-    VALID_COMPANY_ID_MAX = 23295  # 0x5AFF
-
+    # Find a valid company ID, 0x5A00-0x5CFF (ZGHBDevice.java getManufacturer:
+    # high byte 0x5A, 0x5B or 0x5C). Source: protocol_docs/02_manufacturer_data.md
     for manu_id, data in manu_data.items():
-        if not (VALID_COMPANY_ID_MIN <= manu_id <= VALID_COMPANY_ID_MAX):
+        if not is_zengge_company_id(manu_id):
             continue
 
-        if len(data) != 27:
+        # Format B identity data is exactly 27 bytes. State-only data (service
+        # data in the same advert, power marker in byte 1) needs 26 or more:
+        # the app copies 25 state bytes from byte 1 and reads a 27th byte, the
+        # icon flag, only when it is there (ZGHBDevice.java, service data branch).
+        state_only = has_service_data and len(data) >= 2 and (data[1] & 0xFF) in (0x23, 0x24)
+        if (state_only and len(data) < 26) or (not state_only and len(data) != 27):
             _LOGGER.debug(
-                "Manufacturer data wrong length: %d bytes (expected 27), company_id=0x%04X",
-                len(data), manu_id
+                "Manufacturer data wrong length: %d bytes (expected %s), company_id=0x%04X",
+                len(data), "26 or more" if state_only else "27", manu_id
             )
             continue
 
@@ -4021,7 +4103,10 @@ def parse_service_data(service_data: bytes) -> dict | None:
             "flags2": flags2,
             "firmware_ver": firmware_ver,
             "firmware_ver_str": str(firmware_ver),
-            "firmware_flag": flags,
+            # The apps keep bits 0-4 of byte 12 as the firmware flag (fwTag);
+            # bits 0-1 are also the check-key flag and bits 2-7 the firmware
+            # version high part (Dazzle Bright ble_stack.dart _parseZGBleDevice).
+            "firmware_flag": flags & 0x1F,
             "product_id": 0,  # Capability lookup key, deliberately not the real ID
         }
 
@@ -4231,7 +4316,7 @@ def is_iotbt_segment_from_manu_data(manu_data: dict[int, bytes]) -> bool:
     IOTBT-named devices come in two protocol families:
     - Old Telink BLE Mesh: advertise company ID 0x1102 (4354), use 0x71 power /
       0xE2 hue color / 0xE0 0x02 effects.
-    - Newer segment variant: advertise a ZengGe company ID (0x5A00-0x5AFF) with the
+    - Newer segment variant: advertise a ZengGe company ID (0x5A00-0x5CFF) with the
       standard wrapped 0x81 protocol, use 0x3B power / 0xE1 0x03 color / 0xE1 0x01
       effects.
 
@@ -4252,18 +4337,14 @@ def is_iotbt_segment_from_manu_data(manu_data: dict[int, bytes]) -> bool:
     if not manu_data:
         return False
 
-    ZENGGE_COMPANY_ID_MIN = 0x5A00  # 23040
-    ZENGGE_COMPANY_ID_MAX = 0x5AFF  # 23295
     TELINK_COMPANY_ID = 0x1102      # 4354
 
     if TELINK_COMPANY_ID in manu_data:
         # Genuine Telink BLE Mesh IOTBT - not a segment variant.
         return False
 
-    return any(
-        ZENGGE_COMPANY_ID_MIN <= cid <= ZENGGE_COMPANY_ID_MAX
-        for cid in manu_data
-    )
+    # ZengGe company IDs 0x5A00-0x5CFF, the range the vendor apps accept
+    return any(is_zengge_company_id(cid) for cid in manu_data)
 
 
 # Bit in service-data flags2 (byte 13) that distinguishes the segment command set

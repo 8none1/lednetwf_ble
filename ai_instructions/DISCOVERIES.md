@@ -14,6 +14,27 @@ Surplife `ZGHBDevice.setDeviceInfo` reads the firmware as byte 10, plus `(byte 1
 feature flags as byte 13 & 0x1F (offsets +2 there for the company ID). The integration now does the same, and adds
 the v6 high bits to the 14-byte service data form too, where it read the low byte only. Display only: routing uses
 the LED version. Checked on a live 0x1D (firmware 15) and 0xA3 (firmware 45). Doc 02.
+### Advert state: freshness rules and the V2 decode (issue #166)
+
+**Date**: 6 December 2026 (branch `feat/166-advert-state`)
+
+- Company IDs: both apps' native scanner accepts manufacturer data with a high byte of `0x5A`, `0x5B` or `0x5C`
+  (`ZGHBDevice.java:380-385`). The integration accepted `0x5Axx` only; it now takes `0x5A00`-`0x5CFF` everywhere the
+  range is tested (`protocol.is_zengge_company_id`). Service data UUIDs stay at `0x5A`-`0x5E`.
+- v7 state-only manufacturer data: the app copies 25 bytes from Bleak `data[1]` and needs 26 bytes or more; the 27th
+  is the icon flag. The integration needed exactly 27. Format B still needs exactly 27.
+- V2 advert state: on BLE v6+ the app prepends `EA 81 00 <pid> <ledVer>` and runs the notification parser
+  (`business.dart:8539, 8757-8840`). The integration now does the same through `_parse_device_state2_response`, so the
+  E0 01 family reads colour, mode, scene and speed from adverts with the music guard, and the segment family reads its
+  LED configuration and scene speed. "IOTBT adverts carry power only" was a choice, not a limit.
+- Freshness: the apps ignore adverts while connected and skip an advert equal to the last state pushed (last value
+  only). The integration adds a 60 s window after a disconnect and 5 s after a command (maintainer choice), and
+  writes one `Advert via ... -> <decision>` debug line per advert.
+- Sound Reactive from a Format B advert is applied on mic products only (audit `music-07`).
+- Firmware flag: Dart reads `fwTag = svc[12] & 0x1F` (the same byte as the check key and firmware high bits). Java's
+  service-data branch stores raw byte 13 unmasked as `firmwareFlag` and its manufacturer-only branch byte 13 & 0x1F;
+  the integration follows Dart. Cosmetic.
+- Still **[inferred]**: whether advert state is live or one command behind. Issue #166 asks for a log. Doc 02, doc 08.
 
 ### RGBCW bulb white read-back (issue #106)
 
