@@ -76,7 +76,7 @@ async def async_get_config_entry_diagnostics(
             "rssi": last.rssi,
             "connectable": last.connectable,
             "manufacturer_data": {
-                str(k): _bytes(v) for k, v in last.manufacturer_data.items()
+                f"0x{k:04X}": _bytes(v) for k, v in last.manufacturer_data.items()
             },
             "service_data": {k: _bytes(v) for k, v in last.service_data.items()},
         }
