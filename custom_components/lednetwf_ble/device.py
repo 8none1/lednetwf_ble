@@ -3665,6 +3665,14 @@ class LEDNetWFDevice:
         # service data has already supplied the value.
         if result.get("led_version") is not None and not service_data:
             self._led_version = result["led_version"]
+        # Firmware number and flags, likewise only when the manufacturer data
+        # carries identity. Lights that send no service data (0x1D, 0xA3) had
+        # no firmware number at all, so the device page showed 0000.
+        if not service_data:
+            if result.get("firmware_ver") is not None:
+                self._firmware_ver = result["firmware_ver"]
+            if result.get("firmware_flag") is not None:
+                self._firmware_flag = result["firmware_flag"]
 
         # Color mode and associated values
         color_mode = result.get("color_mode")

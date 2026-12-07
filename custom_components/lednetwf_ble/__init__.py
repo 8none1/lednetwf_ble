@@ -6,13 +6,15 @@ import logging
 from homeassistant.components.bluetooth import (
     BluetoothCallbackMatcher,
     BluetoothChange,
+    BluetoothScanningMode,
     BluetoothServiceInfoBleak,
     async_last_service_info,
     async_register_callback,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_MAC, CONF_NAME, Platform
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.const import CONF_MAC, CONF_NAME, EVENT_HOMEASSISTANT_STOP, Platform
+from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.exceptions import ConfigEntryNotReady
 
 from .const import (
     DOMAIN,
@@ -108,6 +110,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # #155). Service data only: it carries identity, not state, so an old
     # stored copy cannot set a stale power state or colour.
     last_info = async_last_service_info(hass, address, connectable=False)
+    if last_info is None and product_id == 0x00:
+        # No advert stored, so the real product is unknown and the light entity
+        # would be built with the wrong colour modes and effects, and keep them
+        # until a reload. Let HA retry: it also reloads a retrying entry as soon
+        # as Bluetooth discovery sees the light again.
+        raise ConfigEntryNotReady(
+            f"{name} ({address}) has not been seen over Bluetooth yet, so its "
+            "product type is not known"
+        )
     if last_info is not None and last_info.service_data:
         device.update_from_advertisement({}, dict(last_info.service_data))
 
@@ -173,13 +184,27 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             )
             device.update_from_advertisement(manufacturer_data, service_data)
 
+    # connectable=False: adverts relayed by passive or non-connectable scanners
+    # carry the same state, and the matcher's default (True) dropped them.
+    # ACTIVE asks for scan responses, which carry the manufacturer data.
     entry.async_on_unload(
         async_register_callback(
             hass,
             _async_update_ble,
-            BluetoothCallbackMatcher(address=address),
-            BluetoothChange.ADVERTISEMENT,
+            BluetoothCallbackMatcher(address=address, connectable=False),
+            BluetoothScanningMode.ACTIVE,
         )
+    )
+
+    # HA does not unload config entries when it stops, so close the link here.
+    # Otherwise a held link (disconnect delay 0) on a local adapter can stay
+    # open after HA has gone, and the light will not advertise or accept a new
+    # connection until it is power-cycled.
+    async def _async_stop(_event: Event) -> None:
+        await device.stop()
+
+    entry.async_on_unload(
+        hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _async_stop)
     )
 
     # Handle options updates

@@ -3606,6 +3606,14 @@ def parse_manufacturer_data(
         firmware_ver = data[10]
         led_version = data[11]
         fw_version = f"{firmware_ver:02X}.{led_version:02X}"
+        # Firmware number and feature flags as the app reads them from a
+        # manufacturer-data-only advert (Surplife ZGHBDevice.setDeviceInfo,
+        # offsets there are +2 for the company ID): low byte 10, and from BLE
+        # v6 the high bits in byte 12 >> 2. Flags are byte 13 bits 0-4.
+        firmware_number = firmware_ver
+        if ble_version >= 6:
+            firmware_number |= (data[12] >> 2) << 8
+        firmware_flag = data[13] & 0x1F
 
         # Power state is byte 14 of state_data (0x23 = on, 0x24 = off)
         # Only available if ble_version >= 5
@@ -3848,6 +3856,8 @@ def parse_manufacturer_data(
             "ble_version": ble_version,
             "led_version": led_version,
             "fw_version": fw_version,
+            "firmware_ver": firmware_number,
+            "firmware_flag": firmware_flag,
             "manu_id": manu_id,
             "sta": sta,
             # State fields from bytes 15-21
@@ -3977,6 +3987,10 @@ def parse_service_data(service_data: bytes) -> dict | None:
         led_version = service_data[11] & 0xFF
         flags = service_data[12] & 0xFF
         flags2 = service_data[13] & 0xFF
+        # From BLE v6 the high bits of the firmware number are byte 12 >> 2,
+        # as in the raw-AD branch below and both apps (doc 02).
+        if ble_version >= 6:
+            firmware_ver |= (flags >> 2) << 8
 
         mac_address = ":".join(f"{b:02X}" for b in mac_bytes)
 

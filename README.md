@@ -230,6 +230,7 @@ Please [open an issue](https://github.com/8none1/lednetwf_ble/issues) and includ
 2. What works and what does not: power, colour, brightness, white, effects.
 3. Your Home Assistant version, the integration version, and how Bluetooth reaches the light (USB adapter, ESPHome proxy).
 4. A debug log covering at least one command. [TROUBLESHOOTING.md](TROUBLESHOOTING.md) explains how to capture a debug log.
+5. From 3.0.2-beta3, the light's diagnostics file (**Download diagnostics** in the light's three-dot menu on the integration page).
 
 These log lines tell us the most, so please check they are in the file:
 

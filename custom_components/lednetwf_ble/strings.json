@@ -87,5 +87,17 @@
         "breath": "Breath"
       }
     }
+  },
+  "entity": {
+    "light": {
+      "background": {
+        "name": "Background"
+      }
+    },
+    "number": {
+      "effect_speed": {
+        "name": "Effect Speed"
+      }
+    }
   }
 }
