@@ -68,7 +68,7 @@ Please also include:
 - the Bluetooth name of the light (for example `IOTBT65C`), where you bought the light and which phone app controls it
 - what works and what does not: power, colour, brightness, white, effects
 - your Home Assistant version and the integration version, including the beta number
-- how Bluetooth reaches the light: USB adapter, ESPHome proxy, and whether Home Assistant runs in a virtual machine
+- how Bluetooth reaches the light: USB adapter, ESPHome proxy, Shelly scanner, and whether Home Assistant runs in a virtual machine
 
 ## Common problems
 

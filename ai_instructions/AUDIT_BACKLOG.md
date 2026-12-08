@@ -113,6 +113,10 @@ Not done, not yet discussed:
 - Translations: de, es, fr and pt each lack about 26 newer keys (HA falls back to
   English), and `chef.json` is not a language HA loads.
 
+Released: #169 and #170 in 3.0.2-beta3; #171 (1.x Repairs notice) and #167 (advert freshness rules, #166) in
+3.0.2-beta4 (7 December 2026). The #166 remote test (state change by remote while HA is not connected) is still
+open.
+
 Why these went unnoticed: the tests stub Home Assistant and cover only protocol and state logic, and CI runs only
 hassfest and HACS validation. Nothing loads an entry or checks the registries.
 
