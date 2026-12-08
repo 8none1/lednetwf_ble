@@ -26,6 +26,9 @@ custom_components/lednetwf_ble/
   protocol.py               Transport wrapper, command builders, advert and state parsers, scene tables
   device.py                 LEDNetWFDevice: connection, state, command dispatch, family detection
   light.py, number.py       Entities (light, background colour light, Effect Speed)
+  paint.py                  Paint picture model for E1 0D (no Home Assistant imports)
+  paint_api.py              Paint websocket commands, picture storage, card registration
+  frontend/                 lednetwf-paint-card.js, the dashboard paint card
   capabilities.py, commands.py   Data-driven lookups against data/*.json
   data/                     ble_devices.json, ble_dp_cmd.json, wifi_dp_cmd.json from the vendor app
 tests/                      pytest suite. Run: python3 -m pytest tests -q
@@ -96,7 +99,7 @@ Look for, in order:
 | Symphony controllers | `3B A1` | `42` numbered, `41` static with two colours | 0xA1-0xAD, 0x56, 0x80 |
 | Ring / fill light | `3B A1` | 4-byte `38`, no checksum | 0x1D, 0x53 |
 | `IOTBT` curtain-light set ("telink") | `E2 0B <word_hi> <word_lo>` (7-bit hue, 4-bit saturation, 5-bit value) | `E0 02` | product 194 |
-| `IOTBT` segment | `E1 03` | `E1 01` scenes, `E1 05` music | products 121, 170, 173 |
+| `IOTBT` segment | `E1 03`; single LEDs `E1 0D` | `E1 01` scenes, `E1 05` music | products 121, 170, 173 |
 | `IOTBT` E0 01 string lights | `E0 01 00 C1 ...` | `E1 21` scenes, `EC 03` music | products 100, 197, 253 |
 | `IOTBT` v3 | `E0 01 00 A1 ...` | `E0 02` | product 62 |
 

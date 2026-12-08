@@ -61,7 +61,7 @@ from .const import (
     IOTBT_EFFECT_COUNT_BY_PRODUCT,
     get_iotbt_effects,
 )
-from . import protocol
+from . import paint, protocol
 from .capabilities import CAPABILITIES
 from .commands import (
     build_command,
@@ -229,6 +229,16 @@ class LEDNetWFDevice:
 
         # Callbacks for state updates
         self._callbacks: list[Callable[[], None]] = []
+
+        # Paint picture (segment family, 0xE1 0x0D): LED number -> (hue, sat,
+        # value). The lamp cannot report it, so it is kept here (and stored by
+        # paint_api). _paint_active: the lamp is known to show the picture, so a
+        # change needs only the colours it touches. Any other command, or a state
+        # reply with another output mode, clears it and the next paint sends all.
+        self._paint_pixels: dict[int, paint.Colour] = {}
+        self._paint_motion = paint.Motion()
+        self._paint_active: bool = False
+        self._paint_listeners: list[Callable[[], None]] = []
 
         # Cache capabilities
         self._capabilities = get_device_capabilities(product_id)
@@ -664,6 +674,44 @@ class LEDNetWFDevice:
     def segments(self) -> int | None:
         """Return number of segments for addressable strips."""
         return self._segments
+
+    @property
+    def supports_paint(self) -> bool:
+        """Per-LED painting (0xE1 0x0D), the vendor app's Smear page.
+
+        Captured on product 170. The other segment products declare the same
+        smear_hc3 function in the app database, so the family is offered it.
+        """
+        return self.is_iotbt_segment
+
+    @property
+    def paint_pixels(self) -> dict[int, paint.Colour]:
+        """The paint picture: LED number (1-based) -> (hue, saturation, value)."""
+        return dict(self._paint_pixels)
+
+    @property
+    def paint_motion(self) -> paint.Motion:
+        """How the lamp animates the paint picture."""
+        return self._paint_motion
+
+    def restore_paint(
+        self, pixels: dict[int, paint.Colour], motion: paint.Motion | None = None
+    ) -> None:
+        """Load a stored picture. Sends nothing: the next paint sends it all."""
+        self._paint_pixels = dict(pixels)
+        if motion is not None:
+            self._paint_motion = motion
+        self._paint_active = False
+
+    def add_paint_listener(self, listener: Callable[[], None]) -> Callable[[], None]:
+        """Call listener after every picture change. Returns the remove function."""
+        self._paint_listeners.append(listener)
+
+        def remove() -> None:
+            if listener in self._paint_listeners:
+                self._paint_listeners.remove(listener)
+
+        return remove
 
     @property
     def total_leds(self) -> int | None:
@@ -1534,12 +1582,16 @@ class LEDNetWFDevice:
         if seg_state:
             _LOGGER.debug(
                 "DeviceState2 segment state: static=%s, white=%s, scene_mode=%s, "
-                "scene=0x%02X, speed=%d, hue=%d, sat=%d, val=%d, white_bri=%d",
+                "paint=%s, scene=0x%02X, speed=%d, hue=%d, sat=%d, val=%d, white_bri=%d",
                 seg_state["is_static_colour"], seg_state["is_white_mode"],
-                seg_state["is_scene_mode"], seg_state["scene"], seg_state["speed"],
+                seg_state["is_scene_mode"], seg_state["is_paint_mode"],
+                seg_state["scene"], seg_state["speed"],
                 seg_state["hue"], seg_state["saturation"], seg_state["value"],
                 seg_state["white_brightness"],
             )
+            if not seg_state["is_paint_mode"]:
+                # Something else (the vendor app, a remote) changed the output.
+                self._paint_active = False
             if seg_state["is_white_mode"]:
                 white_pct = min(100, seg_state["white_brightness"])
                 self._brightness = round(white_pct * 255 / 100)
@@ -2387,6 +2439,9 @@ class LEDNetWFDevice:
 
             if not is_query:
                 self._last_command_time = time.monotonic()
+                # Any command can take the lamp out of paint mode; paint_leds
+                # sets this again once its own commands are through.
+                self._paint_active = False
             await client.write_gatt_char(
                 WRITE_CHARACTERISTIC_UUID,
                 packet,
@@ -2477,6 +2532,87 @@ class LEDNetWFDevice:
             self._notify_callbacks()
             return True
         return False
+
+    async def paint_leds(
+        self,
+        changes: dict[int, paint.Colour | None],
+        *,
+        full: bool = False,
+        replace: bool = False,
+        motion: paint.Motion | None = None,
+    ) -> bool:
+        """Paint LEDs one by one on a segment-family lamp (0xE1 0x0D).
+
+        Used by lednetwf_ble.paint_leds, set_paint_motion and the paint card.
+        changes maps an LED number (1-based) to (hue 0-359, saturation 0-100,
+        value 1-100), or to None to turn the LED off. replace=True makes
+        changes the whole picture: every LED it leaves out goes off. full=True
+        sends the whole picture even when the lamp is known to show it.
+        motion replaces the motion settings, which every command carries; a
+        motion change alone sends one command (paint.motion_command).
+
+        One command per colour, each carrying every LED of that colour, as the
+        vendor app does. The whole picture goes out when the lamp may be
+        showing something else (see _paint_active). The picture is updated
+        before sending; after a failed send the next call sends all of it.
+        """
+        if not self.supports_paint:
+            _LOGGER.warning(
+                "%s: painting LEDs is only supported on the IOTBT segment family",
+                self._name,
+            )
+            return False
+        if self.led_count is None:
+            await self.query_state_and_wait(timeout=5.0)
+        led_count = self.led_count
+        if not led_count or led_count > protocol.IOTBT_SEGMENT_PAINT_MAX_LEDS:
+            _LOGGER.warning(
+                "%s: cannot paint, LED count %s is unknown or above %d",
+                self._name, led_count, protocol.IOTBT_SEGMENT_PAINT_MAX_LEDS,
+            )
+            return False
+        if replace:
+            changes = {led: changes.get(led) for led in range(1, led_count + 1)}
+        changes = {led: colour for led, colour in changes.items() if 1 <= led <= led_count}
+        pixels, effective = paint.apply_changes(self._paint_pixels, changes)
+        # A stored picture can be longer than the lamp after an LED count change.
+        self._paint_pixels = {led: c for led, c in pixels.items() if led <= led_count}
+        motion_changed = motion is not None and motion != self._paint_motion
+        if motion_changed:
+            self._paint_motion = motion
+        if effective or motion_changed:
+            self._notify_paint_listeners()
+
+        plan = paint.plan_commands(
+            self._paint_pixels, effective, led_count, full=full or not self._paint_active
+        )
+        if not plan and motion_changed:
+            plan = [paint.motion_command(self._paint_pixels, led_count)]
+        if plan:
+            # Cleared until every command is through, so a failed send makes
+            # the next call send the whole picture.
+            self._paint_active = False
+        for index, (colour, leds) in enumerate(plan):
+            if index:
+                await asyncio.sleep(paint.COMMAND_GAP_SECONDS)
+            packet = protocol.build_iotbt_segment_paint_command(
+                leds, led_count, *colour, **self._paint_motion.command_args()
+            )
+            if not await self._send_command(packet):
+                return False
+        self._paint_active = True
+        if plan:
+            self._is_on = True
+            self._effect = None
+            self._notify_callbacks()
+        return True
+
+    def _notify_paint_listeners(self) -> None:
+        for listener in list(self._paint_listeners):
+            try:
+                listener()
+            except Exception:  # noqa: BLE001 - one listener must not stop the others
+                _LOGGER.exception("Error in paint listener")
 
     async def set_rgb_color(
         self, rgb: tuple[int, int, int], brightness: int = 255, transition: float | None = None

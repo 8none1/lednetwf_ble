@@ -33,6 +33,7 @@ New devices on this platform are released all the time. If your light is not sup
   - 77 named scenes and 26 music modes on IOTBT segment lamps and strips
   - 82 named scenes and 9 music modes on IOTBT string lights, plus 9 warm-white scenes on strings with a warm-white LED (some products are shown a shorter list, matching what the vendor app offers)
 - A different colour on each zone of a string light, held still or moving, with the `lednetwf_ble.set_zones` action. See [Zone colours](#zone-colours-string-lights).
+- Single LEDs painted in any colour on IOTBT segment lamps, still or animated by the lamp, from a dashboard card or the `lednetwf_ble.paint_leds` and `lednetwf_ble.set_paint_motion` actions. See [Painting LEDs](#painting-leds-segment-lamps).
 - On IOTBT string lights and segment lamps the brightness slider dims a running scene. On string lights the Effect Speed slider also changes the speed of a running scene.
 - Sound reactive mode on lights with a built-in microphone. While sound reactive mode is running, the Effect Speed slider sets the microphone sensitivity.
 - Candle mode on the lights that have one
@@ -169,6 +170,101 @@ actions:
 ```
 
 After the action, Home Assistant shows the light as on with no effect selected. Picking a colour, white or an effect replaces the zone pattern. A `static` pattern survives turning the light off and on. The string may flicker briefly each time the zones change; the vendor app does the same. A `[0, 0, 0, 255]` entry only lights on strings with a warm-white LED (products 88 and 134); on the others the zone stays dark.
+
+## Painting LEDs (segment lamps)
+
+IOTBT segment lamps (the `segment` family, for example the IOTBTB6D lamp, product 170) can light each LED in its own colour, like the Smear page of the vendor app. The lamp can also animate the picture. The integration adds a dashboard card for this and the `lednetwf_ble.paint_leds` and `lednetwf_ble.set_paint_motion` actions. Other lights reject them with an error.
+
+The lamp cannot report which LEDs are lit. The integration keeps the picture and its motion itself and saves them across restarts. The card and the actions share them.
+
+### The paint card
+
+The integration loads the card. Reload the dashboard page in the browser after installing or upgrading. Then add a card of type `custom:lednetwf-paint-card`. The card picker lists it as **LEDnetWF paint**.
+
+```yaml
+type: custom:lednetwf-paint-card
+entity: light.iotbtb6d
+```
+
+| Option | Required | Values |
+|---|---|---|
+| `entity` | yes | A LEDnetWF BLE segment lamp. |
+| `title` | no | Card title. The default is the light's name. |
+| `columns` | no | LEDs per row on the grid. By default the card uses at least 10 and adds more until the grid fits in about half the screen height, so the controls under it stay in view on a phone. |
+| `serpentine` | no | `true` (the default) runs every other row right to left, as the vendor app draws the grid. `false` runs every row left to right. |
+| `show_numbers` | no | `true` writes the LED number on each LED. |
+| `language` | no | `en` or `pl`. The default is the language Home Assistant shows on that device. |
+
+The grid shows the LEDs in order, numbered from 1. Tap or drag to paint with the brush colour. Tapping an LED that already has the brush colour turns it off. The eraser turns LEDs off, and so does the right mouse button. The picker takes the colour of an LED. **Fill** paints every LED, **Clear** turns every LED off, and **Send all** sends the whole picture again. The row under the colour sliders lists the colours in the picture.
+
+Changes go to the lamp as you paint. The lamp takes one command per colour, so a picture with many colours takes longer to send.
+
+Under the grid, **Colour** and **Motion** switch the panel below. **Motion** picks how the lamp animates the picture, with the motions of the vendor app. The arrow button reverses flowing water and accumulation. **Density** shows for the star motions, **Speed** for every motion. The arrows next to **Shift picture** move the whole picture one LED along the string.
+
+### The paint_leds action
+
+| Field | Required | Values |
+|---|---|---|
+| `leds` | no | LED numbers from 1: one number, a list, or text such as `"1-10, 15"`. Empty means every LED. |
+| `rgb_color` | one of these two, unless `erase` | `[R, G, B]`, each 0-255. |
+| `hs_color` | | `[hue, saturation]`, hue 0-360, saturation 0-100. |
+| `brightness` | no | 0-255, default 255. 0 turns the LEDs off. |
+| `erase` | no | `true` turns the chosen LEDs off. |
+| `replace` | no | `true` turns off every LED that is not chosen. |
+
+The first ten LEDs red, the rest unchanged:
+
+```yaml
+action: lednetwf_ble.paint_leds
+target:
+  entity_id: light.iotbtb6d
+data:
+  leds: "1-10"
+  rgb_color: [255, 0, 0]
+```
+
+Only LEDs 1, 3 and 5 lit, in dim blue:
+
+```yaml
+action: lednetwf_ble.paint_leds
+target:
+  entity_id: light.iotbtb6d
+data:
+  leds: [1, 3, 5]
+  hs_color: [240, 100]
+  brightness: 80
+  replace: true
+```
+
+### The set_paint_motion action
+
+| Field | Required | Values |
+|---|---|---|
+| `motion` | no | `still`, `flowing_water`, `twinkling_stars_strobe`, `twinkling_stars_flicker`, `twinkling_stars_breathe`, `stars_appear`, `stars_fade` or `accumulation`. |
+| `reverse` | no | `true` runs flowing water and accumulation the other way. |
+| `density` | no | 1-100, default 80. Used by the star motions. |
+| `speed` | no | 1-100, default 100. |
+
+Fields left out keep their value. The painted LEDs flowing slowly the other way:
+
+```yaml
+action: lednetwf_ble.set_paint_motion
+target:
+  entity_id: light.iotbtb6d
+data:
+  motion: flowing_water
+  reverse: true
+  speed: 20
+```
+
+### Behaviour
+
+- After painting, Home Assistant shows the light as on with no effect selected.
+- Picking a colour, white or an effect on the light replaces the picture on the lamp. The integration keeps the picture: the next paint sends all of it again.
+- Changes made in the vendor app do not reach the picture. Use **Send all** to put the picture back on the lamp.
+- The lamp takes one Bluetooth connection at a time and does not advertise while connected. While the vendor app or another computer is connected to it, Home Assistant shows it as unavailable and the card waits for it.
+- The motion applies to the whole picture and stays when you paint more LEDs. `motion: still` stops it.
+- The grid has as many LEDs as the light reports per segment. Lamps with more than one segment are untested.
 
 ## Bluetooth scanning, connections and proxies
 

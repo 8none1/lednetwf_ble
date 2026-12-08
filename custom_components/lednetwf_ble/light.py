@@ -8,6 +8,7 @@ from homeassistant.components.light import (
     ATTR_BRIGHTNESS,
     ATTR_COLOR_TEMP_KELVIN,
     ATTR_EFFECT,
+    ATTR_HS_COLOR,
     ATTR_RGB_COLOR,
     ATTR_TRANSITION,
     ATTR_WHITE,
@@ -25,6 +26,7 @@ from homeassistant.helpers import entity_platform
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 import voluptuous as vol
 
+from . import paint
 from .const import DOMAIN, IOTBT_E0_SMEAR_MAX_ZONES, IOTBT_E0_ZONE_EFFECTS
 from .device import LEDNetWFDevice
 
@@ -81,8 +83,116 @@ async def async_setup_entry(
         _async_set_zones,
     )
 
+    # lednetwf_ble.paint_leds: one colour on chosen LEDs of a segment lamp
+    # (E1 0D, the vendor app's Smear page). The paint card uses the
+    # websocket commands in paint_api.py instead. Documented in README.md.
+    platform.async_register_entity_service(
+        SERVICE_PAINT_LEDS, PAINT_LEDS_FIELDS, _async_paint_leds
+    )
+    # lednetwf_ble.set_paint_motion: how the lamp animates the painted picture
+    platform.async_register_entity_service(
+        SERVICE_SET_PAINT_MOTION, SET_PAINT_MOTION_FIELDS, _async_set_paint_motion
+    )
+
 
 SERVICE_SET_ZONES = "set_zones"
+SERVICE_PAINT_LEDS = "paint_leds"
+SERVICE_SET_PAINT_MOTION = "set_paint_motion"
+
+PAINT_LEDS_FIELDS = {
+    # Checked against the LED count in the handler (paint.parse_leds).
+    vol.Optional("leds"): vol.Any(int, str, list),
+    vol.Exclusive(ATTR_RGB_COLOR, "colour"): vol.All(
+        cv.ensure_list, vol.Length(min=3, max=3), [cv.byte], vol.Coerce(tuple)
+    ),
+    vol.Exclusive(ATTR_HS_COLOR, "colour"): vol.All(
+        cv.ensure_list,
+        vol.ExactSequence((
+            vol.All(vol.Coerce(float), vol.Range(min=0, max=360)),
+            vol.All(vol.Coerce(float), vol.Range(min=0, max=100)),
+        )),
+        vol.Coerce(tuple),
+    ),
+    vol.Optional(ATTR_BRIGHTNESS, default=255): vol.All(
+        vol.Coerce(int), vol.Range(min=0, max=255)
+    ),
+    vol.Optional("erase", default=False): cv.boolean,
+    vol.Optional("replace", default=False): cv.boolean,
+}
+
+SET_PAINT_MOTION_FIELDS = {
+    vol.Optional("motion"): vol.In(list(paint.MOTIONS)),
+    vol.Optional("reverse"): cv.boolean,
+    vol.Optional("density"): vol.All(vol.Coerce(int), vol.Range(min=1, max=100)),
+    vol.Optional("speed"): vol.All(vol.Coerce(int), vol.Range(min=1, max=100)),
+}
+
+
+def _paint_device(entity: LightEntity, service: str) -> LEDNetWFDevice:
+    """The device behind a paint service target, or ServiceValidationError."""
+    device = getattr(entity, "_device", None)
+    if not isinstance(entity, LEDNetWFLight) or device is None or not device.supports_paint:
+        raise ServiceValidationError(
+            f"{entity.entity_id} does not support painting LEDs: {service} only "
+            "works on IOTBT segment lamps"
+        )
+    return device
+
+
+async def _async_need_led_count(entity: LightEntity, device: LEDNetWFDevice) -> int:
+    """The LED count, asking the light if it is not known. Call under command_lock."""
+    if device.led_count is None:
+        await device.query_state_and_wait(timeout=5.0)
+    if not device.led_count:
+        raise HomeAssistantError(
+            f"The LED count of {entity.entity_id} is not known yet; try again "
+            "when the light is connected"
+        )
+    return device.led_count
+
+
+async def _async_paint_leds(entity: LightEntity, call: ServiceCall) -> None:
+    """Handle lednetwf_ble.paint_leds for one targeted light."""
+    device = _paint_device(entity, SERVICE_PAINT_LEDS)
+    data = call.data
+    if data["erase"]:
+        colour = None
+    elif ATTR_RGB_COLOR in data:
+        colour = paint.colour_from_rgb(data[ATTR_RGB_COLOR], data[ATTR_BRIGHTNESS])
+    elif ATTR_HS_COLOR in data:
+        colour = paint.colour_from_hs(data[ATTR_HS_COLOR], data[ATTR_BRIGHTNESS])
+    else:
+        raise ServiceValidationError("paint_leds needs rgb_color or hs_color, or erase: true")
+    async with device.command_lock:
+        led_count = await _async_need_led_count(entity, device)
+        try:
+            leds = paint.parse_leds(data.get("leds"), led_count)
+        except ValueError as err:
+            raise ServiceValidationError(f"leds: {err}") from err
+        ok = await device.paint_leds(
+            {led: colour for led in leds}, replace=data["replace"]
+        )
+    if not ok:
+        raise HomeAssistantError(f"Painting LEDs on {entity.entity_id} failed")
+    entity.async_write_ha_state()
+
+
+async def _async_set_paint_motion(entity: LightEntity, call: ServiceCall) -> None:
+    """Handle lednetwf_ble.set_paint_motion for one targeted light."""
+    device = _paint_device(entity, SERVICE_SET_PAINT_MOTION)
+    data = call.data
+    motion = device.paint_motion.updated({
+        "name": data.get("motion"),
+        "reverse": data.get("reverse"),
+        "density": data.get("density"),
+        "speed": data.get("speed"),
+    })
+    async with device.command_lock:
+        await _async_need_led_count(entity, device)
+        ok = await device.paint_leds({}, motion=motion)
+    if not ok:
+        raise HomeAssistantError(f"Setting the paint motion on {entity.entity_id} failed")
+    entity.async_write_ha_state()
 
 
 async def _async_set_zones(entity: LightEntity, call: ServiceCall) -> None:

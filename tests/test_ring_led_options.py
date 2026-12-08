@@ -45,6 +45,8 @@ def _load_integration_init():
         ("homeassistant.helpers.issue_registry", (
             "IssueSeverity", "async_create_issue", "async_delete_issue",
         )),
+        ("homeassistant.helpers.config_validation", ("config_entry_only_config_schema",)),
+        ("homeassistant.helpers.typing", ("ConfigType",)),
     ):
         mod = sys.modules.get(mod_name)
         if mod is None:
@@ -60,6 +62,15 @@ def _load_integration_init():
         "homeassistant.helpers", types.ModuleType("homeassistant.helpers")
     )
     helpers.issue_registry = sys.modules["homeassistant.helpers.issue_registry"]
+    helpers.config_validation = sys.modules["homeassistant.helpers.config_validation"]
+    # paint_api is Home Assistant glue (websocket, frontend, storage); not tested here.
+    # Loaded from __init__.py, this module is a package of its own name, so its
+    # "from . import paint_api" looks for <name>.paint_api. A real module
+    # object: the import system treats a MagicMock as half-loaded.
+    paint_api = types.ModuleType(f"{name}.paint_api")
+    paint_api.async_setup_paint = AsyncMock()
+    paint_api.async_attach_device = MagicMock(return_value=lambda: None)
+    sys.modules.setdefault(paint_api.__name__, paint_api)
     spec = importlib.util.spec_from_file_location(name, PKG_DIR / "__init__.py")
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module

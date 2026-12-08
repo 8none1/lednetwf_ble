@@ -12,7 +12,7 @@ from __future__ import annotations
 import colorsys
 import logging
 from functools import lru_cache
-from typing import Final, Tuple
+from typing import Final, Iterable, Tuple
 
 from .const import (
     EffectType,
@@ -1812,6 +1812,78 @@ def build_iotbt_segment_led_commit_command(
         0x00,
     ])
     return wrap_command(raw_cmd, cmd_family=0x0B)
+
+
+# Fixed bytes of the 0xE1 0x0D paint command, as the vendor app sends them.
+IOTBT_SEGMENT_PAINT_COMMAND = bytes([0xE1, 0x0D])
+# Motion settings the app sends while the picture stands still
+IOTBT_SEGMENT_PAINT_STILL = 0x00
+IOTBT_SEGMENT_PAINT_DIRECTION = 0x01
+IOTBT_SEGMENT_PAINT_DENSITY = 0x50
+IOTBT_SEGMENT_PAINT_SPEED = 0x64
+IOTBT_SEGMENT_PAINT_TAIL = 0x64
+# The wrapper's length + 1 byte is one byte wide, so the payload is at most 254
+# bytes: 11 fixed bytes and a mask of up to 243 bytes.
+IOTBT_SEGMENT_PAINT_MAX_LEDS = (254 - 11) * 8
+
+
+def build_iotbt_segment_paint_command(
+    leds: Iterable[int],
+    led_count: int,
+    hue: int,
+    saturation: int,
+    value: int,
+    *,
+    motion: int = IOTBT_SEGMENT_PAINT_STILL,
+    direction: int = IOTBT_SEGMENT_PAINT_DIRECTION,
+    density: int = IOTBT_SEGMENT_PAINT_DENSITY,
+    speed: int = IOTBT_SEGMENT_PAINT_SPEED,
+) -> bytearray:
+    """
+    Build the segment-family paint command (0xE1 0x0D): one colour on chosen LEDs.
+
+    Source: HCI capture of the vendor app (Magic Home Pro 1.6.5) on its paint
+    page ("Smear", database function smear_hc3), lamp IOTBTB6D, product 170,
+    200 LEDs. Payload:
+        E1 0D <motion> <direction> <density> <speed> 00 <hs_hi> <hs_lo> <V> 64 <mask>
+    - motion: how the lamp animates the whole picture. 0 still. The app's
+      motion list as numbers: see paint.MOTIONS. The app sends the current
+      motion in every paint command, so a command with motion 0 stops it.
+    - direction: 1 or 2. 2 reverses accumulation (motion 8), tested on the
+      lamp. The flowing motions have a number for each direction instead.
+    - density, speed: 0-100, the app's sliders (defaults 80 and 100).
+    - hs_hi hs_lo: (hue << 7) | sat, the colour encoding of 0xE1 0x01 and
+      0xE1 0x03. The capture only has saturated even hues (00, 1E, 3C), so
+      the packing is inferred from the rest of the family.
+    - V: value 0-100. V = 0 turns the masked LEDs off (tested on the lamp).
+    - mask: one bit per LED, LED 1 = bit 7 of the first byte, ceil(led_count / 8)
+      bytes. The app sends 25 bytes for 200 LEDs.
+    - Byte 6 and the 64 after V were the same in every frame; their meaning
+      is not known.
+
+    One command paints one colour. LEDs outside the mask keep their colour, so
+    a picture takes one command per colour. The app's command for a colour
+    carries every LED of that colour on its canvas, not only the ones just
+    touched. cmdId 0x0A, as in the capture.
+    """
+    if not 1 <= led_count <= IOTBT_SEGMENT_PAINT_MAX_LEDS:
+        raise ValueError(f"led_count {led_count} outside 1-{IOTBT_SEGMENT_PAINT_MAX_LEDS}")
+    mask = bytearray((led_count + 7) // 8)
+    for led in leds:
+        if 1 <= led <= led_count:
+            mask[(led - 1) // 8] |= 0x80 >> ((led - 1) % 8)
+    hs_hi, hs_lo = pack_hue_saturation(hue % 360, max(0, min(100, saturation)))
+    payload = bytearray(IOTBT_SEGMENT_PAINT_COMMAND)
+    payload += bytes([
+        motion & 0xFF,
+        direction & 0xFF,
+        max(0, min(100, density)),
+        max(0, min(100, speed)),
+        0x00,
+    ])
+    payload += bytes([hs_hi, hs_lo, max(0, min(100, value)), IOTBT_SEGMENT_PAINT_TAIL])
+    payload += mask
+    return wrap_command(payload, cmd_family=0x0A)
 
 
 def build_ring_led_settings_command(
@@ -4378,6 +4450,7 @@ def is_iotbt_segment_from_flags2(flags2: int | None) -> bool:
 # Byte 7 of a segment-family 0xEA 0x81 state frame: which kind of output is running.
 IOTBT_SEGMENT_STATE_STATIC = 0x24  # static colour (0xE1 0x03); byte 8 reads 0x01
 IOTBT_SEGMENT_STATE_MODE = 0x25    # white mode or a scene, told apart by byte 8
+IOTBT_SEGMENT_STATE_PAINT = 0x66   # paint (0xE1 0x0D); product 170 capture, byte 8 reads 0x01
 # Byte 8 value for white mode (0xE0 0x01 ... <brightness>) when byte 7 is 0x25.
 IOTBT_SEGMENT_STATE_WHITE = 0x6F
 
@@ -4393,7 +4466,7 @@ def parse_iotbt_segment_state2(data: bytes) -> dict | None:
         [0:2]   EA 81
         [3:5]   product ID (big-endian)
         [6]     power: 0x23 on, 0x24 off
-        [7]     0x24 static colour, 0x25 white mode or scene
+        [7]     0x24 static colour, 0x25 white mode or scene, 0x66 paint
         [8]     0x01 for static colour; with [7] = 0x25: 0x6F white mode,
                 otherwise the device scene byte (0x01 is also a valid scene byte,
                 so [7] is what tells static colour and scene 0x01 apart)
@@ -4423,6 +4496,7 @@ def parse_iotbt_segment_state2(data: bytes) -> dict | None:
         "is_static_colour": output == IOTBT_SEGMENT_STATE_STATIC,
         "is_white_mode": output == IOTBT_SEGMENT_STATE_MODE and scene == IOTBT_SEGMENT_STATE_WHITE,
         "is_scene_mode": output == IOTBT_SEGMENT_STATE_MODE and scene != IOTBT_SEGMENT_STATE_WHITE,
+        "is_paint_mode": output == IOTBT_SEGMENT_STATE_PAINT,
         "scene": scene,
         "speed": data[9] & 0xFF,
         "hue": packed >> 7,

@@ -178,7 +178,7 @@ History: these docs once labelled bytes 3-4 a "mesh address" with a `0x7FFF` mas
 | Family / product | Byte 7 | Byte 8 |
 |---|---|---|
 | Curtain-light set, product 194 | `66` static colour, `67` effect | Effect ID 1-17 |
-| Segment, products 170 and 173 | `24` static colour, `25` white or scene | `01` for static colour. With `25`: `6F` white mode, otherwise the scene's `performMode`. |
+| Segment, products 170 and 173 | `24` static colour, `25` white or scene, `66` paint (`E1 0D`, product 170) | `01` for static colour and paint. With `25`: `6F` white mode, otherwise the scene's `performMode`. |
 | E0 01, products 197 and 253 | `24` solid colour, `25` scene | With `24`: `14` solid, `01` multi-colour static. With `25`: the scene type. |
 | E0 01, product 100 | `A3` solid colour, `71` scene | Scene type |
 

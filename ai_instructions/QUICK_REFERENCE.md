@@ -77,7 +77,7 @@ Known families:
 | Family | Power | Colour | Effects | Music |
 |--------|-------|--------|---------|-------|
 | "telink" = vendor curtain-light set (product 194: IOTBT812) | `71 23/24` | `E2 0B` + 16-bit word: 7-bit hue, 4-bit saturation, 5-bit value | `E0 02`, 12 (17 on 194) | `E1 05`, 8 modes |
-| Segment (products 121, 170, 173 and the `symphonyTabBarsPage` group) | `3B 23/24` | `E1 03` + `A1` entries | `E1 01`, 77 scenes | `E1 05`, 26 modes |
+| Segment (products 121, 170, 173 and the `symphonyTabBarsPage` group) | `3B 23/24` | `E1 03` + `A1` entries; single LEDs `E1 0D` | `E1 01`, 77 scenes | `E1 05`, 26 modes |
 | v3 (product 62: ZJ-BBLA-RGBWW, PR #101) | `71 23/24` | `E0 01 00 A1 ...` | `E0 02` (unconfirmed) | `E1 05`, 8 modes |
 | E0 01 string lights (products 100, 197, 253 and the voice-control page group) | `E0 01 00 23/24` | `E0 01 00 C1 ...` | `E1 21`, 82 scenes | `EC 03`, 9 modes (not on 87, 88, 100, 195) |
 

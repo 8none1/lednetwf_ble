@@ -1,0 +1,747 @@
+/*
+ * LEDnetWF paint card: paint the LEDs of an IOTBT segment lamp one by one,
+ * like the Smear page of the vendor app.
+ *
+ *   type: custom:lednetwf-paint-card
+ *   entity: light.my_lamp     # required, a LEDnetWF BLE light
+ *   title: My lamp            # optional, defaults to the light's name
+ *   columns: 10               # optional, LEDs per row; default: fit about half the screen height
+ *   serpentine: true          # optional, every other row right to left, as the app draws
+ *   show_numbers: false       # optional, LED numbers on the grid
+ *   language: pl              # optional, en or pl; default: the Home Assistant language
+ *
+ * The integration serves and loads this file. It keeps the picture (the lamp
+ * cannot report it) and sends it to the light: see paint_api.py.
+ */
+
+const CARD_TYPE = "lednetwf-paint-card";
+const WS_SUBSCRIBE = "lednetwf_ble/paint/subscribe";
+const WS_UPDATE = "lednetwf_ble/paint/update";
+const SEND_DELAY_MS = 80;
+const MIN_AUTO_COLUMNS = 10;  // the vendor app draws 10 per row
+const GRID_SCREEN_SHARE = 0.55;  // automatic columns keep the grid within this share of the screen height
+const DEFAULT_MOTION = { name: "still", reverse: false, density: 80, speed: 100 };
+const STAR_MOTIONS = ["twinkling_stars_strobe", "twinkling_stars_flicker", "twinkling_stars_breathe",
+  "stars_appear", "stars_fade"];
+
+const PRESETS = [
+  [0, 100, 100], [30, 100, 100], [60, 100, 100], [120, 100, 100], [180, 100, 100],
+  [240, 100, 100], [270, 100, 100], [300, 100, 100], [0, 0, 100],
+];
+
+const STRINGS = {
+  en: {
+    brush: "Brush", eraser: "Eraser", picker: "Picker", fill: "Fill", clear: "Clear",
+    send_all: "Send all", hue: "Hue", saturation: "Saturation", brightness: "Brightness",
+    presets: "Colours", used: "In the picture", lit: "{lit} of {count} LEDs lit",
+    sending: "Sending…", send_failed: "Not sent: {error}", no_entity: "Set an entity in the card options.",
+    not_found: "{entity} is not a LEDnetWF BLE light.",
+    not_ready: "Home Assistant has not set up the light yet, because it has not seen it over Bluetooth. The light takes one connection at a time: close other apps that are connected to it. The card retries by itself.",
+    not_supported: "This light cannot paint single LEDs (IOTBT segment lamps only).",
+    waiting: "Waiting for the LED count from the light…", unavailable: "The light is unavailable.",
+    confirm_clear: "Turn every LED off?",
+    help: "Tap or drag to paint. Tapping an LED that already has the brush colour turns it off. Right mouse button: eraser.",
+    colour: "Colour", motion: "Motion", direction: "Direction", density: "Density", speed: "Speed", shift: "Shift picture",
+    motions: {
+      still: "No motion", flowing_water: "Flowing water", twinkling_stars_strobe: "Twinkling stars: strobe",
+      twinkling_stars_flicker: "Twinkling stars: flicker", twinkling_stars_breathe: "Twinkling stars: breathe",
+      stars_appear: "Stars appear", stars_fade: "Stars fade", accumulation: "Accumulation",
+    },
+  },
+  pl: {
+    brush: "Pędzel", eraser: "Gumka", picker: "Pipeta", fill: "Wypełnij", clear: "Wyczyść",
+    send_all: "Wyślij całość", hue: "Barwa", saturation: "Nasycenie", brightness: "Jasność",
+    presets: "Kolory", used: "W rysunku", lit: "Świeci {lit} z {count} diod",
+    sending: "Wysyłanie…", send_failed: "Nie wysłano: {error}", no_entity: "Wybierz encję w opcjach karty.",
+    not_found: "{entity} nie jest lampą LEDnetWF BLE.",
+    not_ready: "Home Assistant jeszcze nie uruchomił lampy, bo nie widzi jej przez Bluetooth. Lampa przyjmuje jedno połączenie naraz: zamknij inne aplikacje połączone z lampą. Karta spróbuje ponownie sama.",
+    not_supported: "Ta lampa nie umie malować pojedynczych diod (tylko lampy segmentowe IOTBT).",
+    waiting: "Czekam na liczbę diod z lampy…", unavailable: "Lampa jest niedostępna.",
+    confirm_clear: "Zgasić wszystkie diody?",
+    help: "Dotknij lub przeciągnij, aby malować. Dotknięcie diody w kolorze pędzla gasi ją. Prawy przycisk myszy: gumka.",
+    colour: "Kolor", motion: "Ruch", direction: "Kierunek", density: "Gęstość", speed: "Prędkość", shift: "Przesuń rysunek",
+    motions: {
+      still: "Bez ruchu", flowing_water: "Płynąca woda", twinkling_stars_strobe: "Migoczące gwiazdy: stroboskop",
+      twinkling_stars_flicker: "Migoczące gwiazdy: migotanie", twinkling_stars_breathe: "Migoczące gwiazdy: oddychanie",
+      stars_appear: "Gwiazdy się pojawiają", stars_fade: "Gwiazdy gasną", accumulation: "Akumulacja",
+    },
+  },
+};
+
+function hsvToRgb(h, s, v) {
+  s /= 100; v /= 100;
+  const f = (n) => {
+    const k = (n + h / 60) % 6;
+    return Math.round(255 * (v - v * s * Math.max(0, Math.min(k, 4 - k, 1))));
+  };
+  return [f(5), f(3), f(1)];
+}
+
+function css(colour) {
+  const [r, g, b] = hsvToRgb(...colour);
+  return `rgb(${r}, ${g}, ${b})`;
+}
+
+const sameColour = (a, b) => !!a && !!b && a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
+
+class LednetwfPaintCard extends HTMLElement {
+  constructor() {
+    super();
+    this._pixels = new Map();   // picture from the integration: led -> [h, s, v]
+    this._pending = new Map();  // changes not sent yet: led -> [h, s, v] | null
+    this._inflight = new Map(); // changes being sent
+    this._ledCount = 0;
+    this._supported = true;
+    this._brush = [0, 100, 100];
+    this._motion = { ...DEFAULT_MOTION };
+    this._motions = Object.keys(STRINGS.en.motions);
+    this._directional = ["accumulation", "flowing_water"];
+    this._motionSending = 0;
+    this._tab = "colour";
+    this._tool = "brush";
+    this._error = "";
+    this._loadError = "";
+    this._drag = null;
+    this._timer = null;
+    this._unsub = null;
+    this._subscribedTo = null;
+    this._subRequest = 0;
+    this.attachShadow({ mode: "open" });
+  }
+
+  // ----- Lovelace API -----
+
+  setConfig(config) {
+    if (!config || typeof config !== "object") throw new Error("Invalid configuration");
+    this._config = { ...config };
+    if (this._root) this._render();
+  }
+
+  set hass(hass) {
+    const first = !this._hass;
+    const oldState = this._hass && this._config && this._hass.states[this._config.entity];
+    this._hass = hass;
+    if (!this._root) this._build();
+    if (this._config && this._config.entity !== this._subscribedTo) this._subscribe();
+    else if (this._loadError && this._config && hass.states[this._config.entity] !== oldState) {
+      // The light may have been set up since: try again when its state changes.
+      this._subscribe();
+    }
+    if (first) this._render();
+    else this._updateHeader();
+  }
+
+  getCardSize() {
+    const rows = Math.ceil((this._ledCount || 40) / this._columns());
+    return 4 + Math.ceil(rows / 2);
+  }
+
+  static getConfigForm() {
+    return {
+      schema: [
+        { name: "entity", required: true, selector: { entity: { domain: "light", integration: "lednetwf_ble" } } },
+        { name: "title", selector: { text: {} } },
+        { name: "columns", selector: { number: { min: 1, max: 100, mode: "box" } } },
+        { name: "serpentine", selector: { boolean: {} } },
+        { name: "show_numbers", selector: { boolean: {} } },
+        { name: "language", selector: { select: { options: ["en", "pl"] } } },
+      ],
+      computeLabel: (schema) => ({
+        columns: "LEDs per row", serpentine: "Every other row right to left", show_numbers: "Show LED numbers",
+        language: "Card language (empty: Home Assistant's)",
+      })[schema.name],
+    };
+  }
+
+  static getStubConfig(hass) {
+    const entity = Object.keys(hass.states).find(
+      (id) => id.startsWith("light.") && hass.states[id].attributes.led_count !== undefined,
+    );
+    return { entity: entity || "" };
+  }
+
+  connectedCallback() {
+    // _subscribedTo is set from the start of _subscribe(), so a subscription
+    // still on its way is not started a second time.
+    if (this._hass && this._config && !this._subscribedTo) this._subscribe();
+    if (this._canvas && !this._resize) {
+      this._resize = new ResizeObserver(() => this._draw());
+      this._resize.observe(this._canvas);
+    }
+  }
+
+  disconnectedCallback() {
+    this._unsubscribe();
+    if (this._resize) { this._resize.disconnect(); this._resize = null; }
+  }
+
+  // ----- websocket -----
+
+  async _subscribe() {
+    this._unsubscribe();
+    // Changed by every later _subscribe() and _unsubscribe(): an answer that
+    // comes after one of them is dropped, so no subscription is left open.
+    const request = this._subRequest;
+    const entity = this._config && this._config.entity;
+    this._subscribedTo = entity;
+    this._pixels = new Map();
+    this._pending = new Map();
+    this._loadError = "";
+    if (!entity || !this._hass) { this._render(); return; }
+    try {
+      const unsub = await this._hass.connection.subscribeMessage(
+        (msg) => { if (request === this._subRequest) this._onPicture(msg); },
+        { type: WS_SUBSCRIBE, entity_id: entity },
+      );
+      if (request !== this._subRequest) { Promise.resolve(unsub()).catch(() => {}); return; }
+      this._unsub = unsub;
+    } catch (err) {
+      if (request !== this._subRequest) return;
+      const code = err && err.code;
+      if (code === "not_found") this._loadError = this._t("not_found", { entity });
+      else if (code === "not_ready") this._loadError = this._t("not_ready");
+      else this._loadError = (err && err.message) || String(err);
+      this._render();
+    }
+  }
+
+  _unsubscribe() {
+    this._subRequest += 1;
+    if (this._unsub) {
+      const unsub = this._unsub;
+      this._unsub = null;
+      Promise.resolve(unsub()).catch(() => {});
+    }
+    this._subscribedTo = null;
+  }
+
+  _onPicture(msg) {
+    this._supported = msg.supported !== false;
+    this._ledCount = msg.led_count || 0;
+    this._pixels = new Map((msg.pixels || []).map(([led, h, s, v]) => [led, [h, s, v]]));
+    if (Array.isArray(msg.motions)) this._motions = msg.motions;
+    if (Array.isArray(msg.directional_motions)) this._directional = msg.directional_motions;
+    // Keep the local settings while a change of ours is on its way.
+    if (msg.motion && !this._motionSending) this._motion = { ...DEFAULT_MOTION, ...msg.motion };
+    this._render();
+  }
+
+  _send(extra = {}) {
+    if (this._timer) { clearTimeout(this._timer); this._timer = null; }
+    const pixels = [...this._pending].map(([led, c]) => (c ? [led, ...c] : [led, 0, 0, 0]));
+    this._inflight = new Map([...this._inflight, ...this._pending]);
+    this._pending = new Map();
+    this._sending = (this._sending || 0) + 1;
+    this._error = "";
+    this._updateStatus();
+    return this._hass.callWS({ type: WS_UPDATE, entity_id: this._config.entity, pixels, ...extra })
+      .catch((err) => { this._error = (err && err.message) || String(err); })
+      .finally(() => {
+        this._sending -= 1;
+        if (!this._sending) this._inflight = new Map();
+        this._updateStatus();
+        this._draw();
+      });
+  }
+
+  _schedule() {
+    if (!this._timer) this._timer = setTimeout(() => { this._timer = null; this._send(); }, SEND_DELAY_MS);
+  }
+
+  // ----- picture -----
+
+  _colourOf(led) {
+    if (this._pending.has(led)) return this._pending.get(led);
+    if (this._inflight.has(led)) return this._inflight.get(led);
+    return this._pixels.get(led) || null;
+  }
+
+  _set(led, colour) {
+    if (sameColour(this._colourOf(led), colour) || (!colour && !this._colourOf(led))) return;
+    this._pending.set(led, colour);
+    this._schedule();
+    this._draw();
+  }
+
+  _usedColours() {
+    const seen = new Map();
+    for (let led = 1; led <= this._ledCount; led++) {
+      const c = this._colourOf(led);
+      if (c) seen.set(c.join(","), c);
+    }
+    return [...seen.values()];
+  }
+
+  // ----- user actions -----
+
+  _fill() {
+    for (let led = 1; led <= this._ledCount; led++) this._set(led, [...this._brush]);
+  }
+
+  _clear() {
+    if (!window.confirm(this._t("confirm_clear"))) return;
+    for (let led = 1; led <= this._ledCount; led++) this._set(led, null);
+  }
+
+  _sendAll() {
+    this._send({ full: true });
+  }
+
+  _setMotion(changes) {
+    this._motion = { ...this._motion, ...changes };
+    this._motionSending += 1;
+    this._renderMotion();
+    this._send({ motion: changes }).finally(() => { this._motionSending -= 1; });
+  }
+
+  _shift(delta) {
+    const count = this._ledCount;
+    const colours = [];
+    for (let led = 1; led <= count; led++) colours[led] = this._colourOf(led);
+    for (let led = 1; led <= count; led++) {
+      const from = ((((led - 1 - delta) % count) + count) % count) + 1;
+      this._set(led, colours[from] ? [...colours[from]] : null);
+    }
+  }
+
+  _setBrush(colour, render = true) {
+    this._brush = [...colour];
+    if (render) this._updateColour();
+  }
+
+  _ledAt(event) {
+    const rect = this._canvas.getBoundingClientRect();
+    const columns = this._columns();
+    const cell = rect.width / columns;
+    const col = Math.floor((event.clientX - rect.left) / cell);
+    const row = Math.floor((event.clientY - rect.top) / cell);
+    if (col < 0 || col >= columns || row < 0) return null;
+    const flipped = this._serpentine() && row % 2 === 1;
+    const led = row * columns + (flipped ? columns - col : col + 1);
+    return led <= this._ledCount ? led : null;
+  }
+
+  _cellOf(led) {
+    const columns = this._columns();
+    const row = Math.floor((led - 1) / columns);
+    const index = (led - 1) % columns;
+    const col = this._serpentine() && row % 2 === 1 ? columns - 1 - index : index;
+    return [row, col];
+  }
+
+  _serpentine() {
+    return !this._config || this._config.serpentine !== false;
+  }
+
+  _onPointerDown(event) {
+    if (!this._ledCount || !this._supported) return;
+    const led = this._ledAt(event);
+    if (led === null) return;
+    event.preventDefault();
+    if (this._tool === "picker") {
+      const colour = this._colourOf(led);
+      if (colour) this._setBrush(colour);
+      this._setTool("brush");
+      return;
+    }
+    let erase = this._tool === "eraser" || event.button === 2;
+    if (!erase && sameColour(this._colourOf(led), this._brush)) erase = true;
+    this._drag = { erase, led, x: event.clientX, y: event.clientY };
+    try {
+      this._canvas.setPointerCapture(event.pointerId);
+    } catch (err) {
+      // Not an active pointer (synthetic event): painting works without capture.
+    }
+    this._set(led, erase ? null : [...this._brush]);
+  }
+
+  _onPointerMove(event) {
+    if (!this._drag) return;
+    // Fill the gap a fast drag leaves between two events.
+    const { x, y } = this._drag;
+    const cell = this._canvas.getBoundingClientRect().width / this._columns();
+    const steps = Math.max(1, Math.ceil(Math.hypot(event.clientX - x, event.clientY - y) / (cell / 3)));
+    for (let i = 1; i <= steps; i++) {
+      const point = { clientX: x + ((event.clientX - x) * i) / steps, clientY: y + ((event.clientY - y) * i) / steps };
+      const led = this._ledAt(point);
+      if (led !== null && led !== this._drag.led) {
+        this._drag.led = led;
+        this._set(led, this._drag.erase ? null : [...this._brush]);
+      }
+    }
+    this._drag.x = event.clientX;
+    this._drag.y = event.clientY;
+  }
+
+  _onPointerUp() {
+    this._drag = null;
+  }
+
+  _setTool(tool) {
+    this._tool = tool;
+    for (const button of this._root.querySelectorAll("[data-tool]")) {
+      button.classList.toggle("active", button.dataset.tool === tool);
+    }
+  }
+
+  // ----- rendering -----
+
+  _lang() {
+    const lang = ((this._config && this._config.language)
+      || (this._hass && ((this._hass.locale && this._hass.locale.language) || this._hass.language))
+      || "en").slice(0, 2).toLowerCase();
+    return STRINGS[lang] ? lang : "en";
+  }
+
+  _t(key, vars = {}) {
+    const text = STRINGS[this._lang()][key] || STRINGS.en[key] || key;
+    return text.replace(/\{(\w+)\}/g, (_, name) => (name in vars ? vars[name] : `{${name}}`));
+  }
+
+  _columns() {
+    const configured = Number(this._config && this._config.columns);
+    if (configured >= 1) return Math.floor(configured);
+    // Automatic: at least 10 per row, more until the grid fits in about half
+    // the screen, so the controls under it stay in view on a phone.
+    const count = this._ledCount || 1;
+    const width = (this._canvas && this._canvas.clientWidth) || 360;
+    const maxHeight = Math.max(200, window.innerHeight * GRID_SCREEN_SHARE);
+    let columns = MIN_AUTO_COLUMNS;
+    while (columns < count && Math.ceil(count / columns) * (width / columns) > maxHeight) columns++;
+    return columns;
+  }
+
+  _build() {
+    this.shadowRoot.innerHTML = `
+      <style>
+        [hidden] { display: none !important; }
+        ha-card { padding: 12px 16px 16px; container-type: inline-size; }
+        .header { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+        .title { font-size: 1.25em; }
+        .status { font-size: 0.85em; color: var(--secondary-text-color); text-align: right; }
+        .status.error { color: var(--error-color, #db4437); }
+        .message { padding: 16px 0; color: var(--secondary-text-color); }
+        .toolbar { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+        .toolbar .spacer { flex: 1; }
+        button { display: inline-flex; align-items: center; gap: 4px; padding: 4px 12px; font: inherit;
+          border: 1px solid var(--divider-color); border-radius: 18px; cursor: pointer;
+          background: var(--card-background-color); color: var(--primary-text-color); }
+        button.active { background: var(--primary-color); border-color: var(--primary-color);
+          color: var(--text-primary-color, #fff); }
+        button ha-icon { --mdc-icon-size: 18px; }
+        canvas { display: block; width: 100%; touch-action: none; border-radius: 8px; background: #111; cursor: crosshair; }
+        .colour { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; align-items: center; margin-top: 12px; }
+        .brush { width: 44px; height: 44px; border-radius: 50%; grid-row: span 3; border: 2px solid var(--divider-color); }
+        label { display: grid; grid-template-columns: 6.5em 1fr 3.5em; align-items: center; gap: 8px; font-size: 0.9em; }
+        label span:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+        input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; height: 14px; border-radius: 7px; margin: 0; }
+        input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 20px; height: 20px; border-radius: 50%;
+          background: #fff; border: 2px solid #555; }
+        input[type=range]::-moz-range-thumb { width: 16px; height: 16px; border-radius: 50%; background: #fff; border: 2px solid #555; }
+        .swatches { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; font-size: 0.85em;
+          color: var(--secondary-text-color); }
+        .swatches .name { min-width: 6.5em; }
+        .swatch { width: 26px; height: 26px; padding: 0; border-radius: 50%; border: 2px solid var(--divider-color); }
+        .swatch.current { border-color: var(--primary-color); box-shadow: 0 0 0 2px var(--primary-color); }
+        .tabs { display: flex; gap: 6px; margin-top: 10px; }
+        .tabs button { flex: 1; justify-content: center; }
+        .tabs .moving { color: var(--primary-color); font-size: 0.8em; }
+        .tabs button.active .moving { color: inherit; }
+        .motion { display: grid; gap: 6px; margin-top: 12px; }
+        .motion label.choice { grid-template-columns: 6.5em 1fr auto; }
+        .motion select { width: 100%; min-width: 0; font: inherit; padding: 4px 6px; border-radius: 6px; border: 1px solid var(--divider-color);
+          background: var(--card-background-color); color: var(--primary-text-color); }
+        .motion input[type=range] { background: var(--divider-color); }
+        .motion .dir { min-width: 3em; justify-content: center; font-size: 1.1em; }
+        .shift { display: flex; align-items: center; gap: 6px; font-size: 0.9em; }
+        .shift span { min-width: 6.5em; }
+        .help { margin-top: 10px; font-size: 0.8em; color: var(--secondary-text-color); }
+        @container (max-width: 480px) {
+          ha-card { padding: 10px 10px 12px; }
+          .toolbar button { padding: 6px 10px; }
+          .toolbar button span { display: none; }
+          .motion label.choice { grid-template-columns: 1fr auto; }
+          .motion label.choice > span:first-child { display: none; }
+          label { grid-template-columns: 5.5em 1fr 3em; }
+          .swatches .name { min-width: 100%; }
+        }
+      </style>
+      <ha-card>
+        <div class="header"><span class="title"></span><span class="status"></span></div>
+        <div class="message" hidden></div>
+        <div class="body">
+          <div class="toolbar">
+            <button data-tool="brush"><ha-icon icon="mdi:brush"></ha-icon><span data-text="brush"></span></button>
+            <button data-tool="eraser"><ha-icon icon="mdi:eraser"></ha-icon><span data-text="eraser"></span></button>
+            <button data-tool="picker"><ha-icon icon="mdi:eyedropper"></ha-icon><span data-text="picker"></span></button>
+            <span class="spacer"></span>
+            <button data-action="fill"><ha-icon icon="mdi:format-color-fill"></ha-icon><span data-text="fill"></span></button>
+            <button data-action="clear"><ha-icon icon="mdi:delete-outline"></ha-icon><span data-text="clear"></span></button>
+            <button data-action="send"><ha-icon icon="mdi:send"></ha-icon><span data-text="send_all"></span></button>
+          </div>
+          <canvas></canvas>
+          <div class="tabs">
+            <button data-tab="colour"><ha-icon icon="mdi:palette"></ha-icon><span data-text="colour"></span></button>
+            <button data-tab="motion"><ha-icon icon="mdi:motion-play-outline"></ha-icon><span data-text="motion"></span>
+              <span class="moving" hidden>●</span></button>
+          </div>
+          <div class="panel" data-panel="colour">
+          <div class="colour">
+            <div class="brush"></div>
+            <label><span data-text="hue"></span><input type="range" data-part="0" min="0" max="359"><span></span></label>
+            <label><span data-text="saturation"></span><input type="range" data-part="1" min="0" max="100"><span></span></label>
+            <label><span data-text="brightness"></span><input type="range" data-part="2" min="1" max="100"><span></span></label>
+          </div>
+          <div class="swatches presets"><span class="name" data-text="presets"></span></div>
+          <div class="swatches used"><span class="name" data-text="used"></span></div>
+          </div>
+          <div class="panel motion" data-panel="motion">
+            <label class="choice"><span data-text="motion"></span><select></select>
+              <button class="dir" title=""></button></label>
+            <label data-show="density"><span data-text="density"></span>
+              <input type="range" data-motion="density" min="1" max="100"><span></span></label>
+            <label data-show="speed"><span data-text="speed"></span>
+              <input type="range" data-motion="speed" min="1" max="100"><span></span></label>
+            <div class="shift"><span data-text="shift"></span>
+              <button data-shift="-1"><ha-icon icon="mdi:chevron-left"></ha-icon></button>
+              <button data-shift="1"><ha-icon icon="mdi:chevron-right"></ha-icon></button></div>
+          </div>
+          <div class="help" data-text="help"></div>
+        </div>
+      </ha-card>`;
+    this._root = this.shadowRoot;
+    this._canvas = this._root.querySelector("canvas");
+    this._canvas.addEventListener("pointerdown", (e) => this._onPointerDown(e));
+    this._canvas.addEventListener("pointermove", (e) => this._onPointerMove(e));
+    this._canvas.addEventListener("pointerup", () => this._onPointerUp());
+    this._canvas.addEventListener("pointercancel", () => this._onPointerUp());
+    this._canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+    for (const button of this._root.querySelectorAll("[data-tool]")) {
+      button.addEventListener("click", () => this._setTool(button.dataset.tool));
+    }
+    const actions = { fill: () => this._fill(), clear: () => this._clear(), send: () => this._sendAll() };
+    for (const button of this._root.querySelectorAll("[data-action]")) {
+      button.addEventListener("click", () => actions[button.dataset.action]());
+    }
+    for (const input of this._root.querySelectorAll(".colour input[type=range]")) {
+      input.addEventListener("input", () => {
+        this._brush[Number(input.dataset.part)] = Number(input.value);
+        this._updateColour();
+      });
+    }
+    for (const button of this._root.querySelectorAll("[data-tab]")) {
+      button.addEventListener("click", () => { this._tab = button.dataset.tab; this._renderTabs(); });
+    }
+    const motionSelect = this._root.querySelector(".motion select");
+    motionSelect.addEventListener("change", () => this._setMotion({ name: motionSelect.value }));
+    this._root.querySelector(".motion .dir").addEventListener(
+      "click", () => this._setMotion({ reverse: !this._motion.reverse }),
+    );
+    for (const input of this._root.querySelectorAll(".motion input[type=range]")) {
+      const key = input.dataset.motion;
+      input.addEventListener("input", () => { input.nextElementSibling.textContent = `${input.value}%`; });
+      input.addEventListener("change", () => this._setMotion({ [key]: Number(input.value) }));
+    }
+    for (const button of this._root.querySelectorAll(".shift button")) {
+      button.addEventListener("click", () => this._shift(Number(button.dataset.shift)));
+    }
+    const presets = this._root.querySelector(".presets");
+    for (const colour of PRESETS) presets.appendChild(this._swatch(colour));
+    this._setTool(this._tool);
+    if (this.isConnected) this.connectedCallback();
+  }
+
+  _swatch(colour) {
+    const button = document.createElement("button");
+    button.className = "swatch";
+    button.style.background = css(colour);
+    button.title = `${colour[0]}° · ${colour[1]}% · ${colour[2]}%`;
+    button.dataset.colour = colour.join(",");
+    button.addEventListener("click", () => this._setBrush(colour));
+    return button;
+  }
+
+  _render() {
+    if (!this._root || !this._hass) return;
+    for (const el of this._root.querySelectorAll("[data-text]")) el.textContent = this._t(el.dataset.text);
+    // Icon-only toolbar on narrow cards: keep the name as a tooltip
+    for (const el of this._root.querySelectorAll(".toolbar button [data-text]")) {
+      el.parentElement.title = el.textContent;
+      el.parentElement.setAttribute("aria-label", el.textContent);
+    }
+    this._renderTabs();
+    const entity = this._config && this._config.entity;
+    const state = entity && this._hass.states[entity];
+    if (!this._ledCount && state && state.attributes.led_count) this._ledCount = state.attributes.led_count;
+    let message = "";
+    if (!entity) message = this._t("no_entity");
+    else if (this._loadError) message = this._loadError;
+    else if (!this._supported) message = this._t("not_supported");
+    else if (!this._ledCount) message = this._t("waiting");
+    const box = this._root.querySelector(".message");
+    box.hidden = !message;
+    box.textContent = message;
+    this._root.querySelector(".body").hidden = !!message;
+    this._updateHeader();
+    this._updateColour();
+    this._renderMotion();
+    this._draw();
+  }
+
+  _renderTabs() {
+    if (!this._root) return;
+    for (const button of this._root.querySelectorAll("[data-tab]")) {
+      button.classList.toggle("active", button.dataset.tab === this._tab);
+    }
+    for (const panel of this._root.querySelectorAll("[data-panel]")) {
+      panel.hidden = panel.dataset.panel !== this._tab;
+    }
+  }
+
+  _renderMotion() {
+    if (!this._root) return;
+    this._root.querySelector(".tabs .moving").hidden = this._motion.name === "still";
+    const select = this._root.querySelector(".motion select");
+    const names = STRINGS[this._lang()] ? STRINGS[this._lang()].motions : STRINGS.en.motions;
+    const key = this._motions.join(",") + this._lang();
+    if (select.dataset.key !== key) {
+      select.dataset.key = key;
+      select.replaceChildren(...this._motions.map((name) => {
+        const option = document.createElement("option");
+        option.value = name;
+        option.textContent = names[name] || STRINGS.en.motions[name] || name;
+        return option;
+      }));
+    }
+    const motion = this._motion;
+    select.value = motion.name;
+    const dir = this._root.querySelector(".motion .dir");
+    dir.hidden = !this._directional.includes(motion.name);
+    dir.textContent = motion.reverse ? "←" : "→";
+    dir.title = this._t("direction");
+    for (const input of this._root.querySelectorAll(".motion input[type=range]")) {
+      const value = motion[input.dataset.motion];
+      input.value = value;
+      input.nextElementSibling.textContent = `${value}%`;
+    }
+    this._root.querySelector('[data-show="density"]').hidden = !STAR_MOTIONS.includes(motion.name);
+    this._root.querySelector('[data-show="speed"]').hidden = motion.name === "still";
+  }
+
+  _updateHeader() {
+    if (!this._root || !this._hass) return;
+    const entity = this._config && this._config.entity;
+    const state = entity && this._hass.states[entity];
+    this._root.querySelector(".title").textContent =
+      (this._config && this._config.title) || (state && state.attributes.friendly_name) || entity || "LEDnetWF";
+    this._updateStatus();
+  }
+
+  _updateStatus() {
+    if (!this._root) return;
+    const status = this._root.querySelector(".status");
+    const state = this._config && this._hass && this._hass.states[this._config.entity];
+    let text;
+    if (this._error) text = this._t("send_failed", { error: this._error });
+    else if (state && state.state === "unavailable") text = this._t("unavailable");
+    else if (this._sending) text = this._t("sending");
+    else if (this._ledCount) {
+      let lit = 0;
+      for (let led = 1; led <= this._ledCount; led++) if (this._colourOf(led)) lit++;
+      text = this._t("lit", { lit, count: this._ledCount });
+    } else text = "";
+    status.textContent = text;
+    status.classList.toggle("error", !!this._error);
+  }
+
+  _updateColour() {
+    if (!this._root) return;
+    const [h, s, v] = this._brush;
+    this._root.querySelector(".brush").style.background = css(this._brush);
+    const inputs = this._root.querySelectorAll(".colour input[type=range]");
+    const units = ["°", "%", "%"];
+    inputs.forEach((input, i) => {
+      input.value = this._brush[i];
+      input.nextElementSibling.textContent = `${this._brush[i]}${units[i]}`;
+    });
+    const hues = [0, 60, 120, 180, 240, 300, 360].map((x) => css([x, s, v])).join(", ");
+    inputs[0].style.background = `linear-gradient(to right, ${hues})`;
+    inputs[1].style.background = `linear-gradient(to right, ${css([h, 0, v])}, ${css([h, 100, v])})`;
+    inputs[2].style.background = `linear-gradient(to right, ${css([h, s, 1])}, ${css([h, s, 100])})`;
+    for (const swatch of this._root.querySelectorAll(".swatch")) {
+      swatch.classList.toggle("current", swatch.dataset.colour === this._brush.join(","));
+    }
+  }
+
+  _draw() {
+    if (this._frame) return;
+    this._frame = requestAnimationFrame(() => {
+      this._frame = null;
+      this._drawNow();
+    });
+  }
+
+  _drawNow() {
+    const canvas = this._canvas;
+    if (!canvas || !this._ledCount) return;
+    const columns = this._columns();
+    const rows = Math.ceil(this._ledCount / columns);
+    const width = canvas.clientWidth;
+    if (!width) return;
+    const cell = width / columns;
+    const ratio = window.devicePixelRatio || 1;
+    canvas.style.height = `${rows * cell}px`;
+    canvas.width = Math.round(width * ratio);
+    canvas.height = Math.round(rows * cell * ratio);
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    ctx.clearRect(0, 0, width, rows * cell);
+    const radius = cell * 0.38;
+    const numbers = this._config.show_numbers && cell >= 22;
+    ctx.font = `${Math.max(8, Math.floor(cell * 0.3))}px sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    for (let led = 1; led <= this._ledCount; led++) {
+      const [row, col] = this._cellOf(led);
+      const x = col * cell + cell / 2;
+      const y = row * cell + cell / 2;
+      const colour = this._colourOf(led);
+      ctx.beginPath();
+      ctx.arc(x, y, radius, 0, Math.PI * 2);
+      ctx.fillStyle = colour ? css(colour) : "#2b2b2b";
+      ctx.fill();
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = colour ? "rgba(255,255,255,0.35)" : "#444";
+      ctx.stroke();
+      if (numbers) {
+        const light = colour && colour[2] > 60 && (colour[1] < 50 || (colour[0] > 40 && colour[0] < 200));
+        ctx.fillStyle = light ? "#000" : "#bbb";
+        ctx.fillText(String(led), x, y);
+      }
+    }
+    this._updateStatus();
+    this._updateUsed();
+  }
+
+  _updateUsed() {
+    const box = this._root.querySelector(".used");
+    const colours = this._usedColours();
+    const key = colours.map((c) => c.join(",")).join(";");
+    if (key === this._usedKey) return;
+    this._usedKey = key;
+    for (const swatch of [...box.querySelectorAll(".swatch")]) swatch.remove();
+    for (const colour of colours) box.appendChild(this._swatch(colour));
+    box.hidden = !colours.length;
+    this._updateColour();
+  }
+}
+
+if (!customElements.get(CARD_TYPE)) {
+  customElements.define(CARD_TYPE, LednetwfPaintCard);
+  window.customCards = window.customCards || [];
+  window.customCards.push({
+    type: CARD_TYPE,
+    name: "LEDnetWF paint",
+    description: "Paint the LEDs of an IOTBT segment lamp one by one.",
+  });
+}

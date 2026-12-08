@@ -1,6 +1,6 @@
 # IOTBT Command Families and Product Routing
 
-**Updated**: 2 December 2026
+**Updated**: 8 December 2026 (`E1 0D` paint)
 
 This document is the reference for devices whose Bluetooth name starts with `IOTBT`. It covers how the vendor app picks a command family for a product, the four families the integration implements, the product ID sets in `const.py`, and the command layouts shared by those families.
 
@@ -158,6 +158,7 @@ Lamps and addressable strips. Confirmed on products 121, 170 and 173.
 | Power | `3B 23/24 00 00 00 00 00 <fade 24-bit> 00 00 <cks>` (the standard `3B` power command), or the two-byte `71 23` / `71 24` from the current app's device page | `3B`: **[capture]** issue #83; **[json]** `switch_led_v2` from version 0. `71`: **[asm]** `_onSendPowerCommand`; **[capture]** issue #114 (product 170). The integration sends `3B`, which works on #83 and #114 |
 | Colour | `E1 03 <preview> 14 <flag> 00 <n> n x (A1 hs_hi hs_lo V)`, n up to 20 | **[capture]** issue #83. **[asm]** `buildColorfulHEXCommand`, `command_protocol_lib/wifi&ble/symphony2.0_E1.dart:918-963`. Byte 3 is a constant `0x14`, not the count; the count is byte 6. The integration sends `E1 03 00 14 00 00 14` + 20 entries, so the two bytes coincide. Dazzle Bright rounds hue, saturation and V; ZENGGE truncates V. Dazzle sends `E1 22` instead for the `rgb_w_mix` / `rgb_cw_mix` products (86, 101, 103-107, 110, 133, 183), see below. |
 | White (product 170 only) | `E0 01 00 B1 00 00 00 00 <bright> 00 00 14 00 00` | **[capture]** issue #114. Same layout as the `E0 01` command below with mode `B1` |
+| Paint single LEDs | `E1 0D <motion> <direction> <density> <speed> 00 <hs_hi> <hs_lo> <V> 64 <mask>` | See "Paint" below |
 | Scene | `E1 01 ...` | See doc 20 |
 | Music | `E1 05 ...`, modes 1-26 | See doc 20 |
 | LED count, preview | `E1 08 FF <len_hi> <len_lo> 00 64 3C 64 78 64 00 00 <segments>` | See "LED count" below |
@@ -172,6 +173,40 @@ Notes:
 - Each entry is `A1` + packed hue and saturation + value. The app packs `(hue << 7) | sat` **[asm]**, and so does the integration since 2.0.1-beta35.
 - A palette entry can also be white: `B1 <cct> 64 <bright>` **[asm]** (`toColorTypeProtocol`, `symphony2.0_E1.dart:1087-1210`). Not used by the integration.
 - The white channel on product 170 is one fixed warm white. The database gives a `white` tab to 83, 86, 101, 103-107, 110, 118, 122, 133, 170, 171, 174, 175, 179, 181, 183, 184, 188, 220, 227 **[db]**. Only 170 is enabled, from its capture.
+
+### Paint: `E1 0D`
+
+The vendor app's paint page ("Smear", database function `smear_hc3`) lights single LEDs and can animate them. **[capture]** HCI logs of Magic Home Pro 1.6.5 on an IOTBTB6D lamp (product 170, 200 LEDs, one segment), December 2026, no issue. The decompiled builder was not looked up (Magic Home names it `buildSmearHEXV2Command`, with an `isRotate` argument); the layout is from the captures.
+
+| Bytes | Value | Evidence |
+|---|---|---|
+| 0-1 | `E1 0D` | **[capture]** |
+| 2 | motion | **[capture]** The app's "Efekt dynamiczny" sheet: `00` still (static), `01` flowing water, `03` twinkling stars, `08` accumulation, each the app's first choice. `03`, `04` and `05` are the three options of twinkling stars (strobe, flicker, breathe in the app); **[device]** compared with the app, `03` is flicker and `04` breathe, so `05` is strobe **[inferred]**. `06` and `07` are the two options of blinking stars; **[device]** `06` makes stars appear, `07` makes them go out. The app also sent `02` when its direction arrow changed on flowing water; what `02` does on its own was not tested. |
+| 3 | direction | **[capture]** `01`, `02` after a direction change. **[device]** `02` reverses flowing water and accumulation. |
+| 4 | density, 0-100 | **[capture]** `50` (80, the app's default), `1B` after the slider was set to 27 %. Shown by the app for the star motions. |
+| 5 | speed, 0-100 | **[capture]** `64` (100), `4A` after the slider was set to about 75 %, `11` at 17 %. |
+| 6 | `00` | **[capture]** The same in every frame. Meaning not known. |
+| 7-8 | `hs_hi hs_lo`, `(hue << 7) \| sat` | **[capture]** `00 64` red, `1E 64` yellow, `3C 64` green. **[inferred]** The packing of `E1 01` and `E1 03`. The capture has only even hues at saturation 100. |
+| 9 | V, 0-100 | **[capture]** `64`. **[device]** `00` turns the masked LEDs off. |
+| 10 | `64` | **[capture]** Meaning not known. |
+| 11- | LED mask, `ceil(led_count / 8)` bytes | **[capture]** LED 1 is bit 7 of byte 11, LED 8 bit 0. 25 bytes for 200 LEDs. |
+
+- Transport `0x0A` **[capture]**. The integration sends the same.
+- One frame paints one colour. LEDs outside the mask keep their colour: the app's later frames leave out the LEDs of other colours **[capture]**.
+- The app sends one frame per colour on each edit, and the frame carries every LED of that colour on its canvas, including LEDs painted in an earlier session **[capture]**.
+- Bytes 2-5 apply to the whole picture. When a motion setting changes, the app sends one frame again (the last colour's) with the new bytes, not one per colour **[capture]**. Every frame carries the current settings, so a frame with motion `00` stops the animation **[inferred]**.
+- The lamp sends no state frame after `E1 0D`. A state query afterwards returns mode `66` (doc 08) **[capture]**.
+- The wrapper takes at most 254 payload bytes, so a frame covers at most 1944 LEDs **[inferred]**.
+
+The integration (`lednetwf_ble.paint_leds`, `lednetwf_ble.set_paint_motion`, the paint card) keeps the picture and its motion settings in Home Assistant, because the lamp cannot report them. Every frame carries the motion settings. A motion change on its own sends one frame, for the colour with the most LEDs. The first paint after start-up, after any other command, or after a state frame in another mode sends the whole picture: one frame with `V = 0` for the unlit LEDs, then one frame per colour. Later paints send only the colours that changed, each with all its LEDs, as the app does. Frames are 50 ms apart **[inferred]**. The grid size is the LED count per segment from the state frame **[inferred]**; lamps with more than one segment are not tested.
+
+Open:
+
+- Odd hues and saturation below 100 (pitfall 13): paint hue 121 at saturation 30 (`3C 9E`) and check for pale green.
+- Whether `E1 0D` turns on a lamp that is off, and what it does over a running scene.
+- Motion `02` on its own, and bytes 6 and 10.
+- On the lamp, accumulation once started only after a few minutes and stopped short of the end **[device]**. Not understood.
+- State frame byte 8 read `04` with motion `03`, byte 9 the speed **[capture]**. Not read by the integration.
 
 ## Family 3: E0 01 string lights
 

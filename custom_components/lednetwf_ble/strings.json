@@ -72,6 +72,58 @@
           "description": "Overall brightness 0-255, applied to colour and white."
         }
       }
+    },
+    "paint_leds": {
+      "name": "Paint LEDs",
+      "description": "Paint chosen LEDs of an IOTBT segment lamp one colour. The other LEDs keep their colour. The integration keeps the picture, so the paint card shows it. See the README for examples.",
+      "fields": {
+        "leds": {
+          "name": "LEDs",
+          "description": "LED numbers from 1, as one number, a list, or text such as \"1-10, 15\". Leave empty for every LED."
+        },
+        "rgb_color": {
+          "name": "RGB colour",
+          "description": "The colour as [R, G, B], each 0-255. Sent to the lamp as hue, saturation and brightness."
+        },
+        "hs_color": {
+          "name": "Hue and saturation",
+          "description": "The colour as [hue 0-360, saturation 0-100]. Use this or RGB colour."
+        },
+        "brightness": {
+          "name": "Brightness",
+          "description": "Brightness of the painted LEDs, 0-255. 0 turns them off."
+        },
+        "erase": {
+          "name": "Erase",
+          "description": "Turn the chosen LEDs off instead of painting them."
+        },
+        "replace": {
+          "name": "Replace",
+          "description": "Turn off every LED that is not chosen, so the lamp shows only this call's LEDs."
+        }
+      }
+    },
+    "set_paint_motion": {
+      "name": "Set paint motion",
+      "description": "Make an IOTBT segment lamp animate its painted LEDs, or hold them still. Fields left out keep their value. See the README.",
+      "fields": {
+        "motion": {
+          "name": "Motion",
+          "description": "How the painted LEDs move. still holds them."
+        },
+        "reverse": {
+          "name": "Reverse",
+          "description": "Run flowing water and accumulation the other way."
+        },
+        "density": {
+          "name": "Density",
+          "description": "Density of the star motions, 1-100 (the app's default is 80)."
+        },
+        "speed": {
+          "name": "Speed",
+          "description": "Animation speed, 1-100 (the app's default is 100)."
+        }
+      }
     }
   },
   "selector": {
@@ -85,6 +137,18 @@
         "back_and_forth": "Back and forth",
         "blink": "Blink",
         "breath": "Breath"
+      }
+    },
+    "paint_motion": {
+      "options": {
+        "still": "Still",
+        "flowing_water": "Flowing water",
+        "twinkling_stars_strobe": "Twinkling stars, strobe",
+        "twinkling_stars_flicker": "Twinkling stars, flicker",
+        "twinkling_stars_breathe": "Twinkling stars, breathe",
+        "stars_appear": "Stars appear",
+        "stars_fade": "Stars fade",
+        "accumulation": "Accumulation"
       }
     }
   },

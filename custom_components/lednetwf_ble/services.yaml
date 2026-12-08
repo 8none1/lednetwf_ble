@@ -35,3 +35,71 @@ set_zones:
         number:
           min: 0
           max: 255
+
+paint_leds:
+  target:
+    entity:
+      integration: lednetwf_ble
+      domain: light
+  fields:
+    leds:
+      example: "1-10, 15"
+      selector:
+        text:
+    rgb_color:
+      example: "[255, 0, 0]"
+      selector:
+        color_rgb:
+    hs_color:
+      example: "[30, 100]"
+      selector:
+        object:
+    brightness:
+      default: 255
+      selector:
+        number:
+          min: 0
+          max: 255
+    erase:
+      default: false
+      selector:
+        boolean:
+    replace:
+      default: false
+      selector:
+        boolean:
+
+set_paint_motion:
+  target:
+    entity:
+      integration: lednetwf_ble
+      domain: light
+  fields:
+    motion:
+      selector:
+        select:
+          translation_key: paint_motion
+          options:
+            - still
+            - flowing_water
+            - twinkling_stars_strobe
+            - twinkling_stars_flicker
+            - twinkling_stars_breathe
+            - stars_appear
+            - stars_fade
+            - accumulation
+    reverse:
+      selector:
+        boolean:
+    density:
+      selector:
+        number:
+          min: 1
+          max: 100
+          unit_of_measurement: "%"
+    speed:
+      selector:
+        number:
+          min: 1
+          max: 100
+          unit_of_measurement: "%"
