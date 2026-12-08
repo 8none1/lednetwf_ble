@@ -1,6 +1,6 @@
 # AI Context: LEDnetWF BLE
 
-**Updated**: 2 December 2026 (integration 2.0.1-beta34)
+**Updated**: 8 December 2026 (integration 3.0.2-beta4)
 
 Context for AI assistants working on this project.
 

@@ -183,6 +183,8 @@ Scanning is how Home Assistant receives advertisements. Scanning never uses a co
 
 The integration works in either mode. Discovery and control work with passive scanning. Active scanning adds live state: the entity follows changes made with a remote or the vendor app without a connection.
 
+Scanners that cannot make connections, such as Shelly devices with Bluetooth scanning turned on, also count. From 3.0.2-beta3 their advertisements update the light's state. Control still needs a local adapter or an ESPHome proxy with `bluetooth_proxy:`, because a command needs a connection.
+
 Adverts that reach Home Assistant through a proxy without state of their own are ignored. This stops Home Assistant showing an old state that a proxy had remembered.
 
 ### Connections
