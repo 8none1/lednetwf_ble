@@ -199,7 +199,9 @@ The grid shows the LEDs in order, numbered from 1. Tap or drag to paint with the
 
 Changes go to the lamp as you paint. The lamp takes one command per colour, so a picture with many colours takes longer to send.
 
-Under the grid, **Colour** and **Motion** switch the panel below. **Motion** picks how the lamp animates the picture, with the motions of the vendor app. The arrow button reverses flowing water and accumulation. **Density** shows for the star motions, **Speed** for every motion. The arrows next to **Shift picture** move the whole picture one LED along the string.
+Under the grid, **Colour**, **Motion** and **Effects** switch the panel below. **Motion** picks how the lamp animates the picture, with the motions of the vendor app. The arrow button reverses flowing water and accumulation. **Density** shows for the star motions, **Speed** for every motion. The arrows next to **Shift picture** move the whole picture one LED along the string.
+
+**Effects** is the alternative to the picture: it lists the light's own effects, the same list as the light's dialog in Home Assistant, and plays the one you pick. **Speed** there is the light's effect speed entity. While an effect plays, the card's status line names it. Painting, or **Show the picture**, sends the whole picture again and stops the effect.
 
 ### The paint_leds action
 

@@ -12,6 +12,11 @@
  *
  * The integration serves and loads this file. It keeps the picture (the lamp
  * cannot report it) and sends it to the light: see paint_api.py.
+ *
+ * The Effects tab is the alternative to the picture: the light's own effect
+ * list (the effect_list attribute, as in the more-info dialog), played with
+ * light.turn_on, and the effect speed number entity of the same device.
+ * Painting, or "Show the picture", brings the picture back.
  */
 
 const CARD_TYPE = "lednetwf-paint-card";
@@ -42,6 +47,9 @@ const STRINGS = {
     confirm_clear: "Turn every LED off?",
     help: "Tap or drag to paint. Tapping an LED that already has the brush colour turns it off. Right mouse button: eraser.",
     colour: "Colour", motion: "Motion", direction: "Direction", density: "Density", speed: "Speed", shift: "Shift picture",
+    effects: "Effects", effect: "Effect", choose_effect: "Choose an effect…", show_picture: "Show the picture",
+    effect_on: "Effect: {effect}", no_effects: "This light has no effects.",
+    effects_help: "The lamp plays an effect instead of the picture. Painting or Show the picture brings the picture back.",
     motions: {
       still: "No motion", flowing_water: "Flowing water", twinkling_stars_strobe: "Twinkling stars: strobe",
       twinkling_stars_flicker: "Twinkling stars: flicker", twinkling_stars_breathe: "Twinkling stars: breathe",
@@ -60,6 +68,9 @@ const STRINGS = {
     confirm_clear: "Zgasić wszystkie diody?",
     help: "Dotknij lub przeciągnij, aby malować. Dotknięcie diody w kolorze pędzla gasi ją. Prawy przycisk myszy: gumka.",
     colour: "Kolor", motion: "Ruch", direction: "Kierunek", density: "Gęstość", speed: "Prędkość", shift: "Przesuń rysunek",
+    effects: "Efekty", effect: "Efekt", choose_effect: "Wybierz efekt…", show_picture: "Pokaż rysunek",
+    effect_on: "Efekt: {effect}", no_effects: "Ta lampa nie ma efektów.",
+    effects_help: "Lampa gra efekt zamiast rysunku. Malowanie albo Pokaż rysunek przywraca rysunek.",
     motions: {
       still: "Bez ruchu", flowing_water: "Płynąca woda", twinkling_stars_strobe: "Migoczące gwiazdy: stroboskop",
       twinkling_stars_flicker: "Migoczące gwiazdy: migotanie", twinkling_stars_breathe: "Migoczące gwiazdy: oddychanie",
@@ -128,7 +139,10 @@ class LednetwfPaintCard extends HTMLElement {
       this._subscribe();
     }
     if (first) this._render();
-    else this._updateHeader();
+    else {
+      this._updateHeader();
+      this._renderEffects();
+    }
   }
 
   getCardSize() {
@@ -294,6 +308,29 @@ class LednetwfPaintCard extends HTMLElement {
     this._send({ motion: changes }).finally(() => { this._motionSending -= 1; });
   }
 
+  _setEffect(effect) {
+    this._error = "";
+    this._hass.callService("light", "turn_on", { entity_id: this._config.entity, effect })
+      .catch((err) => { this._error = (err && err.message) || String(err); this._updateStatus(); });
+  }
+
+  _setEffectSpeed(value) {
+    const entity = this._speedEntity();
+    if (!entity) return;
+    this._hass.callService("number", "set_value", { entity_id: entity, value })
+      .catch((err) => { this._error = (err && err.message) || String(err); this._updateStatus(); });
+  }
+
+  // The effect speed number entity of the light's device (number.py).
+  _speedEntity() {
+    const entities = this._hass && this._hass.entities;
+    const light = entities && this._config && entities[this._config.entity];
+    if (!light || !light.device_id) return null;
+    const found = Object.values(entities).find((e) => e.device_id === light.device_id
+      && e.platform === "lednetwf_ble" && e.translation_key === "effect_speed");
+    return found && this._hass.states[found.entity_id] ? found.entity_id : null;
+  }
+
   _shift(delta) {
     const count = this._ledCount;
     const colours = [];
@@ -447,7 +484,13 @@ class LednetwfPaintCard extends HTMLElement {
         .tabs button { flex: 1; justify-content: center; }
         .tabs .moving { color: var(--primary-color); font-size: 0.8em; }
         .tabs button.active .moving { color: inherit; }
-        .motion { display: grid; gap: 6px; margin-top: 12px; }
+        .motion, .effects { display: grid; gap: 6px; margin-top: 12px; }
+        .effects label.choice { grid-template-columns: 6.5em 1fr; }
+        .effects select { width: 100%; min-width: 0; font: inherit; padding: 4px 6px; border-radius: 6px; border: 1px solid var(--divider-color);
+          background: var(--card-background-color); color: var(--primary-text-color); }
+        .effects input[type=range] { background: var(--divider-color); }
+        .effects .note { font-size: 0.85em; color: var(--secondary-text-color); }
+        .effects .picture { justify-self: start; }
         .motion label.choice { grid-template-columns: 6.5em 1fr auto; }
         .motion select { width: 100%; min-width: 0; font: inherit; padding: 4px 6px; border-radius: 6px; border: 1px solid var(--divider-color);
           background: var(--card-background-color); color: var(--primary-text-color); }
@@ -462,6 +505,8 @@ class LednetwfPaintCard extends HTMLElement {
           .toolbar button span { display: none; }
           .motion label.choice { grid-template-columns: 1fr auto; }
           .motion label.choice > span:first-child { display: none; }
+          .effects label.choice { grid-template-columns: 1fr; }
+          .effects label.choice > span:first-child { display: none; }
           label { grid-template-columns: 5.5em 1fr 3em; }
           .swatches .name { min-width: 100%; }
         }
@@ -484,6 +529,8 @@ class LednetwfPaintCard extends HTMLElement {
             <button data-tab="colour"><ha-icon icon="mdi:palette"></ha-icon><span data-text="colour"></span></button>
             <button data-tab="motion"><ha-icon icon="mdi:motion-play-outline"></ha-icon><span data-text="motion"></span>
               <span class="moving" hidden>●</span></button>
+            <button data-tab="effects"><ha-icon icon="mdi:auto-fix"></ha-icon><span data-text="effects"></span>
+              <span class="moving" hidden>●</span></button>
           </div>
           <div class="panel" data-panel="colour">
           <div class="colour">
@@ -505,6 +552,14 @@ class LednetwfPaintCard extends HTMLElement {
             <div class="shift"><span data-text="shift"></span>
               <button data-shift="-1"><ha-icon icon="mdi:chevron-left"></ha-icon></button>
               <button data-shift="1"><ha-icon icon="mdi:chevron-right"></ha-icon></button></div>
+          </div>
+          <div class="panel effects" data-panel="effects">
+            <div class="note" data-show="no_effects" data-text="no_effects"></div>
+            <label class="choice" data-show="effect_list"><span data-text="effect"></span><select></select></label>
+            <label data-show="effect_speed"><span data-text="speed"></span>
+              <input type="range" min="0" max="100"><span></span></label>
+            <div class="note" data-show="effect_on" data-text="effects_help"></div>
+            <button class="picture" data-show="effect_on"><ha-icon icon="mdi:draw"></ha-icon><span data-text="show_picture"></span></button>
           </div>
           <div class="help" data-text="help"></div>
         </div>
@@ -542,6 +597,12 @@ class LednetwfPaintCard extends HTMLElement {
       input.addEventListener("input", () => { input.nextElementSibling.textContent = `${input.value}%`; });
       input.addEventListener("change", () => this._setMotion({ [key]: Number(input.value) }));
     }
+    const effectSelect = this._root.querySelector(".effects select");
+    effectSelect.addEventListener("change", () => { if (effectSelect.value) this._setEffect(effectSelect.value); });
+    const speedInput = this._root.querySelector(".effects input[type=range]");
+    speedInput.addEventListener("input", () => { speedInput.nextElementSibling.textContent = `${speedInput.value}%`; });
+    speedInput.addEventListener("change", () => this._setEffectSpeed(Number(speedInput.value)));
+    this._root.querySelector(".effects .picture").addEventListener("click", () => this._sendAll());
     for (const button of this._root.querySelectorAll(".shift button")) {
       button.addEventListener("click", () => this._shift(Number(button.dataset.shift)));
     }
@@ -585,6 +646,7 @@ class LednetwfPaintCard extends HTMLElement {
     this._updateHeader();
     this._updateColour();
     this._renderMotion();
+    this._renderEffects();
     this._draw();
   }
 
@@ -600,7 +662,7 @@ class LednetwfPaintCard extends HTMLElement {
 
   _renderMotion() {
     if (!this._root) return;
-    this._root.querySelector(".tabs .moving").hidden = this._motion.name === "still";
+    this._root.querySelector('[data-tab="motion"] .moving').hidden = this._motion.name === "still";
     const select = this._root.querySelector(".motion select");
     const names = STRINGS[this._lang()] ? STRINGS[this._lang()].motions : STRINGS.en.motions;
     const key = this._motions.join(",") + this._lang();
@@ -628,6 +690,53 @@ class LednetwfPaintCard extends HTMLElement {
     this._root.querySelector('[data-show="speed"]').hidden = motion.name === "still";
   }
 
+  _renderEffects() {
+    if (!this._root || !this._hass) return;
+    const state = this._config && this._hass.states[this._config.entity];
+    const attrs = (state && state.attributes) || {};
+    const effects = Array.isArray(attrs.effect_list) ? attrs.effect_list : [];
+    const current = state && state.state === "on" && attrs.effect ? attrs.effect : "";
+    const panel = this._root.querySelector(".effects");
+    const select = panel.querySelector("select");
+    const key = effects.join("\n") + this._lang();
+    if (select.dataset.key !== key) {
+      select.dataset.key = key;
+      const placeholder = document.createElement("option");
+      placeholder.value = "";
+      placeholder.disabled = true;
+      placeholder.textContent = this._t("choose_effect");
+      select.replaceChildren(placeholder, ...effects.map((name) => {
+        const option = document.createElement("option");
+        option.value = name;
+        option.textContent = name;
+        return option;
+      }));
+    }
+    select.value = effects.includes(current) ? current : "";
+    const speedEntity = this._speedEntity();
+    const input = panel.querySelector("input[type=range]");
+    // Not while the slider is being dragged: a state update would make it jump.
+    if (speedEntity && this.shadowRoot.activeElement !== input) {
+      const speed = this._hass.states[speedEntity];
+      const value = Math.round(Number(speed.state));
+      if (Number.isFinite(value)) {
+        input.min = speed.attributes.min !== undefined ? speed.attributes.min : 0;
+        input.max = speed.attributes.max !== undefined ? speed.attributes.max : 100;
+        input.value = value;
+        input.nextElementSibling.textContent = `${value}%`;
+      }
+    }
+    const show = {
+      no_effects: !effects.length,
+      effect_list: !!effects.length,
+      effect_speed: !!effects.length && !!speedEntity,
+      effect_on: !!current,
+    };
+    for (const el of panel.querySelectorAll("[data-show]")) el.hidden = !show[el.dataset.show];
+    this._root.querySelector('[data-tab="effects"] .moving').hidden = !current;
+    this._updateStatus();
+  }
+
   _updateHeader() {
     if (!this._root || !this._hass) return;
     const entity = this._config && this._config.entity;
@@ -645,7 +754,9 @@ class LednetwfPaintCard extends HTMLElement {
     if (this._error) text = this._t("send_failed", { error: this._error });
     else if (state && state.state === "unavailable") text = this._t("unavailable");
     else if (this._sending) text = this._t("sending");
-    else if (this._ledCount) {
+    else if (state && state.state === "on" && state.attributes.effect) {
+      text = this._t("effect_on", { effect: state.attributes.effect });
+    } else if (this._ledCount) {
       let lit = 0;
       for (let led = 1; led <= this._ledCount; led++) if (this._colourOf(led)) lit++;
       text = this._t("lit", { lit, count: this._ledCount });
@@ -742,6 +853,6 @@ if (!customElements.get(CARD_TYPE)) {
   window.customCards.push({
     type: CARD_TYPE,
     name: "LEDnetWF paint",
-    description: "Paint the LEDs of an IOTBT segment lamp one by one.",
+    description: "Paint the LEDs of an IOTBT segment lamp one by one, or pick one of its effects.",
   });
 }
