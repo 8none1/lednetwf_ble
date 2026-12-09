@@ -43,7 +43,7 @@ def _load_paint_api():
         return sys.modules["lednetwf_ble.paint_api"]
     _module(
         "voluptuous", Required=MagicMock(), Optional=MagicMock(), In=MagicMock(),
-        All=MagicMock(), Range=MagicMock(),
+        All=MagicMock(), Range=MagicMock(), Length=MagicMock(),
     )
     components = _module("homeassistant.components")
     components.websocket_api = _module(
@@ -56,6 +56,12 @@ def _load_paint_api():
         ERR_NOT_FOUND="not_found",
         ERR_NOT_SUPPORTED="not_supported",
         ERR_INVALID_FORMAT="invalid_format",
+        ERR_UNAUTHORIZED="unauthorized",
+    )
+    _module("homeassistant.auth")
+    _module("homeassistant.auth.permissions")
+    _module(
+        "homeassistant.auth.permissions.const", POLICY_CONTROL="control", POLICY_READ="read",
     )
     components.frontend = _module("homeassistant.components.frontend", add_extra_js_url=MagicMock())
     helpers = _module("homeassistant.helpers")
@@ -97,9 +103,14 @@ def _set_up(paint_api, hass) -> tuple[LEDNetWFDevice, object]:
     return device, paint_api.async_attach_device(hass, device)
 
 
+def _user(allowed: bool = True) -> SimpleNamespace:
+    return SimpleNamespace(permissions=SimpleNamespace(check_entity=lambda entity_id, policy: allowed))
+
+
 def _card(paint_api, hass, msg_id: int = 7) -> SimpleNamespace:
     connection = SimpleNamespace(
         subscriptions={}, send_message=MagicMock(), send_result=MagicMock(), send_error=MagicMock(),
+        user=_user(),
     )
     paint_api.ws_paint_subscribe(
         hass, connection, {"id": msg_id, "type": f"{DOMAIN}/paint/subscribe", "entity_id": ENTITY_ID}
@@ -171,3 +182,22 @@ def test_bad_stored_picture_does_not_stop_the_light(paint_api, hass, stored):
     device, detach = _set_up(paint_api, hass)
     assert callable(detach)
     assert device.paint_pixels == {}
+
+
+def test_user_without_permission_cannot_read_or_paint(paint_api, hass):
+    device, _detach = _set_up(paint_api, hass)
+    connection = SimpleNamespace(
+        subscriptions={}, send_message=MagicMock(), send_result=MagicMock(), send_error=MagicMock(),
+        user=_user(allowed=False),
+    )
+    paint_api.ws_paint_subscribe(
+        hass, connection, {"id": 1, "type": f"{DOMAIN}/paint/subscribe", "entity_id": ENTITY_ID}
+    )
+    assert connection.send_error.call_args.args[1] == "unauthorized"
+    assert connection.subscriptions == {}
+    asyncio.run(paint_api.ws_paint_update(hass, connection, {
+        "id": 2, "type": f"{DOMAIN}/paint/update", "entity_id": ENTITY_ID,
+        "pixels": [[1, 0, 100, 100]], "replace": False, "full": False,
+    }))
+    assert connection.send_error.call_args.args[1] == "unauthorized"
+    device._send_command.assert_not_called()

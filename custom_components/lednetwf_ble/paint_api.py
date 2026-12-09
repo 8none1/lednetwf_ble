@@ -23,6 +23,7 @@ from typing import Any
 
 import voluptuous as vol
 
+from homeassistant.auth.permissions.const import POLICY_CONTROL, POLICY_READ
 from homeassistant.components import websocket_api
 from homeassistant.components.frontend import add_extra_js_url
 from homeassistant.core import HomeAssistant, callback
@@ -30,6 +31,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.storage import Store
 
 from . import paint
+from .protocol import IOTBT_SEGMENT_PAINT_MAX_LEDS
 from .const import DOMAIN
 from .device import LEDNetWFDevice
 
@@ -178,6 +180,25 @@ def _send_lookup_error(
         )
 
 
+@callback
+def _allowed(
+    connection: websocket_api.ActiveConnection, msg: dict[str, Any], policy: str
+) -> bool:
+    """Apply the user's entity permissions, as HA's own services do.
+
+    Websocket commands bypass the permission check that service calls get, so
+    without this a non-admin user limited to other entities could read or
+    paint this light. Sends the error and returns False when not allowed.
+    """
+    if connection.user.permissions.check_entity(msg["entity_id"], policy):
+        return True
+    connection.send_error(
+        msg["id"], websocket_api.ERR_UNAUTHORIZED,
+        f"Not allowed to {'control' if policy == POLICY_CONTROL else 'read'} {msg['entity_id']}",
+    )
+    return False
+
+
 def _picture(device: LEDNetWFDevice) -> dict[str, Any]:
     return {
         "supported": device.supports_paint,
@@ -204,6 +225,8 @@ def ws_paint_subscribe(
     The subscription follows the light's address, so it keeps working when
     the config entry is reloaded and a new device object takes over.
     """
+    if not _allowed(connection, msg, POLICY_READ):
+        return
     device = _device_for_entity(hass, msg["entity_id"])
     data: _PaintData | None = hass.data.get(DATA_PAINT)
     if device is None or data is None:
@@ -236,7 +259,10 @@ def ws_paint_subscribe(
     {
         vol.Required("type"): f"{DOMAIN}/paint/update",
         vol.Required("entity_id"): str,
-        vol.Optional("pixels", default=[]): [list],
+        # At most one entry per LED the paint command can carry
+        vol.Optional("pixels", default=[]): vol.All(
+            [list], vol.Length(max=IOTBT_SEGMENT_PAINT_MAX_LEDS)
+        ),
         vol.Optional("replace", default=False): bool,
         vol.Optional("full", default=False): bool,
         vol.Optional("motion"): {
@@ -252,6 +278,8 @@ async def ws_paint_update(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
     """Apply changes from the card and send them to the light."""
+    if not _allowed(connection, msg, POLICY_CONTROL):
+        return
     device = _device_for_entity(hass, msg["entity_id"])
     if device is None:
         _send_lookup_error(hass, connection, msg)
