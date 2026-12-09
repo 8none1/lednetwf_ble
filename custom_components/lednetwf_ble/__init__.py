@@ -10,6 +10,7 @@ from homeassistant.components.bluetooth import (
     BluetoothServiceInfoBleak,
     async_last_service_info,
     async_register_callback,
+    async_track_unavailable,
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_MAC, CONF_NAME, EVENT_HOMEASSISTANT_STOP, Platform
@@ -148,6 +149,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.data.setdefault(DOMAIN, {})
     hass.data[DOMAIN][entry.entry_id] = device
 
+    # An unplugged light sends nothing, so only this callback can mark it
+    # unavailable. The advert callback below marks it available again (issue #176).
+    @callback
+    def _async_unavailable(_service_info: BluetoothServiceInfoBleak) -> None:
+        device.update_availability()
+
+    entry.async_on_unload(
+        async_track_unavailable(hass, _async_unavailable, address, connectable=True)
+    )
+
     # Register Bluetooth callback for advertisement updates
     @callback
     def _async_update_ble(
@@ -155,6 +166,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         change: BluetoothChange,
     ) -> None:
         """Handle Bluetooth advertisement updates."""
+        # Any advert, a name-only one included, proves the light is on air again.
+        device.update_availability()
         if service_info.manufacturer_data or service_info.service_data:
             # Home Assistant gives the scanner's merged view: this packet's
             # fields plus the scanner's previous, possibly hours-old copy of

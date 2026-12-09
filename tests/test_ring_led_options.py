@@ -34,7 +34,7 @@ def _load_integration_init():
         ("homeassistant.components.bluetooth", (
             "BluetoothCallbackMatcher", "BluetoothChange", "BluetoothScanningMode",
             "BluetoothServiceInfoBleak", "async_last_service_info",
-            "async_register_callback",
+            "async_register_callback", "async_track_unavailable",
         )),
         ("homeassistant.config_entries", ("ConfigEntry",)),
         ("homeassistant.const", (
