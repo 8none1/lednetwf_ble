@@ -57,8 +57,40 @@ def test_entities_re_render_once_per_availability_change(presence):
     assert renders.call_count == 2  # a state push while connected shows the light available
 
     d._on_disconnected(MagicMock())
-    assert renders.call_count == 3  # link dropped, address still absent: back to unavailable
+    assert renders.call_count == 2  # link dropped: still available for the after-disconnect time
+    d._hass.loop.call_later.assert_called()  # a check is due when that time is up
+
+    d._last_disconnect_time -= device_module.AVAILABLE_AFTER_DISCONNECT_SECONDS
+    d._availability_check_due()
+    assert renders.call_count == 3  # time up, address still absent: unavailable
 
     presence["seen"] = True
     d.update_availability()
     assert renders.call_count == 4  # the next advert: available again
+
+
+def test_available_just_after_a_disconnect_even_when_home_assistant_forgot_the_address(presence):
+    """A long link outlasts Home Assistant's memory of the address (about 195 s).
+
+    Without the after-disconnect time, every drop of such a link showed the
+    light unavailable until its next advert.
+    """
+    d = _light()
+    d._client = MagicMock(is_connected=True)
+    assert d.available is True
+    d._on_disconnected(MagicMock())
+    assert d.available is True
+    d._last_disconnect_time -= device_module.AVAILABLE_AFTER_DISCONNECT_SECONDS
+    assert d.available is False
+
+
+def test_stop_cancels_the_availability_check(presence):
+    import asyncio
+
+    d = _light()
+    d._on_disconnected(MagicMock())
+    timer = d._availability_timer
+    assert timer is not None
+    asyncio.run(d.stop())
+    timer.cancel.assert_called_once()
+    assert d._availability_timer is None

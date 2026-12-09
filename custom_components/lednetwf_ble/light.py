@@ -669,8 +669,9 @@ class LEDNetWFBackgroundLight(LightEntity):
 
         Background light is only available when running a static effect (2-10).
         Not available for: color mode, solid color, dynamic effects, or sound reactive.
+        Never available while the light itself is not (issue #176).
         """
-        if self._device.is_on is None:
+        if not self._device.available or self._device.is_on is None:
             return False
 
         # Must be running a static effect
