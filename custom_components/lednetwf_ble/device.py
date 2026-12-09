@@ -2430,6 +2430,7 @@ class LEDNetWFDevice:
             # min(MTU - 4, 255/512) - 8). Log when one is longer than a single
             # ATT write can carry, so a long frame that the device ignores
             # (E1 03 segments, EC 13 zones) shows up in debug logs. Log only.
+            # _send_command_segmented is the opt-in split path.
             mtu = _client_mtu(client)
             if mtu is not None and len(packet) > mtu - 3:
                 _LOGGER.debug(
@@ -2449,6 +2450,62 @@ class LEDNetWFDevice:
                 packet,
                 response=with_response,
             )
+            return True
+
+        except BleakError as ex:
+            _LOGGER.error("Failed to send command to %s: %s", self._name, ex)
+            return False
+
+    async def _send_command_segmented(
+        self,
+        raw_payload: bytes,
+        cmd_family: int = 0x0B,
+        with_response: bool = False,
+    ) -> bool:
+        """Send a raw payload split into the apps' transport segments.
+
+        Opt-in path for frames longer than one write (whole-strip paint
+        frames). Takes the payload without a transport header. A payload that
+        fits one packet goes out exactly as wrap_command + _send_command would
+        send it. See protocol.segment_command for the format.
+
+        As in ZGHBWriteUtils.write: one sequence number for the whole frame,
+        packets written in order, each write awaited before the next, no gap,
+        and the write type the caller asks for (the apps take it from the
+        command template's waitGattResponse, default write-without-response).
+        The packet size follows the link MTU, see protocol.segment_size_for_mtu.
+        Always the v0 header, like wrap_command.
+        """
+        try:
+            client = await self._ensure_connected()
+
+            self._seq = (self._seq + 1) % 256
+            mtu = _client_mtu(client)
+            max_segment = protocol.segment_size_for_mtu(mtu)
+            packets = protocol.segment_command(
+                raw_payload, cmd_family=cmd_family, seq=self._seq, max_segment=max_segment
+            )
+
+            self._log_identity_once()
+            _LOGGER.debug(
+                "Sending to %s: %d-byte payload in %d packet(s) of up to %d bytes "
+                "(MTU %s)",
+                self._name, len(raw_payload), len(packets), max_segment, mtu,
+            )
+
+            self._last_command_time = time.monotonic()
+            # As in _send_command: any command can take the lamp out of paint
+            # mode; the paint code sets this again once its frame is through.
+            self._paint_active = False
+            for packet in packets:
+                _LOGGER.debug(
+                    "Sending to %s: %s", self._name, " ".join(f"0x{b:02X}" for b in packet)
+                )
+                await client.write_gatt_char(
+                    WRITE_CHARACTERISTIC_UUID,
+                    packet,
+                    response=with_response,
+                )
             return True
 
         except BleakError as ex:

@@ -111,6 +111,115 @@ def wrap_command(raw_payload: bytes, cmd_family: int = 0x0b, seq: int = 0) -> by
     return packet
 
 
+# Largest packet (segment) the apps build, by header version: the cap in
+# getTransportMaxLength. The v0 continuation header has a one-byte length, so
+# the v0 cap also keeps that byte in range.
+SEGMENT_MAX_V0: Final = 255
+SEGMENT_MAX_V1: Final = 512
+# The ATT MTU the vendor apps ask for (186 below BLE version 8) and what they
+# subtract from the negotiated MTU to get the packet size.
+APP_REQUESTED_MTU: Final = 186
+APP_MTU_OVERHEAD: Final = 4
+
+
+def segment_size_for_mtu(mtu: int | None, version: int = 0) -> int:
+    """Packet size the vendor apps would split at for an ATT MTU.
+
+    Both apps: packetSize = min(MTU field, 255), or 512 for the v1 header
+    (ZGHBWriteUtils.getTransportMaxLength), where the MTU field is the
+    negotiated ATT MTU - 4 (HBConnectionImpl.onMtuChanged).
+
+    mtu None or 23 (the BLE default, and what bleak's BlueZ backend reports
+    before it has read the real value) means unknown: the apps never write on
+    an unnegotiated link (a failed MTU exchange disconnects), so the app's own
+    request of 186 is assumed, which gives 182. Unsplit frames of up to 232
+    bytes (EC 13 with 30 zones) already work, so the real links carry at least
+    that much in one write.
+    """
+    cap = SEGMENT_MAX_V1 if version == 1 else SEGMENT_MAX_V0
+    if mtu is None or mtu <= 23:
+        mtu = APP_REQUESTED_MTU
+    return min(mtu - APP_MTU_OVERHEAD, cap)
+
+
+def segment_command(
+    raw_payload: bytes,
+    cmd_family: int = 0x0B,
+    seq: int = 0,
+    max_segment: int = APP_REQUESTED_MTU - APP_MTU_OVERHEAD,
+    version: int = 0,
+) -> list[bytearray]:
+    """Split a payload into the apps' lower-transport-layer packets.
+
+    A port of LowerTransportLayerEncoder.generator (v0) and generatorV1 (v1),
+    identical in both vendor apps' Java layers: ZENGGE
+    com/zengge/hagallbjarkan/protocol/zgble/LowerTransportLayerEncoder.java:36-79
+    (v1 :81-124, headers :126-164), Dazzle Bright the same file :35-78. The
+    Dazzle Bright Dart stack has the same layout
+    (zg_ble_protocol/src/transport_protocol.dart createGattSendPackages,
+    createPackageHeader, createSubPackageHeader).
+
+    max_segment is the largest packet, header included (the apps' packetSize).
+
+    A payload of at most max_segment - 8 bytes (v0) is one packet, byte for
+    byte what wrap_command builds. A longer one is split:
+
+      first:  40 SS 00 00 TH TL (max-7) CC + payload[0 : max-8]
+      next:   40 SS IH IL LL + up to max-5 payload bytes
+      last:   as next, with 0x8000 OR'd into the index
+
+    40 is the control byte with the segmented bit (bit 6) set; protect and ack
+    bits are clear, as in ZGHBWriteUtils.write. SS is the same sequence number
+    in every packet of the frame. TH TL is the whole payload length, IH IL the
+    segment index (1, 2, ...), LL the payload bytes in that packet. The first
+    packet's byte 6 is its payload bytes + 1, as in the unsplit header.
+
+    v1 (BLE version 8 and above in the apps): 9-byte first header with a
+    two-byte segment length (`41 SS 00 00 TH TL (max-8)H (max-8)L CC`), 6-byte
+    continuation header with a two-byte length (`41 SS IH IL LH LL`).
+    """
+    if version not in (0, 1):
+        raise ValueError(f"transport version {version} is not 0 or 1")
+    head = 8 if version == 0 else 9  # first / single packet header
+    sub = 5 if version == 0 else 6  # continuation header
+    cap = SEGMENT_MAX_V0 if version == 0 else SEGMENT_MAX_V1
+    if not head < max_segment <= cap:
+        raise ValueError(f"max_segment {max_segment} is outside {head + 1}..{cap}")
+    payload = bytes(raw_payload)
+    total = len(payload)
+    seq &= 0xFF
+    ver = version & 0x03
+
+    def first_header(segmented: bool, frag: int, seg_len: int) -> bytearray:
+        hdr = bytearray([(0x40 if segmented else 0x00) | ver, seq, frag >> 8, frag & 0xFF,
+                         (total >> 8) & 0xFF, total & 0xFF])
+        if version == 0:
+            hdr.append(seg_len & 0xFF)
+        else:
+            hdr += bytes([(seg_len >> 8) & 0xFF, seg_len & 0xFF])
+        hdr.append(cmd_family & 0xFF)
+        return hdr
+
+    first_cap = max_segment - head
+    if total <= first_cap:
+        return [first_header(False, 0x8000, total + 1) + payload]
+
+    # The first packet is exactly max_segment long; seg_len = its bytes + 1.
+    packets = [first_header(True, 0x0000, first_cap + 1) + payload[:first_cap]]
+    step = max_segment - sub
+    offsets = list(range(first_cap, total, step))
+    for index, start in enumerate(offsets, start=1):
+        chunk = payload[start:start + step]
+        frag = index | 0x8000 if index == len(offsets) else index
+        hdr = bytearray([0x40 | ver, seq, frag >> 8, frag & 0xFF])
+        if version == 0:
+            hdr.append(len(chunk))
+        else:
+            hdr += bytes([len(chunk) >> 8, len(chunk) & 0xFF])
+        packets.append(hdr + chunk)
+    return packets
+
+
 def unwrap_response(data: bytes) -> bytes | None:
     """
     Extract payload from transport layer response.
