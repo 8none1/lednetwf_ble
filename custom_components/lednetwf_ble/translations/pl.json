@@ -123,6 +123,16 @@
           "description": "Prędkość animacji, 1-100 (domyślnie w aplikacji 100)."
         }
       }
+    },
+    "set_paint_pattern": {
+      "name": "Ustaw wzór rysunku",
+      "description": "Maluje cały rysunek lampy segmentowej IOTBT według wzoru: jeden kolor na diodę, od diody 1. Przycisk Kopiuj wzór na karcie malowania daje wzór obecnego rysunku. Szczegóły w README.",
+      "fields": {
+        "pattern": {
+          "name": "Wzór",
+          "description": "Kody kolorów HTML, np. #FF0000, oddzielone przecinkami lub spacjami. off, - lub #000000 gasi diodę. #FF0000*10 powtarza kolor 10 razy. Diody za wzorem są gaszone."
+        }
+      }
     }
   },
   "selector": {

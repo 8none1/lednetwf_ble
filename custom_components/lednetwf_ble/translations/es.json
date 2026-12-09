@@ -92,6 +92,16 @@
           "description": "Velocidad de la animación, 1-100 (la app usa 100 por defecto)."
         }
       }
+    },
+    "set_paint_pattern": {
+      "name": "Establecer patrón del dibujo",
+      "description": "Pinta todo el dibujo de una luz de segmentos IOTBT a partir de un patrón: un color por LED, desde el LED 1. El botón Copiar patrón de la tarjeta de pintura da el patrón del dibujo actual. Consulta el README.",
+      "fields": {
+        "pattern": {
+          "name": "Patrón",
+          "description": "Códigos de color HTML como #FF0000, separados por comas o espacios. off, - o #000000 apaga un LED. #FF0000*10 repite un color 10 veces. Los LEDs después del patrón se apagan."
+        }
+      }
     }
   },
   "selector": {

@@ -33,7 +33,7 @@ New devices on this platform are released all the time. If your light is not sup
   - 77 named scenes and 26 music modes on IOTBT segment lamps and strips
   - 82 named scenes and 9 music modes on IOTBT string lights, plus 9 warm-white scenes on strings with a warm-white LED (some products are shown a shorter list, matching what the vendor app offers)
 - A different colour on each zone of a string light, held still or moving, with the `lednetwf_ble.set_zones` action. See [Zone colours](#zone-colours-string-lights).
-- Single LEDs painted in any colour on IOTBT segment lamps, still or animated by the lamp, from a dashboard card or the `lednetwf_ble.paint_leds` and `lednetwf_ble.set_paint_motion` actions. See [Painting LEDs](#painting-leds-segment-lamps).
+- Single LEDs painted in any colour on IOTBT segment lamps, still or animated by the lamp, from a dashboard card or the `lednetwf_ble.paint_leds`, `lednetwf_ble.set_paint_pattern` and `lednetwf_ble.set_paint_motion` actions. See [Painting LEDs](#painting-leds-segment-lamps).
 - On IOTBT string lights and segment lamps the brightness slider dims a running scene. On string lights the Effect Speed slider also changes the speed of a running scene.
 - Sound reactive mode on lights with a built-in microphone. While sound reactive mode is running, the Effect Speed slider sets the microphone sensitivity.
 - Candle mode on the lights that have one
@@ -173,7 +173,7 @@ After the action, Home Assistant shows the light as on with no effect selected. 
 
 ## Painting LEDs (segment lamps)
 
-IOTBT segment lamps (the `segment` family, for example the IOTBTB6D lamp, product 170) can light each LED in its own colour, like the Smear page of the vendor app. The lamp can also animate the picture. The integration adds a dashboard card for this and the `lednetwf_ble.paint_leds` and `lednetwf_ble.set_paint_motion` actions. Other lights reject them with an error.
+IOTBT segment lamps (the `segment` family, for example the IOTBTB6D lamp, product 170) can light each LED in its own colour, like the Smear page of the vendor app. The lamp can also animate the picture. The integration adds a dashboard card for this and the `lednetwf_ble.paint_leds`, `lednetwf_ble.set_paint_pattern` and `lednetwf_ble.set_paint_motion` actions. Other lights reject them with an error.
 
 The lamp cannot report which LEDs are lit. The integration keeps the picture and its motion itself and saves them across restarts. The card and the actions share them.
 
@@ -199,9 +199,26 @@ The grid shows the LEDs in order, numbered from 1. Tap or drag to paint with the
 
 Changes go to the lamp as you paint. The lamp takes one command per colour, so a picture with many colours takes longer to send.
 
-Under the grid, **Colour**, **Motion** and **Effects** switch the panel below. **Motion** picks how the lamp animates the picture, with the motions of the vendor app. The arrow button reverses flowing water and accumulation. **Density** shows for the star motions, **Speed** for every motion. The arrows next to **Shift picture** move the whole picture one LED along the string.
+Under the grid, **Colour**, **Motion**, **Effects** and **Pattern** switch the panel below. **Motion** picks how the lamp animates the picture, with the motions of the vendor app. The arrow button reverses flowing water and accumulation. **Density** shows for the star motions, **Speed** for every motion. The arrows next to **Shift picture** move the whole picture one LED along the string.
 
 **Effects** is the alternative to the picture: it lists the light's own effects, the same list as the light's dialog in Home Assistant, and plays the one you pick. **Speed** there is the light's effect speed entity. While an effect plays, the card's status line names it. Painting, or **Show the picture**, sends the whole picture again and stops the effect.
+
+**Pattern** shows the picture as a [pattern](#patterns). **Copy pattern** puts the pattern on the clipboard. Paste a pattern into the box below and press **Apply** to paint it: the pattern replaces the whole picture. The panel also shows a ready `set_paint_pattern` action for the light, with **Copy automation** to copy the action. Browsers only allow the clipboard on HTTPS pages. On a plain HTTP page the card tries the older copy command, and if that fails too, it selects the text so you can copy it yourself.
+
+### Patterns
+
+A pattern is a whole picture as one line of text, one colour per LED from LED 1. Paint a picture on the card, copy its pattern, and paste the pattern into an automation to show the same picture again.
+
+- A colour is an HTML colour code such as `#FF0000`. The `#` is optional, and upper or lower case both work.
+- `off`, `-` or `#000000` turns an LED off.
+- `#FF0000*10` repeats a colour 10 times, so a long strip needs only a short pattern.
+- Commas, spaces and new lines all separate colours.
+- LEDs after the end of the pattern are turned off. An empty pattern turns every LED off.
+- Colours past the lamp's last LED are ignored, so one pattern works on lamps of different lengths.
+
+`#FF0000*15, #0000FF*45` makes the first 15 LEDs red and the next 45 blue. `#FF0000, off, #00FF00, off` lights LEDs 1 and 3.
+
+The lamp stores colours as hue, saturation and brightness in whole percent, not as RGB. A colour code is rounded to the nearest colour the lamp can show. For a copied pattern, the integration picks codes that come back as the same colour, so the pattern paints the same picture. Only some pale or dim colours have no exact code. Those colours can shift by a few degrees of hue, too little to see.
 
 ### The paint_leds action
 
@@ -237,6 +254,30 @@ data:
   brightness: 80
   replace: true
 ```
+
+### The set_paint_pattern action
+
+| Field | Required | Values |
+|---|---|---|
+| `pattern` | yes | A [pattern](#patterns). The pattern replaces the whole picture. |
+
+A mistake in the pattern stops the action with an error that names the bad entry, counted from 1. The motion settings stay as they are: use `set_paint_motion` to change the motion.
+
+Red and blue halves at sunset:
+
+```yaml
+triggers:
+  - trigger: sun
+    event: sunset
+actions:
+  - action: lednetwf_ble.set_paint_pattern
+    target:
+      entity_id: light.iotbtb6d
+    data:
+      pattern: "#FF0000*15, #0000FF*45"
+```
+
+Quote the pattern in YAML: a `#` outside quotes starts a comment.
 
 ### The set_paint_motion action
 

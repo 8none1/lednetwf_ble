@@ -103,3 +103,16 @@ set_paint_motion:
           min: 1
           max: 100
           unit_of_measurement: "%"
+
+set_paint_pattern:
+  target:
+    entity:
+      integration: lednetwf_ble
+      domain: light
+  fields:
+    pattern:
+      required: true
+      example: "#FF0000*15, #0000FF*45"
+      selector:
+        text:
+          multiline: true

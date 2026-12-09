@@ -92,6 +92,16 @@
           "description": "Velocidade da animação, 1-100 (a predefinição da app é 100)."
         }
       }
+    },
+    "set_paint_pattern": {
+      "name": "Definir padrão do desenho",
+      "description": "Pinta todo o desenho de uma luz de segmentos IOTBT a partir de um padrão: uma cor por LED, a partir do LED 1. O botão Copiar padrão do cartão de pintura dá o padrão do desenho atual. Consulte o README.",
+      "fields": {
+        "pattern": {
+          "name": "Padrão",
+          "description": "Códigos de cor HTML como #FF0000, separados por vírgulas ou espaços. off, - ou #000000 desliga um LED. #FF0000*10 repete uma cor 10 vezes. Os LEDs depois do padrão são desligados."
+        }
+      }
     }
   },
   "selector": {

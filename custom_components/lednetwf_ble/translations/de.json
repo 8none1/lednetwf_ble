@@ -92,6 +92,16 @@
           "description": "Animationsgeschwindigkeit, 1-100 (Standard der App: 100)."
         }
       }
+    },
+    "set_paint_pattern": {
+      "name": "Bildmuster festlegen",
+      "description": "Färbt das ganze Bild einer IOTBT-Segmentleuchte nach einem Muster ein: eine Farbe pro LED, ab LED 1. Die Schaltfläche „Muster kopieren“ der Malkarte liefert das Muster des aktuellen Bilds. Siehe README.",
+      "fields": {
+        "pattern": {
+          "name": "Muster",
+          "description": "HTML-Farbcodes wie #FF0000, getrennt durch Kommas oder Leerzeichen. off, - oder #000000 schaltet eine LED aus. #FF0000*10 wiederholt eine Farbe 10-mal. LEDs nach dem Muster werden ausgeschaltet."
+        }
+      }
     }
   },
   "selector": {
