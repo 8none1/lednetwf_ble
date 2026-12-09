@@ -179,7 +179,7 @@ The lamp cannot report which LEDs are lit. The integration keeps the picture and
 
 ### The paint card
 
-The integration loads the card. Reload the dashboard page in the browser after installing or upgrading. Then add a card of type `custom:lednetwf-paint-card`. The card picker lists it as **LEDnetWF paint**.
+The integration loads the card once a lamp that can paint (an IOTBT segment lamp with one segment) is set up. Reload the dashboard page in the browser after installing or upgrading. Then add a card of type `custom:lednetwf-paint-card`. The card picker lists it as **LEDnetWF paint**.
 
 ```yaml
 type: custom:lednetwf-paint-card
@@ -193,7 +193,7 @@ entity: light.iotbtb6d
 | `columns` | no | LEDs per row on the grid. By default the card uses at least 10 and adds more until the grid fits in about half the screen height, so the controls under it stay in view on a phone. |
 | `serpentine` | no | `true` (the default) runs every other row right to left, as the vendor app draws the grid. `false` runs every row left to right. |
 | `show_numbers` | no | `true` writes the LED number on each LED. |
-| `language` | no | `en` or `pl`. The default is the language Home Assistant shows on that device. |
+| `language` | no | `en`, `de`, `es`, `fr`, `pl` or `pt`. The default is the language Home Assistant shows on that device, or English if the card does not have it. |
 
 The grid shows the LEDs in order, numbered from 1. Tap or drag to paint with the brush colour. Tapping an LED that already has the brush colour turns it off. The eraser turns LEDs off, and so does the right mouse button. The picker takes the colour of an LED. **Fill** paints every LED, **Clear** turns every LED off, and **Send all** sends the whole picture again. The row under the colour sliders lists the colours in the picture.
 
