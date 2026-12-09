@@ -239,6 +239,7 @@ class LEDNetWFDevice:
 
         # Callbacks for state updates
         self._callbacks: list[Callable[[], None]] = []
+        self._shown_available: bool | None = None  # availability at the entities' last render
 
         # Paint picture (segment family, 0xE1 0x0D): LED number -> (hue, sat,
         # value). The lamp cannot report it, so it is kept here (and stored by
@@ -346,16 +347,13 @@ class LEDNetWFDevice:
 
     @property
     def available(self) -> bool:
-        """Return True if the entity should be considered available.
+        """Return True while the light is reachable: connected, or on air.
 
-        Once we have real state (is_on known) we're clearly available. Otherwise
-        fall back to Bluetooth presence: some devices (e.g. passively-scanned
-        LEDnetWF strips/rings) only advertise their name and never push state, so
-        is_on can stay None until the first connection. Treating a present,
-        connectable device as available lets the user command it, which establishes
-        a connection and populates state.
+        A connected light stops advertising, so a held link counts on its own.
+        Otherwise Home Assistant's presence window decides. A known power state
+        is no proof of reach: it only says the light answered once (issue #176).
         """
-        if self._is_on is not None:
+        if self._client is not None and self._client.is_connected:
             return True
         try:
             return bool(
@@ -1245,8 +1243,25 @@ class LEDNetWFDevice:
         if callback_fn in self._callbacks:
             self._callbacks.remove(callback_fn)
 
+    def update_availability(self) -> None:
+        """Re-render the entities when availability differs from what they last showed.
+
+        Availability changes arrive without a state push: the unavailable
+        tracking and the advert callback in __init__ call this, as do a new
+        link and a dropped one. Without it the entities kept their last render
+        after an unplug (issue #176).
+        """
+        available = self.available
+        if available == self._shown_available:
+            return
+
+        _LOGGER.debug("[%s] Now %s", self._name, "reachable" if available else "unreachable")
+        self._notify_callbacks()
+
     def _notify_callbacks(self) -> None:
         """Notify all registered callbacks."""
+        # Every render shows availability, whichever path triggered it.
+        self._shown_available = self.available
         for callback_fn in self._callbacks:
             try:
                 callback_fn()
@@ -1305,6 +1320,7 @@ class LEDNetWFDevice:
                 # Give BLE stack a moment to register the notification handler
                 await asyncio.sleep(0.1)
                 _LOGGER.debug("Connected and notifications started for %s", self._name)
+                self.update_availability()
 
             except BleakError as ex:
                 # The keep-alive loop retries forever, so it asks for quiet failures
@@ -1427,6 +1443,7 @@ class LEDNetWFDevice:
         self._client = None
         self._last_disconnect_time = time.monotonic()
         self._link_lost.set()
+        self.update_availability()
 
     def _on_notification(self, sender: int, data: bytearray) -> None:
         """Handle incoming notifications."""

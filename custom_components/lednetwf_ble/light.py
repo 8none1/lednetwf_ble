@@ -297,9 +297,9 @@ class LEDNetWFLight(LightEntity):
     def should_poll(self) -> bool:
         """Poll only while the light's state is unknown.
 
-        State is pushed by the device callbacks. Before the first state is
-        known, availability follows Bluetooth presence, which no callback
-        reports, so the 30 s poll refreshes it until then.
+        State and availability are pushed by the device callbacks. Until the
+        first state is known, the 30 s poll backstops a presence change that
+        Home Assistant did not dispatch (LEDNetWFDevice.update_availability).
         """
         return self._device.is_on is None
 
@@ -631,9 +631,9 @@ class LEDNetWFBackgroundLight(LightEntity):
     def should_poll(self) -> bool:
         """Poll only while the light's state is unknown.
 
-        State is pushed by the device callbacks. Before the first state is
-        known, availability follows Bluetooth presence, which no callback
-        reports, so the 30 s poll refreshes it until then.
+        State and availability are pushed by the device callbacks. Until the
+        first state is known, the 30 s poll backstops a presence change that
+        Home Assistant did not dispatch (LEDNetWFDevice.update_availability).
         """
         return self._device.is_on is None
 
