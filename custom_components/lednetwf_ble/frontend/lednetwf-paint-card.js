@@ -218,7 +218,7 @@ class LednetwfPaintCard extends HTMLElement {
     this._hass = hass;
     if (!this._root) this._build();
     if (this._config && this._config.entity !== this._subscribedTo) this._subscribe();
-    else if (this._loadError && this._config && hass.states[this._config.entity] !== oldState) {
+    else if (this._loadErrorCode === "not_ready" && this._config && hass.states[this._config.entity] !== oldState) {
       // The light may have been set up since: try again when its state changes.
       this._subscribe();
     }
@@ -296,6 +296,7 @@ class LednetwfPaintCard extends HTMLElement {
     } catch (err) {
       if (request !== this._subRequest) return;
       const code = err && err.code;
+      this._loadErrorCode = code;
       if (code === "not_found") this._loadError = this._t("not_found", { entity });
       else if (code === "not_ready") this._loadError = this._t("not_ready");
       else this._loadError = (err && err.message) || String(err);

@@ -70,6 +70,7 @@ def _load_integration_init():
     paint_api = types.ModuleType(f"{name}.paint_api")
     paint_api.async_setup_paint = AsyncMock()
     paint_api.async_attach_device = MagicMock(return_value=lambda: None)
+    paint_api.async_forget_device = MagicMock()
     sys.modules.setdefault(paint_api.__name__, paint_api)
     spec = importlib.util.spec_from_file_location(name, PKG_DIR / "__init__.py")
     module = importlib.util.module_from_spec(spec)

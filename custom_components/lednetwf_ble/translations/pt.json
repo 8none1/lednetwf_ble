@@ -77,7 +77,7 @@
       "fields": {
         "motion": {
           "name": "Movimento",
-          "description": "Como os LEDs pintados se movem. «Parado» deixa-os parados."
+          "description": "Como os LEDs pintados se movem. «Parado» imobiliza-os."
         },
         "reverse": {
           "name": "Inverter",

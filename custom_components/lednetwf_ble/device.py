@@ -681,8 +681,10 @@ class LEDNetWFDevice:
 
         Captured on product 170. The other segment products declare the same
         smear_hc3 function in the app database, so the family is offered it.
+        Single-segment lamps only: the mask covers led_count (LEDs per
+        segment), and no multi-segment lamp has been captured.
         """
-        return self.is_iotbt_segment
+        return self.is_iotbt_segment and self._segments in (None, 1)
 
     @property
     def paint_pixels(self) -> dict[int, paint.Colour]:
@@ -2583,6 +2585,10 @@ class LEDNetWFDevice:
         if effective or motion_changed:
             self._notify_paint_listeners()
 
+        if not self._paint_pixels and not effective and not motion_changed and not replace:
+            # Nothing to show: a full resend of an empty picture would turn
+            # every LED off on a lamp that is showing a colour or an effect.
+            return True
         plan = paint.plan_commands(
             self._paint_pixels, effective, led_count, full=full or not self._paint_active
         )
@@ -2593,6 +2599,10 @@ class LEDNetWFDevice:
             # the next call send the whole picture.
             self._paint_active = False
         for index, (colour, leds) in enumerate(plan):
+            if self._stopping:
+                # Unloading (reload or HA stop): a new device object may be
+                # taking over the lamp's single connection.
+                return False
             if index:
                 await asyncio.sleep(paint.COMMAND_GAP_SECONDS)
             packet = protocol.build_iotbt_segment_paint_command(

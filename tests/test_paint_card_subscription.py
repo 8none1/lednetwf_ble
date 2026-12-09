@@ -89,6 +89,7 @@ def _lamp() -> LEDNetWFDevice:
 def hass(paint_api, monkeypatch):
     monkeypatch.setattr(paint, "COMMAND_GAP_SECONDS", 0)
     hass = MagicMock()
+    hass.async_create_task = lambda coro: coro.close()  # card registration: not under test here
     hass.data = {paint_api.DATA_PAINT: paint_api._PaintData(MagicMock(), {}), DOMAIN: {}}
     entry = SimpleNamespace(platform=DOMAIN, config_entry_id=ENTRY_ID)
     registry = SimpleNamespace(async_get=lambda entity_id: entry if entity_id == ENTITY_ID else None)
@@ -201,3 +202,38 @@ def test_user_without_permission_cannot_read_or_paint(paint_api, hass):
     }))
     assert connection.send_error.call_args.args[1] == "unauthorized"
     device._send_command.assert_not_called()
+
+
+def test_empty_picture_no_op_does_not_blank_the_lamp(paint_api, hass):
+    # set_paint_motion with nothing changed, or Send all with no picture
+    device, _detach = _set_up(paint_api, hass)
+    assert asyncio.run(device.paint_leds({}, full=True))
+    device._send_command.assert_not_called()
+
+
+def test_paint_stops_when_the_device_is_stopping(paint_api, hass):
+    device, _detach = _set_up(paint_api, hass)
+    device._stopping = True
+    assert not asyncio.run(device.paint_leds({1: (0, 100, 100)}))
+    device._send_command.assert_not_called()
+
+
+def test_card_registered_only_for_a_light_that_can_paint(paint_api, hass, monkeypatch):
+    register = AsyncMock()
+    monkeypatch.setattr(paint_api, "_async_register_card", register)
+    created = []
+    hass.async_create_task = lambda coro: created.append(coro)
+    other = LEDNetWFDevice(MagicMock(), "AA:BB:CC:DD:EE:FF", "Strip", product_id=0x33)
+    paint_api.async_attach_device(hass, other)
+    assert created == []
+    _set_up(paint_api, hass)
+    assert len(created) == 1
+    asyncio.run(created[0])
+    register.assert_awaited_once()
+
+
+def test_deleted_light_forgets_its_picture(paint_api, hass):
+    data = hass.data[paint_api.DATA_PAINT]
+    data.pictures[ADDRESS] = {"pixels": [[1, 0, 100, 100]]}
+    paint_api.async_forget_device(hass, ADDRESS)
+    assert ADDRESS not in data.pictures

@@ -57,6 +57,15 @@ class _PaintData:
         self.store = store
         self.pictures = pictures
         self.subscribers: dict[str, list[Callable[[LEDNetWFDevice], None]]] = {}
+        self.card_registered = False
+        # Addresses with a paint-card LED count query running (one at a time)
+        self.querying: set[str] = set()
+
+    @callback
+    def forget(self, address: str) -> None:
+        """Drop the stored picture of a deleted light."""
+        if self.pictures.pop(address, None) is not None:
+            self.store.async_delay_save(lambda: self.pictures, SAVE_DELAY_SECONDS)
 
     @callback
     def save(self, device: LEDNetWFDevice) -> None:
@@ -107,6 +116,15 @@ async def async_setup_paint(hass: HomeAssistant) -> None:
     hass.data[DATA_PAINT] = _PaintData(store, stored if isinstance(stored, dict) else {})
     websocket_api.async_register_command(hass, ws_paint_subscribe)
     websocket_api.async_register_command(hass, ws_paint_update)
+    # The card is served and loaded on dashboards only once a light that can
+    # paint is set up (async_attach_device), so installs without a segment
+    # lamp never load it.
+
+
+async def _async_register_card_once(hass: HomeAssistant, data: _PaintData) -> None:
+    if data.card_registered:
+        return
+    data.card_registered = True
     try:
         await _async_register_card(hass)
     except Exception:  # noqa: BLE001 - the lights must work without the card
@@ -135,6 +153,8 @@ def async_attach_device(hass: HomeAssistant, device: LEDNetWFDevice) -> Callable
     data: _PaintData | None = hass.data.get(DATA_PAINT)
     if data is None:
         return lambda: None
+    if device.supports_paint and not data.card_registered:
+        hass.async_create_task(_async_register_card_once(hass, data))
     stored = data.pictures.get(device.address)
     if isinstance(stored, dict):
         try:
@@ -145,6 +165,14 @@ def async_attach_device(hass: HomeAssistant, device: LEDNetWFDevice) -> Callable
         except Exception:  # noqa: BLE001 - a bad stored picture must not stop the light loading
             _LOGGER.exception("%s: could not restore the stored paint picture", device.name)
     return device.add_paint_listener(lambda: data.changed(device))
+
+
+@callback
+def async_forget_device(hass: HomeAssistant, address: str) -> None:
+    """Drop the stored picture of a deleted light."""
+    data: _PaintData | None = hass.data.get(DATA_PAINT)
+    if data is not None:
+        data.forget(address)
 
 
 ERR_NOT_READY = "not_ready"
@@ -241,13 +269,21 @@ def ws_paint_subscribe(
     connection.send_result(msg["id"])
     forward(device)
 
-    if device.supports_paint and device.led_count is None:
-        # The card cannot draw the LEDs without the count: ask the light.
+    if device.supports_paint and device.led_count is None and device.address not in data.querying:
+        # The card cannot draw the LEDs without the count: ask the light. One
+        # query per light at a time, under command_lock: the device keeps a
+        # single pending state reply, so overlapping queries time out.
+        data.querying.add(device.address)
+
         async def _query() -> None:
             try:
-                await device.query_state_and_wait(timeout=5.0)
+                async with device.command_lock:
+                    if device.led_count is None:
+                        await device.query_state_and_wait(timeout=5.0)
             except Exception as err:  # noqa: BLE001 - logged, the card shows the wait
                 _LOGGER.debug("%s: state query for the paint card failed: %s", device.name, err)
+            finally:
+                data.querying.discard(device.address)
             if msg["id"] in connection.subscriptions:
                 # The entry may have been reloaded meanwhile
                 forward(_device_for_entity(hass, msg["entity_id"]) or device)

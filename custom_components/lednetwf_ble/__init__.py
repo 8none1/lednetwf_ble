@@ -278,8 +278,9 @@ def _report_legacy_1x_entry(hass: HomeAssistant, entry: ConfigEntry, name: str) 
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Clear the 1.x Repairs notice when its entry is deleted."""
+    """Clear what a deleted entry leaves behind: the 1.x notice, the paint picture."""
     ir.async_delete_issue(hass, DOMAIN, _legacy_issue_id(entry))
+    paint_api.async_forget_device(hass, entry.data[CONF_MAC])
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

@@ -77,7 +77,7 @@
       "fields": {
         "motion": {
           "name": "Movimiento",
-          "description": "Cómo se mueven los LEDs pintados. «Quieto» los deja quietos."
+          "description": "Cómo se mueven los LEDs pintados. «Quieto» los detiene."
         },
         "reverse": {
           "name": "Invertir",
