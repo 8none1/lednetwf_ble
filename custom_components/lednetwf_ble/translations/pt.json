@@ -39,5 +39,106 @@
         }
       }
     }
+  },
+  "services": {
+    "paint_leds": {
+      "name": "Pintar LEDs",
+      "description": "Pinta de uma só cor os LEDs escolhidos de uma luz. Os restantes LEDs mantêm a sua cor. A integração guarda o desenho, para que o cartão de pintura o possa mostrar. Consulte o README para ver exemplos.",
+      "fields": {
+        "leds": {
+          "name": "LEDs",
+          "description": "Números de LED a partir de 1: um número, uma lista ou um texto como \"1-10, 15\". Deixe vazio para todos os LEDs."
+        },
+        "rgb_color": {
+          "name": "Cor RGB",
+          "description": "A cor como [R, G, B], cada valor de 0 a 255. É enviada à luz como tonalidade, saturação e brilho."
+        },
+        "hs_color": {
+          "name": "Tonalidade e saturação",
+          "description": "A cor como [tonalidade 0-360, saturação 0-100]. Use este campo ou Cor RGB."
+        },
+        "brightness": {
+          "name": "Brilho",
+          "description": "Brilho dos LEDs pintados, 0-255. Com 0 ficam desligados."
+        },
+        "erase": {
+          "name": "Apagar",
+          "description": "Desligar os LEDs escolhidos em vez de os pintar."
+        },
+        "replace": {
+          "name": "Substituir",
+          "description": "Desligar todos os LEDs não escolhidos, para que a luz mostre apenas os LEDs desta chamada."
+        }
+      }
+    },
+    "set_paint_motion": {
+      "name": "Definir movimento do desenho",
+      "description": "Faz uma luz animar os LEDs pintados ou mantê-los parados. Os campos omitidos mantêm o seu valor. Consulte o README.",
+      "fields": {
+        "motion": {
+          "name": "Movimento",
+          "description": "Como os LEDs pintados se movem. «Parado» imobiliza-os."
+        },
+        "reverse": {
+          "name": "Inverter",
+          "description": "Faz a água corrente e a acumulação andarem no sentido contrário."
+        },
+        "density": {
+          "name": "Densidade",
+          "description": "Densidade dos movimentos de estrelas, 1-100 (a predefinição da app é 80)."
+        },
+        "speed": {
+          "name": "Velocidade",
+          "description": "Velocidade da animação, 1-100 (a predefinição da app é 100)."
+        }
+      }
+    },
+    "set_paint_pattern": {
+      "name": "Definir padrão do desenho",
+      "description": "Pinta todo o desenho de uma luz a partir de um padrão: uma cor por LED, a partir do LED 1. O botão Copiar padrão do cartão de pintura dá o padrão do desenho atual. Consulte o README.",
+      "fields": {
+        "pattern": {
+          "name": "Padrão",
+          "description": "Códigos de cor HTML como #FF0000, separados por vírgulas ou espaços. off, - ou #000000 desliga um LED. #FF0000*10 repete uma cor 10 vezes. Os LEDs depois do padrão são desligados."
+        }
+      }
+    }
+  },
+  "selector": {
+    "paint_motion": {
+      "options": {
+        "still": "Parado",
+        "flowing_water": "Água corrente",
+        "twinkling_stars_strobe": "Estrelas cintilantes, estroboscópio",
+        "twinkling_stars_flicker": "Estrelas cintilantes, tremeluzir",
+        "twinkling_stars_breathe": "Estrelas cintilantes, respiração",
+        "stars_appear": "Estrelas a aparecer",
+        "stars_fade": "Estrelas a desvanecer",
+        "accumulation": "Acumulação",
+        "stream": "Fluxo",
+        "strobe": "Estroboscópio",
+        "jump": "Salto",
+        "running": "Corrida",
+        "twinkly": "Cintilação"
+      }
+    }
+  },
+  "entity": {
+    "light": {
+      "background": {
+        "name": "Fundo"
+      }
+    },
+    "number": {
+      "effect_speed": {
+        "name": "Velocidade do efeito"
+      }
+    }
+  },
+  "issues": {
+    "legacy_1x_entry": {
+      "title": "{name} foi adicionado com a versão 1.x e tem de ser adicionado de novo",
+      "description": "{name} foi configurado com a versão 1.x do LEDnetWF BLE. A versão 1.x não guardava qual é o produto, e isso não pode ser deduzido das definições antigas, por isso a luz funciona como um dispositivo desconhecido: alguns controlos podem faltar ou não fazer nada.\n\nPara corrigir, vá a **Definições** > **Dispositivos e serviços** > **LEDnetWF BLE**, elimine o dispositivo e adicione a luz de novo quando for detetada. As automações, cenas e painéis que usam os IDs de entidade antigos terão de ser atualizados. Este aviso desaparece quando o dispositivo é eliminado."
+    }
   }
 }

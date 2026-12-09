@@ -8,6 +8,7 @@ from homeassistant.components.light import (
     ATTR_BRIGHTNESS,
     ATTR_COLOR_TEMP_KELVIN,
     ATTR_EFFECT,
+    ATTR_HS_COLOR,
     ATTR_RGB_COLOR,
     ATTR_TRANSITION,
     ATTR_WHITE,
@@ -18,12 +19,14 @@ from homeassistant.components.light import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
-from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.device_registry import CONNECTION_BLUETOOTH, DeviceInfo
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_platform
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 import voluptuous as vol
 
+from . import paint, pattern
 from .const import DOMAIN, IOTBT_E0_SMEAR_MAX_ZONES, IOTBT_E0_ZONE_EFFECTS
 from .device import LEDNetWFDevice
 
@@ -80,8 +83,149 @@ async def async_setup_entry(
         _async_set_zones,
     )
 
+    # lednetwf_ble.paint_leds: one colour on chosen LEDs of a segment lamp
+    # (E1 0D, the vendor app's Smear page). The paint card uses the
+    # websocket commands in paint_api.py instead. Documented in README.md.
+    platform.async_register_entity_service(
+        SERVICE_PAINT_LEDS, PAINT_LEDS_FIELDS, _async_paint_leds
+    )
+    # lednetwf_ble.set_paint_motion: how the lamp animates the painted picture
+    platform.async_register_entity_service(
+        SERVICE_SET_PAINT_MOTION, SET_PAINT_MOTION_FIELDS, _async_set_paint_motion
+    )
+    # lednetwf_ble.set_paint_pattern: a whole picture from a pattern string
+    # (pattern.py), such as one copied from the paint card
+    platform.async_register_entity_service(
+        SERVICE_SET_PAINT_PATTERN, SET_PAINT_PATTERN_FIELDS, _async_set_paint_pattern
+    )
+
 
 SERVICE_SET_ZONES = "set_zones"
+SERVICE_PAINT_LEDS = "paint_leds"
+SERVICE_SET_PAINT_MOTION = "set_paint_motion"
+SERVICE_SET_PAINT_PATTERN = "set_paint_pattern"
+
+PAINT_LEDS_FIELDS = {
+    # Checked against the LED count in the handler (paint.parse_leds).
+    vol.Optional("leds"): vol.Any(int, str, list),
+    vol.Exclusive(ATTR_RGB_COLOR, "colour"): vol.All(
+        cv.ensure_list, vol.Length(min=3, max=3), [cv.byte], vol.Coerce(tuple)
+    ),
+    vol.Exclusive(ATTR_HS_COLOR, "colour"): vol.All(
+        cv.ensure_list,
+        vol.ExactSequence((
+            vol.All(vol.Coerce(float), vol.Range(min=0, max=360)),
+            vol.All(vol.Coerce(float), vol.Range(min=0, max=100)),
+        )),
+        vol.Coerce(tuple),
+    ),
+    vol.Optional(ATTR_BRIGHTNESS, default=255): vol.All(
+        vol.Coerce(int), vol.Range(min=0, max=255)
+    ),
+    vol.Optional("erase", default=False): cv.boolean,
+    vol.Optional("replace", default=False): cv.boolean,
+}
+
+SET_PAINT_MOTION_FIELDS = {
+    vol.Optional("motion"): vol.In(paint.ALL_MOTION_NAMES),
+    vol.Optional("reverse"): cv.boolean,
+    vol.Optional("density"): vol.All(vol.Coerce(int), vol.Range(min=1, max=100)),
+    vol.Optional("speed"): vol.All(vol.Coerce(int), vol.Range(min=1, max=100)),
+}
+
+SET_PAINT_PATTERN_FIELDS = {
+    # Checked against the LED count in the handler (pattern.parse_pattern).
+    # An empty pattern turns every LED off.
+    vol.Required("pattern"): vol.Any(
+        None, vol.All(cv.string, vol.Length(max=pattern.MAX_PATTERN_LENGTH))
+    ),
+}
+
+
+def _paint_device(entity: LightEntity, service: str) -> LEDNetWFDevice:
+    """The device behind a paint service target, or ServiceValidationError."""
+    device = getattr(entity, "_device", None)
+    if not isinstance(entity, LEDNetWFLight) or device is None or not device.supports_paint:
+        raise ServiceValidationError(
+            f"{entity.entity_id} does not support painting LEDs: {service} only "
+            "works on IOTBT segment lamps"
+        )
+    return device
+
+
+async def _async_need_led_count(entity: LightEntity, device: LEDNetWFDevice) -> int:
+    """The LED count, asking the light if it is not known. Call under command_lock."""
+    led_count = await device.async_ensure_paint_led_count()
+    if not led_count:
+        raise HomeAssistantError(
+            f"The LED count of {entity.entity_id} is not known yet; try again "
+            "when the light is connected"
+        )
+    return led_count
+
+
+async def _async_paint_leds(entity: LightEntity, call: ServiceCall) -> None:
+    """Handle lednetwf_ble.paint_leds for one targeted light."""
+    device = _paint_device(entity, SERVICE_PAINT_LEDS)
+    data = call.data
+    if data["erase"]:
+        colour = None
+    elif ATTR_RGB_COLOR in data:
+        colour = paint.colour_from_rgb(data[ATTR_RGB_COLOR], data[ATTR_BRIGHTNESS])
+    elif ATTR_HS_COLOR in data:
+        colour = paint.colour_from_hs(data[ATTR_HS_COLOR], data[ATTR_BRIGHTNESS])
+    else:
+        raise ServiceValidationError("paint_leds needs rgb_color or hs_color, or erase: true")
+    async with device.command_lock:
+        led_count = await _async_need_led_count(entity, device)
+        try:
+            leds = paint.parse_leds(data.get("leds"), led_count)
+        except ValueError as err:
+            raise ServiceValidationError(f"leds: {err}") from err
+        ok = await device.paint_leds(
+            {led: colour for led in leds}, replace=data["replace"]
+        )
+    if not ok:
+        raise HomeAssistantError(f"Painting LEDs on {entity.entity_id} failed")
+    entity.async_write_ha_state()
+
+
+async def _async_set_paint_motion(entity: LightEntity, call: ServiceCall) -> None:
+    """Handle lednetwf_ble.set_paint_motion for one targeted light."""
+    device = _paint_device(entity, SERVICE_SET_PAINT_MOTION)
+    data = call.data
+    try:
+        motion = device.updated_paint_motion({
+            "name": data.get("motion"),
+            "reverse": data.get("reverse"),
+            "density": data.get("density"),
+            "speed": data.get("speed"),
+        })
+    except ValueError as err:
+        # For example a motion this kind of light does not have
+        raise ServiceValidationError(f"{entity.entity_id}: {err}") from err
+    async with device.command_lock:
+        await _async_need_led_count(entity, device)
+        ok = await device.paint_leds({}, motion=motion)
+    if not ok:
+        raise HomeAssistantError(f"Setting the paint motion on {entity.entity_id} failed")
+    entity.async_write_ha_state()
+
+
+async def _async_set_paint_pattern(entity: LightEntity, call: ServiceCall) -> None:
+    """Handle lednetwf_ble.set_paint_pattern for one targeted light."""
+    device = _paint_device(entity, SERVICE_SET_PAINT_PATTERN)
+    text = call.data.get("pattern") or ""
+    async with device.command_lock:
+        led_count = await _async_need_led_count(entity, device)
+        try:
+            changes = pattern.parse_pattern(text, led_count)
+        except ValueError as err:
+            raise ServiceValidationError(f"pattern: {err}") from err
+        ok = await device.paint_leds(changes, replace=True)
+    if not ok:
+        raise HomeAssistantError(f"Painting the pattern on {entity.entity_id} failed")
+    entity.async_write_ha_state()
 
 
 async def _async_set_zones(entity: LightEntity, call: ServiceCall) -> None:
@@ -149,32 +293,76 @@ class LEDNetWFLight(LightEntity):
             self._attr_min_color_temp_kelvin = device.min_color_temp_kelvin
             self._attr_max_color_temp_kelvin = device.max_color_temp_kelvin
 
-        # Register callback for state updates
-        device.register_callback(self._handle_state_update)
+    @property
+    def should_poll(self) -> bool:
+        """Poll only while the light's state is unknown.
 
-    async def async_will_remove_from_hass(self) -> None:
-        """Handle entity removal."""
-        self._device.unregister_callback(self._handle_state_update)
+        State and availability are pushed by the device callbacks. Until the
+        first state is known, the 30 s poll backstops a presence change that
+        Home Assistant did not dispatch (LEDNetWFDevice.update_availability).
+        """
+        return self._device.is_on is None
+
+    async def async_added_to_hass(self) -> None:
+        """Listen for device state once HA has added the entity.
+
+        Registering here, not in __init__, matters for disabled entities: HA
+        builds them but never adds them, so a callback registered at
+        construction was never removed and wrote state with hass unset.
+        """
+        self._device.register_callback(self._handle_state_update)
+        self.async_on_remove(
+            lambda: self._device.unregister_callback(self._handle_state_update)
+        )
 
     @callback
     def _handle_state_update(self) -> None:
         """Handle state updates from the device."""
+        self._update_device_registry()
         self.async_write_ha_state()
+
+    def _registry_model(self) -> tuple[str, str | None]:
+        """Return the model and firmware strings for the device registry."""
+        # Model string: capability name from product ID mapping
+        model_str = self._device.capabilities.get("name", "Unknown")
+        # Software version: app-style firmware string
+        # Format: "{product_id:02X}.{firmware_ver:04d}.{ble_version:02d},V{led_version}"
+        # Example: "62.0008.05,V3" matching the LEDnetWF Android app display
+        return model_str, self._device.app_firmware_version
+
+    @callback
+    def _update_device_registry(self) -> None:
+        """Push a model or firmware learnt after setup to the device registry.
+
+        HA reads device_info only when the entity is added. The product ID
+        and firmware often arrive later, from an advert or the first state
+        reply, and the device page then kept "Unknown" and no firmware until
+        the next restart.
+        """
+        if self.registry_entry is None or self.registry_entry.device_id is None:
+            return
+        model, sw_version = self._registry_model()
+        if (model, sw_version) == getattr(self, "_registry_pushed", None):
+            return
+        self._registry_pushed = (model, sw_version)
+        # Never blank a firmware the registry already holds
+        updates: dict[str, str] = {"model": model}
+        if sw_version is not None:
+            updates["sw_version"] = sw_version
+        dr.async_get(self.hass).async_update_device(
+            self.registry_entry.device_id, **updates
+        )
 
     @property
     def device_info(self) -> DeviceInfo:
         """Return device info."""
-        # Model string: capability name from product ID mapping
-        cap_name = self._device.capabilities.get("name", "Unknown")
-        model_str = cap_name
-
-        # Software version: app-style firmware string
-        # Format: "{product_id:02X}.{firmware_ver:04d}.{ble_version:02d},V{led_version}"
-        # Example: "62.0008.05,V3" matching the LEDnetWF Android app display
-        sw_version = self._device.app_firmware_version
+        model_str, sw_version = self._registry_model()
 
         return DeviceInfo(
             identifiers={(DOMAIN, self._device.address)},
+            # Lets HA's Bluetooth map and other Bluetooth integrations find
+            # this device by its address (issue #168)
+            connections={(CONNECTION_BLUETOOTH, self._device.address)},
             name=self._device.name,
             manufacturer="LEDnetWF",
             model=model_str,
@@ -421,7 +609,7 @@ class LEDNetWFBackgroundLight(LightEntity):
     """
 
     _attr_has_entity_name = True
-    _attr_name = "Background"
+    _attr_translation_key = "background"
     _attr_icon = "mdi:layers-triple"
 
     def __init__(self, device: LEDNetWFDevice, entry: ConfigEntry) -> None:
@@ -442,12 +630,27 @@ class LEDNetWFBackgroundLight(LightEntity):
         # Track independent on/off state (brightness 0 = off)
         self._is_on = True
 
-        # Register callback for state updates
-        device.register_callback(self._handle_state_update)
+    @property
+    def should_poll(self) -> bool:
+        """Poll only while the light's state is unknown.
 
-    async def async_will_remove_from_hass(self) -> None:
-        """Handle entity removal."""
-        self._device.unregister_callback(self._handle_state_update)
+        State and availability are pushed by the device callbacks. Until the
+        first state is known, the 30 s poll backstops a presence change that
+        Home Assistant did not dispatch (LEDNetWFDevice.update_availability).
+        """
+        return self._device.is_on is None
+
+    async def async_added_to_hass(self) -> None:
+        """Listen for device state once HA has added the entity.
+
+        Registering here, not in __init__, matters for disabled entities: HA
+        builds them but never adds them, so a callback registered at
+        construction was never removed and wrote state with hass unset.
+        """
+        self._device.register_callback(self._handle_state_update)
+        self.async_on_remove(
+            lambda: self._device.unregister_callback(self._handle_state_update)
+        )
 
     @callback
     def _handle_state_update(self) -> None:
@@ -459,6 +662,7 @@ class LEDNetWFBackgroundLight(LightEntity):
         """Return device info - links to same device as main light."""
         return DeviceInfo(
             identifiers={(DOMAIN, self._device.address)},
+            connections={(CONNECTION_BLUETOOTH, self._device.address)},
             # Don't set name here - it will link to existing device with same identifiers
         )
 
@@ -468,8 +672,9 @@ class LEDNetWFBackgroundLight(LightEntity):
 
         Background light is only available when running a static effect (2-10).
         Not available for: color mode, solid color, dynamic effects, or sound reactive.
+        Never available while the light itself is not (issue #176).
         """
-        if self._device.is_on is None:
+        if not self._device.available or self._device.is_on is None:
             return False
 
         # Must be running a static effect

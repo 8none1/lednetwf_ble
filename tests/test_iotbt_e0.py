@@ -329,7 +329,7 @@ def test_product_224_hides_the_four_fx_the_app_drops():
 
 
 def test_products_without_a_rule_hide_nothing():
-    from lednetwf_ble.const import IOTBT_E0_MUSIC_V2_EFFECTS
+    from lednetwf_ble.const import IOTBT_E0_MULTICOLOUR_EFFECTS, IOTBT_E0_MUSIC_V2_EFFECTS
 
     for pid in (132, 134, 197, None):
         # All 82 scenes of the default table; 83-118 are voiceControlPage only.
@@ -342,8 +342,12 @@ def test_products_without_a_rule_hide_nothing():
         # Product 134 also hides Spectrum (EC 03 mode 9), which lights nothing
         # on that string (issue #155).
         music = frozenset({0x900}) if pid == 134 else frozenset()
+        # EC 07 multi-colour presets only on 134 and 197.
+        multicolour = (
+            frozenset() if pid in (134, 197) else frozenset(IOTBT_E0_MULTICOLOUR_EFFECTS)
+        )
         assert protocol.iotbt_e0_hidden_scenes(pid) == (
-            expected | frozenset(IOTBT_E0_MUSIC_V2_EFFECTS) | music
+            expected | frozenset(IOTBT_E0_MUSIC_V2_EFFECTS) | music | multicolour
         )
 
 
@@ -450,7 +454,8 @@ def test_e0_family_lists_ec03_music_and_no_e1_05_music():
 
     for d in (make_device(),):
         effects = d.effect_list
-        assert effects[-9:] == list(IOTBT_E0_MUSIC_EFFECTS.values())
+        # Product 197: the EC 03 music modes, then the 5 EC 07 multi-colour presets
+        assert effects[-14:-5] == list(IOTBT_E0_MUSIC_EFFECTS.values())
         assert not set(IOTBT_MUSIC_EFFECTS.values()) & set(effects)
         assert "Sound Reactive" not in effects
         assert len(effects) == len(set(effects))

@@ -60,7 +60,27 @@ Take the byte from a capture of the device in question. If a device ignores a wr
 
 ### Longer frames
 
-The app's header has a two-byte length when the device BLE version is 8 or above (9-byte v1 header `01 SS 80 00 LH LL (L+1)H (L+1)L CC`, **[java]** `ZGHBWriteUtils.java:26-34` in both apps), and the app splits a payload longer than packetSize - 8 across several writes, where packetSize = min(MTU - 4, 255), or 512 at BLE version 8 and above. The integration always sends the 8-byte version-0 header in one write. This has not caused a known fault. The longest commands are `EC 13` with 30 entries (224 payload bytes, 232 with the header), `E1 03` with 20 entries (87 bytes) and `E1 21` with 8 colours (56 bytes). They depend on the link MTU being large enough.
+The app's header has a two-byte length when the device BLE version is 8 or above (9-byte v1 header `01 SS 80 00 LH LL (L+1)H (L+1)L CC`, **[java]** `ZGHBWriteUtils.java:26-34` in both apps), and the app splits a payload longer than packetSize - 8 across several writes (see "Segmented frames"). The integration's normal path sends the 8-byte version-0 header in one write. This has not caused a known fault. The longest commands are `EC 13` with 30 entries (224 payload bytes, 232 with the header), `E1 03` with 20 entries (87 bytes) and `E1 21` with 8 colours (56 bytes). They depend on the link MTU being large enough.
+
+### Segmented frames
+
+Both apps split long payloads in the same Java encoder, `LowerTransportLayerEncoder.generator` (v0) and `generatorV1` (v1), **[java]** ZENGGE `com/zengge/hagallbjarkan/protocol/zgble/LowerTransportLayerEncoder.java:36-79` (v1 `:81-124`, header writers `:126-164`), Dazzle Bright the same file `:35-78`. The Dazzle Bright Dart stack used for its BLE-WiFi devices has the same layout **[asm]** `zg_ble_protocol/src/transport_protocol.dart` `createGattSendPackages`, `createPackageHeader`, `createSubPackageHeader`.
+
+packetSize is the largest write, header included: `min(MTU field, 255)`, or 512 with the v1 header **[java]** `ZGHBWriteUtils.java:23-25`. The MTU field is the negotiated ATT MTU - 4 (`HBConnectionImpl.java:379` ZENGGE, `:470` Dazzle), and is the requested MTU (186, or 512 at BLE version 8 and above) until the exchange completes. A payload of at most packetSize - 8 goes out as the single packet above. A longer one (v0):
+
+| Packet | Bytes |
+|--------|-------|
+| first | `40 SS 00 00 TH TL (P-7) CC` + payload[0 : P-8] (exactly P bytes) |
+| middle | `40 SS IH IL LL` + up to P-5 payload bytes |
+| last | `40 SS (IH OR 0x80) IL LL` + the rest |
+
+P is packetSize, SS the sequence number (the same in every packet of the frame, one number per frame), TH TL the whole payload length, IH IL the segment index (1, 2, ...; 0x8000 is OR'd into the last one), LL the payload bytes in that packet. `0x40` is the control byte with only the segmented bit set; protect and ack are clear on normal writes (`ZGHBWriteUtils.write`). v1 uses `41`, a 9-byte first header `41 SS 00 00 TH TL (P-8)H (P-8)L CC` and a 6-byte continuation header `41 SS IH IL LH LL`.
+
+The app writes the packets in order and waits for each write to complete before the next, with no added gap; the write type is the command's `waitGattResponse` (default write without response) **[java]** `ZGHBWriteUtils.java:31-42`, `FlutterBleControl.java:250`.
+
+Differences: the Dart stack (Dazzle Bright BLE-WiFi devices) uses packetSize = ATT MTU - 6 with no 255/512 cap and 23 when the MTU is unknown, and always cmdId `0x0A` (**[asm]** `briturn_core/framework/protocol/ble_stack.dart` `createSendPackages`, `ble_wifi_mixin.dart` `sendData`). The older `com/example/blelibrary` encoder in ZENGGE (`y3/f.java:288`) uses MTU - 4 with an initial 256 and has no v1 header.
+
+**Integration:** `protocol.segment_command` builds these packets (v0 and v1), `protocol.segment_size_for_mtu` picks packetSize as the Java apps do, assuming the app's request of 186 (packetSize 182) when bleak reports no MTU or the default 23. `LEDNetWFDevice._send_command_segmented` is the opt-in send path, always with the v0 header. No capture of a segmented write has been taken yet.
 
 ### Header Byte Structure
 

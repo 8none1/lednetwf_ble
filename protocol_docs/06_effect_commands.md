@@ -1,6 +1,6 @@
 # Effect Commands by Device Type
 
-**Updated**: 2 December 2026
+**Updated**: 9 December 2026 (`59` paint frames, Formats A and B)
 
 Effect commands differ by device type. The first two sections below describe what the integration sends today and are the authority. The per-format sections further down date from December 2025: their byte layouts and Python examples are still useful, and where a statement there disagrees with the tables here, the tables here are right.
 
@@ -259,6 +259,29 @@ public class FillLight0x1D extends BaseDeviceInfo {
 }
 ```
 
+### Paint: `59` whole picture (FillLight 0x1D)
+
+The ZENGGE Flutter app's "Smear" tab (`FillLightControlTabs`, `ble_control_module/module_config.dart:249-262`) paints the ring LED by LED. Every change sends the whole picture in one frame; there is no preview / commit split. **[asm]** `SmearFillLightCommand.getCommandData`, `flutter_control_pages/command/comman_for_fill_light.dart:2663-3312`:
+
+```
+59 {R G B} x N <mode> <speed> <brightness> <clockwise> <cks>
+```
+
+| Field | Value |
+|---|---|
+| `R G B` | Plain 8-bit colour per LED, LED 1 first (`Color.red/green/blue`, :2700-2950). No mask, no index. |
+| `mode` | 1 Static, 2 Stream, 3 Strobe, 4 Jump **[asm]** (`pages/fill_light/smear/state.dart` initState, ValueModel `field_13`, which the mode widget passes to `onChangeModeValue`, `view/lighting_effects.dart:1747-1831`). The list has Stream twice, value 2 both times: one sets clockwise, the other anticlockwise (ValueModel `field_1b` goes to `onChangeClockwise`). |
+| `speed` | `BaseTools.countValueFromRangeMin(0, 100, 1, 100, ui)` (:3018) = `1 + 99 * ui / 100`, clamped to 1-100 (`flutter_zengge_utils/src/base_tools.dart:224-340`). Not inverted. App default 50. |
+| `brightness` | `graffitiBrightness`, app default 50 **[asm]**. The integration sends 100 and puts the brightness in the RGB values. |
+| `clockwise` | 1 clockwise, 0 anticlockwise (`tst #0x10; cset ne`, :3149). |
+| `cks` | Sum of all previous bytes & 0xFF (:3186-3240). |
+
+Sent with cmdId `0x0B`. N is the ring's LED count from the `62` / `63` LED settings (app default 48). 1 + 3N + 5 bytes, 150 for 48 LEDs, so long rings need the segmented transport ([04](04_connection_transport.md)). The app rotates its canvas list by N/2 - 1 before sending (`pages/fill_light/smear/effect.dart:1700-1745`); the integration does not: its LED 1 is the light's LED 1.
+
+**[device]** Maintainer's FillLight, 9 December 2026: `59` + 60 x RGB + `01 32 64 01` + cks, wrapped with cmdId `0x0B`, painted LEDs 1 to N in order. A frame with 40 colours for a 48-LED ring painted those 40 and left the other 8 unchanged.
+
+Integration: `protocol.build_filllight_paint_command`, `paint.FILLLIGHT_59` (motions `still`, `stream`, `strobe`, `jump`; reverse is anticlockwise and applies to `stream` only), sent through `device._send_command_segmented`.
+
 ---
 
 ## Format B: Symphony Devices (Product IDs 0xA1-0xAD)
@@ -473,6 +496,32 @@ int speed = Math.round(g2.d.f(100.0f, 0.0f, 31.0f, 1.0f, seekBarValue));
 - Effect 1: "Circulate all modes"
 - Effect 2: "7 colors change gradually"
 - ...300 total build effects
+
+### Paint: `59` static colourful (0xA3, 0xA4, 0xA7, 0xA9)
+
+The ZENGGE / LEDnetWF Java app's "static colourful" tab (`n7`) paints the strip with one frame that carries every LED's colour. **[java]** `COMM/Protocol/e.java:15-55`:
+
+```
+59 <L_hi L_lo> {R G B} x N <N_hi N_lo> <mode> <speed> <direction> <cks>
+```
+
+| Field | Value |
+|---|---|
+| `L` | 3N + 9, the whole frame including `59` and the checksum, big-endian. |
+| `R G B` | Plain 8-bit colour per LED, LED 1 first. No mask, no brightness byte. |
+| `N` | LED count, big-endian. |
+| `mode` | `StaticColorfulMode.commandType`: 1 Static, 2 Running, 3 Strobe, 4 Jump, 5 Breathe, 6 Twinkly (`Model/colorful/StaticColorfulMode.java`). The mode picker never offers Breathe and offers Twinkly only on 0xA9 (`ActivityStaticColorfulSetting.k1`). |
+| `speed` | 1-100, default 100 (seek bar clamped to at least 1). |
+| `direction` | 0 or 1, default 1. The app has no control for it, only presets (`StaticColorful.java:76-136`). The integration sends 0 for reverse **[inferred]**. |
+| `cks` | Low byte of the sum of the 3N + 8 bytes before it. |
+
+Sent with cmdId `0x0B`. N is the device's LED count, 0x81 state bytes 11-12, which the app writes as points x segments (`NewSymphonyActivity.java:361`); 0xA7 always gets N = 150 (`e.java:21`). A frame over one write needs the segmented transport ([04](04_connection_transport.md)): at the app's MTU, more than 78 LEDs.
+
+Which products: the `n7` tab is on `Ctrl_Mini_RGB_Symphony_new_0xA3` (`Device/Type/Ctrl_Mini_RGB_Symphony_new_0xA3.java:56-67`) and its subclasses 0xA4, 0xA7 and 0xA9, all with the same builder. 0xA2 has no such tab. Dazzle Bright has no paint page for these products.
+
+**[device]** Maintainer's 0xA3, 9 December 2026: N = 90, a 279-byte frame sent through `device._send_command_segmented`, painted correctly. 0xA4, 0xA7 and 0xA9 are not tested.
+
+Integration: `protocol.build_symphony_static_colourful_command`, `paint.SYMPHONY_59` (motions `still`, `running`, `strobe`, `jump`, plus `twinkly` on 0xA9; reverse applies to `running` only), N = `device.paint_led_count`.
 
 ---
 

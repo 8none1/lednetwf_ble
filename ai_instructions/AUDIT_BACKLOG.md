@@ -28,11 +28,13 @@ Known leftovers from the 3.0.1 reviews:
 
 | ID | What | Why deferred |
 |---|---|---|
-| M16 `state_parsing-simple-white-readback` | SIMPLE RGBW/RGBCW white mode read from byte 4, which is colour order + wiring | Changes what HA shows on every RGBW/RGBCW lamp; get one RGBCW capture first |
+| M16 `state_parsing-simple-white-readback` | SIMPLE RGBW/RGBCW white mode read from byte 4, which is colour order + wiring | **Done** for RGBCW bulbs 0x35, 0x0E, 0x1E, 0x29, 0x3B after the issue #106 capture (6 December 2026, `RGBCW_BULB_STATE_PRODUCT_IDS`). The RGBW products (4, 32, 37, 38, 68, 84) and controllers 0x06/0x07 are unchanged. |
 | M17 `state_parsing-cct-products` | CCT-only products never read back colour temperature; brightness from wrong bytes | Same: capture first |
 | `adverts_routing-15` | Format B advert white read as percentages instead of WW/CW levels | V1 products only, after one capture |
 | M18 `state_parsing-a1-u16-mode` | 0xA1 mode is 16 bits (bytes 3-4) | 3.0.1 logs the raw bytes; decide from a user log |
 | M3 full fix | 0xA1 LED settings: 13-byte `62` write with IC timing table, 12-byte reply | 3.0.1 only hides the settings on 161 |
+| Segment colour read-back | Apply `EA 81` colour on the segment family with the E0 01 rule (drop the frame within 2 s of our own command) | The rule is new on E0 01; see how it behaves there first. Doc 08 |
+| Advert colour on IOTBT lights (#166) | Decode colour, mode, scene and speed from IOTBT adverts; today only power is read | In PR (not merged), branch `feat/166-advert-state`: the apps' rules (no advert state while connected, skip an advert equal to the last one) plus 60 s after a disconnect and 5 s after a command; V2 state through the `EA 81` parser. Still needs a capture showing whether adverts lag. Tracked in issue #166 |
 
 ## Missing features (decisions, 5 December 2026)
 
@@ -42,7 +44,7 @@ Known leftovers from the 3.0.1 reviews:
 | 3 | Standalone brightness `3B 01` for ~40 products | Yes, beta only; keep the #99 rule |
 | 4 | Per-segment colours on the segment family via `set_zones` + E1 03 | Yes, beta |
 | 5 | Colour temperature on 62, segment lamps with a white tab, 0xA3/A4/A6, RGBW curtains | Yes, after a capture |
-| 7 | Fuller state read-back (E0 family EA 81 speed/HSV/CCT, mic state) | Yes, beta |
+| 7 | Fuller state read-back (E0 family EA 81 speed/HSV/CCT, mic state) | E0 01 part done 6 December 2026 for 197, 253, 100 (colour, scene speed, scene/preset running; stale-reply rule in doc 08). CCT, mic state and the other products still open |
 | 10 | Candle on more products via `E0 03` | No for now: Candle Mode already exists on 0x08/0x3C/0x54/0x5B; E0 03 needs a capture |
 | 2 | Power-on behaviour (E0 0B / E0 0C) | Not now: low value |
 | 6 | Device-side sleep timer | No |
@@ -53,6 +55,8 @@ Known leftovers from the 3.0.1 reviews:
 
 | ID | What |
 |---|---|
+| `EC 01` on 253 / 514 | Static multi-colour (`buildP3StaticColorfulCmd`), the app's colourful tab. Not implemented |
+| `EC 07` on 203 / 231 / 232 / 2456 | Dazzle's database gives these `p3_random_colorful`; ZENGGE sends `EC 07` on 134 and 197 only, which is all the integration offers |
 | M5 | LEDnetWF-named 170-173, 83, 86 get legacy Symphony commands; both apps use E1/E0 (or E2) |
 | M7 `classic_effects-02` | E0 02 IDs 37-56 on classic SIMPLE v3; app uses 1-36 RGB, 37-44 CCT |
 | M8 `classic_effects-06` | 0x54 gets Candle Mode and 0x38 effects its DB row does not declare |
@@ -64,22 +68,62 @@ Known leftovers from the 3.0.1 reviews:
 | `classic_effects-04` | 0x56/0x80 effect IDs <= 10 read back as Static Effect N |
 | `classic_effects-07` | Candle always `39`; Dazzle sends only `E0 03` for candle_data_v2 products |
 | `iotbt_e0-colour-voicecontrolpage` | 87/195 get C1 with a 200 ms fade; app sends A1 with no fade |
+| #160 IC type 52 | IOTBT279 (0xAA, ble 7, led 12, fw 89) reports `EA 81` byte 16 = 52 (confirmed by the reporter on 3.0.1). No IC table we hold names 52, and 0xAA falls back to the `LedType` names. Find which table the app uses for this value before adding a name or offering IC type writes on 0xAA |
 
 ## Won't fix (decided)
 
 | ID | Why |
 |---|---|
 | `classic_effects-05` | SYMPHONY fallback names for unknown products: not worth it |
-| `adverts_routing-07` | firmware_ver high bits: diagnostic only |
 | `template-noncontig`, `template-setonline`, `template-opcode-ignored` | Latent; no current template needs them. Fix only if a template-built write fails |
 | `transport-no-fragment`, `iotbt_e0-no-fragmentation` | No failures seen; the stack's MTU covers the longest write (232 B). 3.0.1 logs oversize writes |
 | `transport-v1-write`, M25 | v1 header / segmented notifications: only if a ble_version >= 8 device misbehaves |
 | `seq-no-reset`, `json-code-nonzero`, `classic_effects-12`, `classic_effects-20`, `state_parsing-settled-1-masked` | No user impact |
 
+## Home Assistant integration audit (7 December 2026, after #168)
+
+Issue #168 found that the device info carried no Bluetooth connection, so the lights showed as unknown devices on
+HA's Bluetooth map. A follow-up audit compared the integration with HA's Bluetooth integrations (led_ble,
+yalexs_ble) and the quality scale rules. Fixed in PR #169 (#168) and PR #170:
+
+- Setup retries (`ConfigEntryNotReady`) for a product-0x00 light with no stored advert.
+- Entity callbacks registered in `async_added_to_hass` (disabled entities wrote state with `hass` unset).
+- Advert callback: `connectable=False` and an explicit `ACTIVE` mode (`BluetoothChange.ADVERTISEMENT` had been
+  passed as the scanning mode).
+- Link closed on `EVENT_HOMEASSISTANT_STOP`.
+- Model and firmware learnt after setup pushed to the device registry.
+- Diagnostics download.
+- Polling only while the state is unknown.
+- Entity names from translation keys (de, es, fr, pt).
+- Firmware number from manufacturer data, plus the v6 high bits in both forms (was `adverts_routing-07`).
+- Repairs notice for an entry made by 1.x (`model` in the data, no product ID key), cleared when the entry is
+  deleted.
+
+Decided against (Will, 7 December 2026):
+
+| Finding | Why |
+|---|---|
+| Lights never go unavailable once seen | Intended. A light that is briefly out of range must stay controllable. |
+| Failed commands return success to HA | Intended. Bluetooth is unreliable; an error on every missed write would be noise. |
+| Background light "unavailable" when no static effect runs | Intended. Staying available and rejecting `turn_on` trades one oddity for another. |
+| Migrating 1.x entries | Not possible. 1.x `model` is the first manufacturer-data byte, not a product ID, so the old data does not say what the light is. A Repairs notice tells the user to delete and re-add instead (3.0.2). |
+
+Not done, not yet discussed:
+
+- Translations: de, es, fr and pt each lack about 26 newer keys (HA falls back to
+  English), and `chef.json` is not a language HA loads.
+
+Released: #169 and #170 in 3.0.2-beta3; #171 (1.x Repairs notice) and #167 (advert freshness rules, #166) in
+3.0.2-beta4 (7 December 2026). The #166 remote test (state change by remote while HA is not connected) is still
+open.
+
+Why these went unnoticed: the tests stub Home Assistant and cover only protocol and state logic, and CI runs only
+hassfest and HACS validation. Nothing loads an entry or checks the registries.
+
 ## Other low risks, no action unless a report points here
 
 `power_brightness-bright-not-version-checked`, `colour_white_cct-9`, `colour_white_cct-14`, `inline_colour31_template_vs_builder`,
-`classic_effects-08`, `music-04`, `music-05`, `music-07`, `music-15`, `led_settings-a1-query-conflict`, `led_settings-limits`,
+`classic_effects-08`, `music-04`, `music-05`, `music-15` (`music-07` is in the #166 PR), `led_settings-a1-query-conflict`, `led_settings-limits`,
 `iotbt_telink_v3-v3-fw-gate`, `iotbt_e0-zones-voicecontrolpage`, `iotbt_e0-smear-byte2`, `iotbt_e0-cmd-family`,
 `state_parsing-no-checksum`, `state_parsing-dimmer-mode-test`, `state_parsing-unknown-product-default`, M24 `adverts_routing-02`,
 `adverts_routing-05`, `adverts_routing-06`, `adverts_routing-09`, `adverts_routing-10`.

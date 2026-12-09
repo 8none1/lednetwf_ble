@@ -98,7 +98,9 @@ def test_query_reply_is_never_held(clock):
 # beta29-31 ignored any advert repeating a state seen earlier in the HA run, to
 # hide stale 0xA3 adverts. That also dropped every real remote/app change back to
 # an earlier state, on every device (audit, 1 Dec 2026), so it was removed. Adverts
-# apply as in v2.0.0.
+# apply as in v2.0.0, except that an advert whose manufacturer data equals the
+# last advert applied is skipped (the apps' last-value check, issue #166). So
+# each fake advert below carries bytes that stand for its state, as real ones do.
 
 def _advert(monkeypatch, power: bool, rgb: tuple[int, int, int]) -> None:
     monkeypatch.setattr(
@@ -130,13 +132,13 @@ def test_remote_returning_to_earlier_state_applies(clock, monkeypatch):
     # Remote: on red. HA: off. Remote: on red again. The second "on red" must apply.
     d = make_symphony()
     _advert(monkeypatch, power=True, rgb=(255, 0, 0))
-    assert d.update_from_advertisement({0x5A02: b"x"}) is True
+    assert d.update_from_advertisement({0x5A02: b"on red"}) is True
     _advert(monkeypatch, power=False, rgb=(255, 0, 0))
-    assert d.update_from_advertisement({0x5A02: b"x"}) is True
+    assert d.update_from_advertisement({0x5A02: b"off red"}) is True
     _session(d, _off_frame())  # HA turns it off over the connection
     assert d.is_on is False
     _advert(monkeypatch, power=True, rgb=(255, 0, 0))
-    assert d.update_from_advertisement({0x5A02: b"x"}) is True
+    assert d.update_from_advertisement({0x5A02: b"on red"}) is True
     assert d.is_on is True
 
 
@@ -150,6 +152,6 @@ def test_power_only_adverts_track_every_toggle(clock, monkeypatch):
             device_mod.protocol, "parse_manufacturer_data",
             lambda *a, p=power, **k: {"power_state": p},
         )
-        d.update_from_advertisement({0x5A02: b"x"})
+        d.update_from_advertisement({0x5A02: b"on" if power else b"off"})
         seen.append(d.is_on)
     assert seen == [False, True, False, True, False]

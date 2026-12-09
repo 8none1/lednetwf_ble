@@ -4,6 +4,77 @@ This document tracks significant findings and corrections made during the revers
 
 ## Documentation Errors Found and Fixed
 
+### Segment paint: `E1 0D`
+
+**Date**: 8 December 2026 (branch `feat/segment-paint`)
+
+The paint page of Magic Home Pro 1.6.5 sends `E1 0D 00 01 50 64 00 <hs_hi> <hs_lo> <V> 64 <mask>` on an IOTBTB6D
+lamp (product 170, 200 LEDs): one colour per frame, one mask bit per LED (LED 1 = MSB of the first byte),
+transport `0x0A` **[capture]**. `V = 0` turns the masked LEDs off **[device]**. The state frame then reads mode `66`.
+The integration adds `lednetwf_ble.paint_leds` and a dashboard card, and keeps the picture in Home Assistant
+storage. Hue packing for odd hues and low saturation is **[inferred]** from `E1 03`. Doc 19, doc 08.
+
+Header bytes 2-5 are the app's motion settings for the whole picture **[capture]**, from three HCI logs taken while
+the app's "Efekt dynamiczny" sheet was changed: byte 2 motion (`00` still, `01` flowing water, `03`-`05` twinkling
+stars flicker/breathe/strobe, `06`/`07` blinking stars, `08` accumulation), byte 3 direction (`02` reverses flowing
+water and accumulation **[device]**), byte 4 density, byte 5 speed. Added as `lednetwf_ble.set_paint_motion` and
+the card's Motion controls.
+
+### Firmware number from manufacturer data, and the v6 high bits
+
+**Date**: 7 December 2026 (PR #170)
+
+Lights that send no service data (0x1D, 0xA3) carry identity in the 27-byte manufacturer data only. The integration
+read byte 10 into a debug string but never set the firmware number, so the device page showed `1D.0000.05,V2`.
+Surplife `ZGHBDevice.setDeviceInfo` reads the firmware as byte 10, plus `(byte 12 >> 2) << 8` from BLE v6, and the
+feature flags as byte 13 & 0x1F (offsets +2 there for the company ID). The integration now does the same, and adds
+the v6 high bits to the 14-byte service data form too, where it read the low byte only. Display only: routing uses
+the LED version. Checked on a live 0x1D (firmware 15) and 0xA3 (firmware 45). Doc 02.
+### Advert state: freshness rules and the V2 decode (issue #166)
+
+**Date**: 6 December 2026 (branch `feat/166-advert-state`)
+
+- Company IDs: both apps' native scanner accepts manufacturer data with a high byte of `0x5A`, `0x5B` or `0x5C`
+  (`ZGHBDevice.java:380-385`). The integration accepted `0x5Axx` only; it now takes `0x5A00`-`0x5CFF` everywhere the
+  range is tested (`protocol.is_zengge_company_id`). Service data UUIDs stay at `0x5A`-`0x5E`.
+- v7 state-only manufacturer data: the app copies 25 bytes from Bleak `data[1]` and needs 26 bytes or more; the 27th
+  is the icon flag. The integration needed exactly 27. Format B still needs exactly 27.
+- V2 advert state: on BLE v6+ the app prepends `EA 81 00 <pid> <ledVer>` and runs the notification parser
+  (`business.dart:8539, 8757-8840`). The integration now does the same through `_parse_device_state2_response`, so the
+  E0 01 family reads colour, mode, scene and speed from adverts with the music guard, and the segment family reads its
+  LED configuration and scene speed. "IOTBT adverts carry power only" was a choice, not a limit.
+- Freshness: the apps ignore adverts while connected and skip an advert equal to the last state pushed (last value
+  only). The integration adds a 60 s window after a disconnect and 5 s after a command (maintainer choice), and
+  writes one `Advert via ... -> <decision>` debug line per advert.
+- Sound Reactive from a Format B advert is applied on mic products only (audit `music-07`).
+- Firmware flag: Dart reads `fwTag = svc[12] & 0x1F` (the same byte as the check key and firmware high bits). Java's
+  service-data branch stores raw byte 13 unmasked as `firmwareFlag` and its manufacturer-only branch byte 13 & 0x1F;
+  the integration follows Dart. Cosmetic.
+- Still **[inferred]**: whether advert state is live or one command behind. Issue #166 asks for a log. Doc 02, doc 08.
+
+### RGBCW bulb white read-back (issue #106)
+
+**Date**: 6 December 2026 (branch `fix/106-rgbcw-white-decode`)
+
+A Bulb_RGBCW_R120 (product 0x35, LED version 9) in white reports `81 35 23 61 17 01 00 00 00 FF 09 00 0F 69`.
+Byte 4 (`17`) is not a colour-mode flag, so the integration read the frame as black at brightness 0 and the
+brightness slider re-sent black. ZENGGE `RGBCWBulbDeviceInfo` decides white from WW (byte 9) and CW (byte 11) in
+modes 61/62/63/A1/A2; Dazzle reads the same bytes. Products 0x35, 0x0E, 0x1E, 0x29 and 0x3B now decode that way in
+the `81` reply and the advert. The slider then sends legacy `31 00 00 00 WW CW 0F 0F`. Byte 12 is not used. Doc 08.
+
+### E0 01 read-back and EC 07 multi-colour presets (issue #126)
+
+**Date**: 6 December 2026 (branch `feat/126-e0-readback-multicolour`)
+
+- `EA 81` on the E0 01 family: byte 7 mode, 8 fx, 9 speed, 11-12 packed hue/sat, 13 V (both apps). Mode values are
+  per product: 197 and 253 `0x24`/`0x25`, 100 `0xA3`/`0x71`, 134 `0x66` after zones. Byte 8 `0x14` solid, `0x01`
+  after `EC 07` (bytes 11-13 then hold only the last palette colour). Read back on 197, 253 and 100 only.
+- Stale replies: the frame straight after a colour command carries the previous colour (issue #114, segment).
+  Both apps query only on connect and never after commands. The integration is optimistic: a frame within 2 s of its
+  own command is dropped whole; frames with no recent command (IR remote, app) apply. No query after commands. Doc 08.
+- `EC 07` presets: ZENGGE sends them on [134, 197] only; Dazzle's database adds 203, 231, 232, 2456 (not offered).
+  The five presets are `getDefaultMultiColorList`. Hardware-confirmed only by the #126 orange/purple write. Doc 20.
+
 ### Command audit against Dazzle Bright and ZENGGE (docs only)
 
 **Date**: 5 December 2026 (branch `docs/command-audit-2026-12`)

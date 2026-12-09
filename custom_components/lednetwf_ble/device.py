@@ -5,6 +5,7 @@ Handles BLE connection, state management, and command sending.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import logging
 import time
 import warnings
@@ -44,6 +45,10 @@ from .const import (
     SOUND_REACTIVE_MARKER,
     CANDLE_MODE_MARKER,
     IOTBT_E0_PRODUCT_IDS,
+    IOTBT_E0_MULTICOLOUR_EFFECTS,
+    IOTBT_E0_READBACK_FX_MULTICOLOUR,
+    IOTBT_E0_READBACK_FX_SOLID,
+    IOTBT_E0_READBACK_MODES,
     IOTBT_E0_WARM_WHITE_PRODUCT_IDS,
     IOTBT_E0_PAINT_WHITE_PRODUCT_IDS,
     IOTBT_V3_PRODUCT_IDS,
@@ -53,6 +58,9 @@ from .const import (
     SYMPHONY_A1_PRODUCT_ID,
     SYMPHONY_A2_A9_PRODUCT_IDS,
     FILL_LIGHT_PRODUCT_ID,
+    SYMPHONY_PAINT_PRODUCT_IDS,
+    SYMPHONY_PAINT_FIXED_LED_COUNT,
+    SYMPHONY_PAINT_TWINKLY_PRODUCT_ID,
     IOTBT_DEFAULT_EFFECT_COUNT,
     IOTBT_EFFECT_COUNT_BY_PRODUCT,
     IOTBT_NAMED_EFFECTS_BY_PRODUCT,
@@ -61,7 +69,7 @@ from .const import (
     IOTBT_DUAL_COLOR_PRODUCT_IDS,
     get_iotbt_effects,
 )
-from . import protocol
+from . import paint, protocol
 from .capabilities import CAPABILITIES
 from .commands import (
     build_command,
@@ -73,9 +81,43 @@ from .commands import (
 
 _LOGGER = logging.getLogger(__name__)
 
+# Pause between the segments of one long frame (see _send_command_segmented)
+SEGMENT_GAP_SECONDS = 0.02
+
 # How long after the last command a state frame is treated as possibly stale.
 # Replies seen on product 0xA3 and 0x1D arrive 100-200 ms after their command.
 STATE_SETTLE_SECONDS = 0.5
+
+# E0 01 family read-back (has_e0_readback). The notification straight after a
+# colour command carries the colour from before that command [capture] (issue
+# #114, segment family). HA is optimistic about its own commands, so a state
+# frame arriving within this long of our last command is dropped whole. A frame
+# with no recent command (IR remote, vendor app) applies, and so does the reply
+# to an explicit state query (connect). Neither vendor app re-queries after a
+# command.
+OWN_COMMAND_REPLY_IGNORE_SECONDS = 2.0
+
+# Advert state (power, colour, mode, effect, speed, brightness, LED count) is
+# applied only when HA has no live connection to the light: while connected the
+# vendor apps take state from notifications only and ignore adverts for that MAC
+# (Dazzle Bright ZGHBDeviceHandler.java:165-185). After a disconnect the light
+# keeps advertising the state from before our last commands for a while, so
+# advert state is also ignored for this long after a disconnect (a maintainer
+# choice; the apps have no time window, issue #166).
+ADVERT_STATE_IGNORE_AFTER_DISCONNECT_SECONDS = 60.0
+# A light still counts as available this long after a link ends. Home
+# Assistant forgets a connected light's address after about 195 s without
+# adverts, so after a long link the light would show unavailable until its
+# next advert. An unplugged light goes unavailable when the time is up.
+AVAILABLE_AFTER_DISCONNECT_SECONDS = 60.0
+# Commands need a connection, so the disconnect window normally covers this as
+# well. Kept as a second check in case a command is sent without a connection
+# being recorded.
+ADVERT_STATE_IGNORE_AFTER_COMMAND_SECONDS = 5.0
+# The per-advert debug line is written at most once per this many seconds for
+# identical raw bytes and decision (several proxies relay every advert).
+ADVERT_LOG_REPEAT_SECONDS = 30.0
+ADVERT_DECISION_APPLIED = "applied"
 
 
 def _client_mtu(client: Any) -> int | None:
@@ -140,6 +182,9 @@ class LEDNetWFDevice:
         # second ran while the first was still connecting, before the first had
         # recorded its mode, and the brightness change was dropped (issue #155).
         self.command_lock = asyncio.Lock()
+        # Held for each write, so a single-packet command (number entity,
+        # keepalive query) cannot land between the segments of a long frame.
+        self._write_lock = asyncio.Lock()
         # Keep-alive (disconnect_delay == 0): hold the link and reconnect when it drops
         self._keepalive_task: asyncio.Task | None = None
         self._link_lost = asyncio.Event()
@@ -203,6 +248,18 @@ class LEDNetWFDevice:
 
         # Callbacks for state updates
         self._callbacks: list[Callable[[], None]] = []
+        self._shown_available: bool | None = None  # availability at the entities' last render
+        self._availability_timer: asyncio.TimerHandle | None = None
+
+        # Paint picture (segment family, 0xE1 0x0D): LED number -> (hue, sat,
+        # value). The lamp cannot report it, so it is kept here (and stored by
+        # paint_api). _paint_active: the lamp is known to show the picture, so a
+        # change needs only the colours it touches. Any other command, or a state
+        # reply with another output mode, clears it and the next paint sends all.
+        self._paint_pixels: dict[int, paint.Colour] = {}
+        self._paint_motion = paint.Motion()
+        self._paint_active: bool = False
+        self._paint_listeners: list[Callable[[], None]] = []
 
         # Cache capabilities
         self._capabilities = get_device_capabilities(product_id)
@@ -232,8 +289,20 @@ class LEDNetWFDevice:
         # STATE_SETTLE_SECONDS of the last command are held, and only the newest
         # is applied once commands stop.
         self._last_command_time: float = float("-inf")
+        # Advert state rules (ADVERT_STATE_IGNORE_AFTER_DISCONNECT_SECONDS):
+        # when the link last went down, the manufacturer data of the last
+        # advert whose state was applied (an advert with the same bytes is
+        # skipped, as the apps do), and when each advert debug line was last
+        # written.
+        self._last_disconnect_time: float = float("-inf")
+        self._last_advert_state: bytes | None = None
+        self._advert_log_times: dict[tuple, float] = {}
         self._held_state_frame: bytes | None = None
         self._held_state_timer: asyncio.TimerHandle | None = None
+
+        # E0 01 family read-back: the debounced state query after commands,
+        # and whether its reply is still due (it then counts as a reply to an
+        # explicit query and bypasses both holds).
 
     @property
     def address(self) -> str:
@@ -288,16 +357,16 @@ class LEDNetWFDevice:
 
     @property
     def available(self) -> bool:
-        """Return True if the entity should be considered available.
+        """Return True while the light is reachable: connected, or on air.
 
-        Once we have real state (is_on known) we're clearly available. Otherwise
-        fall back to Bluetooth presence: some devices (e.g. passively-scanned
-        LEDnetWF strips/rings) only advertise their name and never push state, so
-        is_on can stay None until the first connection. Treating a present,
-        connectable device as available lets the user command it, which establishes
-        a connection and populates state.
+        A connected light stops advertising, so a held link counts on its own,
+        and so does the first AVAILABLE_AFTER_DISCONNECT_SECONDS after the link
+        ends. Otherwise Home Assistant's presence window decides. A known power state
+        is no proof of reach: it only says the light answered once (issue #176).
         """
-        if self._is_on is not None:
+        if self._client is not None and self._client.is_connected:
+            return True
+        if time.monotonic() - self._last_disconnect_time < AVAILABLE_AFTER_DISCONNECT_SECONDS:
             return True
         try:
             return bool(
@@ -659,6 +728,118 @@ class LEDNetWFDevice:
         return self._segments
 
     @property
+    def paint_protocol(self) -> paint.PaintProtocol | None:
+        """How this light is painted LED by LED, or None when it cannot be.
+
+        - IOTBT segment family: 0xE1 0x0D, the vendor app's Smear page.
+          Captured on product 170. The other segment products declare the same
+          smear_hc3 function in the app database, so the family is offered it.
+          Single-segment lamps only: the mask covers led_count (LEDs per
+          segment), and no multi-segment lamp has been captured.
+        - FillLight 0x1D: 0x59 whole-picture frame (ZENGGE Smear tab).
+        - 0xA3, 0xA4, 0xA7, 0xA9: 0x59 static colourful frame (ZENGGE Java).
+        """
+        if self.is_iotbt_segment:
+            return paint.SEGMENT_E1_0D if self._segments in (None, 1) else None
+        if self.is_iotbt:
+            return None
+        if self._product_id == FILL_LIGHT_PRODUCT_ID:
+            return paint.FILLLIGHT_59
+        if self._product_id in SYMPHONY_PAINT_PRODUCT_IDS:
+            if self._product_id == SYMPHONY_PAINT_TWINKLY_PRODUCT_ID:
+                return paint.SYMPHONY_59_A9
+            return paint.SYMPHONY_59
+        return None
+
+    @property
+    def supports_paint(self) -> bool:
+        """Per-LED painting: see paint_protocol."""
+        return self.paint_protocol is not None
+
+    @property
+    def paint_motion_names(self) -> list[str]:
+        """The motion names this light accepts, in menu order ([] if it cannot paint)."""
+        protocol = self.paint_protocol
+        return protocol.motion_names if protocol is not None else []
+
+    @property
+    def paint_directional_motions(self) -> frozenset[str]:
+        """The motions the reverse setting changes on this light."""
+        protocol = self.paint_protocol
+        return protocol.directional if protocol is not None else frozenset()
+
+    @property
+    def paint_uses_density(self) -> bool:
+        """True when this light's paint command has a density setting."""
+        protocol = self.paint_protocol
+        return protocol.uses_density if protocol is not None else False
+
+    @property
+    def paint_led_count(self) -> int | None:
+        """LEDs the paint picture covers.
+
+        Segment family and FillLight: led_count. 0xA3 family: every LED of
+        every segment (the app's count, 0x81 bytes 11-12, is points x
+        segments), and 150 on 0xA7, as the app sends.
+        """
+        protocol = self.paint_protocol
+        if protocol is paint.SYMPHONY_59 or protocol is paint.SYMPHONY_59_A9:
+            fixed = SYMPHONY_PAINT_FIXED_LED_COUNT.get(self._product_id)
+            return fixed if fixed is not None else self.total_leds
+        return self.led_count
+
+    async def async_ensure_paint_led_count(self) -> int | None:
+        """paint_led_count, asking the light once if it is not known yet."""
+        protocol = self.paint_protocol
+        if protocol is not None and self.paint_led_count is None:
+            if protocol.whole_frame:
+                # These lights report their LED count in the 63 reply
+                await self.query_led_settings_and_wait(timeout=5.0)
+            else:
+                await self.query_state_and_wait(timeout=5.0)
+        return self.paint_led_count
+
+    def updated_paint_motion(self, settings: dict[str, Any]) -> paint.Motion:
+        """paint_motion with settings changed, names checked against this light.
+
+        Raises ValueError for a bad setting or a motion this light lacks.
+        """
+        return self._paint_motion.updated(settings, self.paint_protocol)
+
+    @property
+    def paint_pixels(self) -> dict[int, paint.Colour]:
+        """The paint picture: LED number (1-based) -> (hue, saturation, value)."""
+        return dict(self._paint_pixels)
+
+    @property
+    def paint_motion(self) -> paint.Motion:
+        """How the lamp animates the paint picture."""
+        return self._paint_motion
+
+    def restore_paint(
+        self, pixels: dict[int, paint.Colour], motion: paint.Motion | None = None
+    ) -> None:
+        """Load a stored picture. Sends nothing: the next paint sends it all."""
+        self._paint_pixels = dict(pixels)
+        if motion is not None:
+            protocol = self.paint_protocol
+            if protocol is not None and motion.name not in protocol.motions:
+                # Stored for another kind of light: keep the rest, default motion
+                motion = dataclasses.replace(motion, name=protocol.default_motion, reverse=False)
+            self._paint_motion = motion
+        self._paint_active = False
+
+    def add_paint_listener(self, listener: Callable[[], None]) -> Callable[[], None]:
+        """Call listener after every picture change. Returns the remove function."""
+        self._paint_listeners.append(listener)
+
+        def remove() -> None:
+            if listener in self._paint_listeners:
+                self._paint_listeners.remove(listener)
+
+        return remove
+
+    @property
     def total_leds(self) -> int | None:
         """Return total LED count (led_count × segments)."""
         if self._led_count is not None and self._segments is not None:
@@ -954,6 +1135,19 @@ class LEDNetWFDevice:
         return self._advertised_product_id in IOTBT_E0_PRODUCT_IDS
 
     @property
+    def has_e0_readback(self) -> bool:
+        """Return True if this E0 01 product's EA 81 colour and mode are read.
+
+        Only products whose byte 7 values are known from captures
+        (IOTBT_E0_READBACK_MODES: 197, 253, 100). On these, the reply to our
+        own command is dropped (OWN_COMMAND_REPLY_IGNORE_SECONDS).
+        """
+        return (
+            self.is_iotbt_e0
+            and self._advertised_product_id in IOTBT_E0_READBACK_MODES
+        )
+
+    @property
     def is_iotbt_v3(self) -> bool:
         """Return True if device is an IOTBT "v3" variant.
 
@@ -1093,8 +1287,25 @@ class LEDNetWFDevice:
         if callback_fn in self._callbacks:
             self._callbacks.remove(callback_fn)
 
+    def update_availability(self) -> None:
+        """Re-render the entities when availability differs from what they last showed.
+
+        Availability changes arrive without a state push: the unavailable
+        tracking and the advert callback in __init__ call this, as do a new
+        link and a dropped one. Without it the entities kept their last render
+        after an unplug (issue #176).
+        """
+        available = self.available
+        if available == self._shown_available:
+            return
+
+        _LOGGER.debug("[%s] Now %s", self._name, "reachable" if available else "unreachable")
+        self._notify_callbacks()
+
     def _notify_callbacks(self) -> None:
         """Notify all registered callbacks."""
+        # Every render shows availability, whichever path triggered it.
+        self._shown_available = self.available
         for callback_fn in self._callbacks:
             try:
                 callback_fn()
@@ -1153,6 +1364,7 @@ class LEDNetWFDevice:
                 # Give BLE stack a moment to register the notification handler
                 await asyncio.sleep(0.1)
                 _LOGGER.debug("Connected and notifications started for %s", self._name)
+                self.update_availability()
 
             except BleakError as ex:
                 # The keep-alive loop retries forever, so it asks for quiet failures
@@ -1265,6 +1477,8 @@ class LEDNetWFDevice:
                 await self._client.disconnect()
             except BleakError:
                 pass
+            self._last_disconnect_time = time.monotonic()
+            self._schedule_availability_check()
         self._client = None
 
     @callback
@@ -1272,7 +1486,22 @@ class LEDNetWFDevice:
         """Handle disconnection."""
         _LOGGER.debug("Disconnected from %s", self._name)
         self._client = None
+        self._last_disconnect_time = time.monotonic()
         self._link_lost.set()
+        self.update_availability()
+        self._schedule_availability_check()
+
+    def _schedule_availability_check(self) -> None:
+        """Check availability again once the after-disconnect time is up."""
+        if self._availability_timer:
+            self._availability_timer.cancel()
+        self._availability_timer = self._hass.loop.call_later(
+            AVAILABLE_AFTER_DISCONNECT_SECONDS + 1, self._availability_check_due
+        )
+
+    def _availability_check_due(self) -> None:
+        self._availability_timer = None
+        self.update_availability()
 
     def _on_notification(self, sender: int, data: bytearray) -> None:
         """Handle incoming notifications."""
@@ -1422,8 +1651,14 @@ class LEDNetWFDevice:
             self._is_iotbt_segment = True
             _LOGGER.info("[%s] IOTBT detected as segment from product ID", self._name)
 
-    def _parse_device_state2_response(self, data: bytes) -> None:
+    def _parse_device_state2_response(self, data: bytes, from_advert: bool = False) -> None:
         """Parse DeviceState2 format (0xEA 0x81 magic header).
+
+        from_advert: the frame was built from an advert's V2 state
+        (update_from_advertisement). The product ID and version in it came
+        from the advert already, so neither is taken again, and the frame is
+        not a reply to a state query: _last_state_response and a waiting query
+        are left alone.
 
         Used by IOTBT devices with firmware >= 11. Different byte positions
         than standard 0x81 format.
@@ -1453,11 +1688,13 @@ class LEDNetWFDevice:
         # before the family checks below, so this frame is read with the right
         # layout. No 0x7FFF mask: product IDs above 0x7FFF exist.
         product_id = (data[3] << 8) | data[4]
-        self._adopt_product_id_from_state(product_id, "EA 81")
+        if not from_advert:
+            self._adopt_product_id_from_state(product_id, "EA 81")
 
         # Byte 5 is the app's ledVersion, the same value as service data byte 11
         version = data[5] & 0xFF
-        self._led_version = version
+        if not from_advert:
+            self._led_version = version
         is_on = data[6] == 0x23
         mode = data[7] & 0xFF if len(data) > 7 else 0
 
@@ -1504,12 +1741,16 @@ class LEDNetWFDevice:
         if seg_state:
             _LOGGER.debug(
                 "DeviceState2 segment state: static=%s, white=%s, scene_mode=%s, "
-                "scene=0x%02X, speed=%d, hue=%d, sat=%d, val=%d, white_bri=%d",
+                "paint=%s, scene=0x%02X, speed=%d, hue=%d, sat=%d, val=%d, white_bri=%d",
                 seg_state["is_static_colour"], seg_state["is_white_mode"],
-                seg_state["is_scene_mode"], seg_state["scene"], seg_state["speed"],
+                seg_state["is_scene_mode"], seg_state["is_paint_mode"],
+                seg_state["scene"], seg_state["speed"],
                 seg_state["hue"], seg_state["saturation"], seg_state["value"],
                 seg_state["white_brightness"],
             )
+            if not seg_state["is_paint_mode"]:
+                # Something else (the vendor app, a remote) changed the output.
+                self._paint_active = False
             if seg_state["is_white_mode"]:
                 white_pct = min(100, seg_state["white_brightness"])
                 self._brightness = round(white_pct * 255 / 100)
@@ -1541,7 +1782,14 @@ class LEDNetWFDevice:
                 dual_state["brightness"],
             )
 
-        # NOTE: DeviceState2 format (IOTBT devices) does NOT use standard RGB encoding
+        # E0 01 family (products in IOTBT_E0_READBACK_MODES): colour, effect
+        # and speed. Replies to our own commands never get here (see
+        # _handle_state_frame and OWN_COMMAND_REPLY_IGNORE_SECONDS).
+        if self.has_e0_readback:
+            self._apply_iotbt_e0_state(data)
+
+        # NOTE (apart from the E0 01 read-back above, which decodes H/S/V):
+        # DeviceState2 format (IOTBT devices) does NOT use standard RGB encoding
         # in bytes 7-9. IOTBT devices use hue-based color commands (0xE2) not RGB.
         # The values in bytes 7-9 are unreliable for color display.
         # DO NOT parse RGB from DeviceState2 - it would overwrite user's color selection
@@ -1557,6 +1805,10 @@ class LEDNetWFDevice:
                 "DeviceState2 raw bytes 7-9: (0x%02X, 0x%02X, 0x%02X) - not parsed as RGB",
                 data[7], data[8], data[9]
             )
+
+        if from_advert:
+            self._notify_callbacks()
+            return
 
         # Store result for probing - DeviceState2 format provides limited info
         # but we need to populate _last_state_response for probe_capabilities() to work
@@ -1594,14 +1846,118 @@ class LEDNetWFDevice:
 
         self._notify_callbacks()
 
+    def _apply_iotbt_e0_state(self, data: bytes) -> None:
+        """Apply the mode, colour and speed of an E0 01 family EA 81 reply.
+
+        Only frames with no recent command of ours (IR remote, vendor app)
+        and replies to an explicit state query get here: _handle_state_frame
+        drops the reply to our own command (OWN_COMMAND_REPLY_IGNORE_SECONDS).
+        """
+        state = protocol.parse_iotbt_e0_state2(data)
+        if state is None:
+            return
+        static_mode, scene_mode = IOTBT_E0_READBACK_MODES[self._advertised_product_id]
+
+        mode, fx = state["mode"], state["fx"]
+        if self._iotbt_e0_music_running():
+            # A music mode (EC 03 / E1 24) is running. What those report in bytes 7-8 has not been captured,
+            # so the effect and colour are left as HA set them; otherwise a
+            # state frame would clear a running music effect after it
+            # started.
+            _LOGGER.debug(
+                "[%s] E0 read-back: mode=0x%02X fx=0x%02X not applied while %s runs",
+                self._name, mode, fx, self._effect,
+            )
+            return
+        if mode == static_mode and fx == IOTBT_E0_READBACK_FX_SOLID:
+            if state["value"] == 0:
+                _LOGGER.debug("[%s] E0 read-back: static colour with V 0, not applied", self._name)
+                return
+            self._rgb = protocol.hsv_to_rgb(state["hue"], state["saturation"], 100)
+            self._brightness = round(state["value"] * 255 / 100)
+            self._color_temp_kelvin = None
+            self._effect = None
+            _LOGGER.debug(
+                "[%s] E0 read-back: static colour h=%d s=%d v=%d applied (rgb=%s)",
+                self._name, state["hue"], state["saturation"], state["value"], self._rgb,
+            )
+        elif mode == static_mode and fx == IOTBT_E0_READBACK_FX_MULTICOLOUR:
+            # Bytes 11-13 hold only the last palette colour, so no colour applies.
+            if self._effect not in IOTBT_E0_MULTICOLOUR_EFFECTS.values():
+                self._effect = None
+            _LOGGER.debug(
+                "[%s] E0 read-back: multi-colour static, effect now %s",
+                self._name, self._effect,
+            )
+        elif mode == scene_mode:
+            # The speed byte can exceed 100; the app's range is 1-100.
+            self._effect_speed = max(1, min(100, state["speed"]))
+            # Several scenes share an fx byte, so the name is never guessed:
+            # the current effect stays if its template has this fx byte.
+            if self._iotbt_e0_scene_fx(self._effect) != fx:
+                self._effect = None
+            _LOGGER.debug(
+                "[%s] E0 read-back: scene fx=0x%02X speed=%d, effect now %s",
+                self._name, fx, self._effect_speed, self._effect,
+            )
+        else:
+            _LOGGER.debug(
+                "[%s] E0 read-back: mode=0x%02X fx=0x%02X not read, state left alone",
+                self._name, mode, fx,
+            )
+
+    def _iotbt_e0_music_running(self) -> bool:
+        """Return True if the current effect is an E0 01 music mode (ID >= 0x100)."""
+        if not self._effect or self._effect in IOTBT_E0_MULTICOLOUR_EFFECTS.values():
+            return False
+        effect_id = get_effect_id(
+            self._effect, EffectType.IOTBT_E0,
+            iotbt_e0_hidden_scenes=self.iotbt_e0_hidden_scenes,
+        )
+        return effect_id is not None and effect_id >= 0x100
+
+    def _iotbt_e0_scene_fx(self, effect_name: str | None) -> int | None:
+        """Return the fx byte (byte 4) of an E1 21 scene's template, or None."""
+        if not effect_name:
+            return None
+        effect_id = get_effect_id(
+            effect_name, EffectType.IOTBT_E0,
+            iotbt_e0_hidden_scenes=self.iotbt_e0_hidden_scenes,
+        )
+        if effect_id is None:
+            return None
+        template = protocol.iotbt_e0_scene_table(self._advertised_product_id).get(effect_id)
+        if template is None:
+            return None
+        return int(template[8:10], 16)
+
     def _handle_state_frame(self, payload: bytes) -> None:
         """Apply a state frame now, or hold it while commands are still going out.
 
         A reply to an explicit state query is always applied at once, because a
         caller is waiting on it.
+
+        On the E0 01 read-back products, a frame within
+        OWN_COMMAND_REPLY_IGNORE_SECONDS of our last command is the light's
+        reply to that command, which carries the state from before it (issue
+        #114). HA keeps what it sent, so the frame is dropped whole.
         """
         since = time.monotonic() - self._last_command_time
-        if self._pending_state_response is None and since < STATE_SETTLE_SECONDS:
+        if (
+            self.has_e0_readback
+            and self._pending_state_response is None
+            and since < OWN_COMMAND_REPLY_IGNORE_SECONDS
+        ):
+            _LOGGER.debug(
+                "Dropping state frame from %s: %.0f ms after our last command "
+                "(reply to our own command)",
+                self._name, since * 1000,
+            )
+            return
+        if (
+            self._pending_state_response is None
+            and since < STATE_SETTLE_SECONDS
+        ):
             _LOGGER.debug(
                 "Holding state frame from %s (%.0f ms after last command)",
                 self._name, since * 1000,
@@ -1804,6 +2160,24 @@ class LEDNetWFDevice:
                 "(byte 9=%d%%)",
                 self._product_id, self._brightness, bright_pct,
                 self._color_temp_kelvin, cool_pct,
+            )
+
+        elif (
+            rgbcw_white := protocol.decode_rgbcw_bulb_white(
+                self._product_id, result["mode_type"], result["ww"], result["cw"]
+            )
+        ) is not None:
+            # RGBCW bulbs (0x35, 0x0E, 0x1E, 0x29, 0x3B), issue #106: white
+            # when the mode byte is 0x61/0x62/0x63/0xA1/0xA2 and WW (byte 9)
+            # or CW (byte 11) is above zero, whatever byte 4 holds. ZENGGE
+            # RGBCWBulbDeviceInfo; frames with WW = CW = 0 fall through to RGB.
+            self._effect = None
+            self._rgb = None
+            self._brightness, self._color_temp_kelvin = rgbcw_white
+            _LOGGER.debug(
+                "RGBCW bulb white (0x%02X/0x%02X): WW=%d CW=%d -> brightness=%d, %dK",
+                result["mode_type"], result["sub_mode"], result["ww"], result["cw"],
+                self._brightness, self._color_temp_kelvin,
             )
 
         elif result.get("is_white_mode"):
@@ -2158,6 +2532,8 @@ class LEDNetWFDevice:
                 return IOTBT_E0_MUSIC_EFFECTS[effect_id]
             if effect_id in IOTBT_E0_MUSIC_V2_EFFECTS:
                 return IOTBT_E0_MUSIC_V2_EFFECTS[effect_id]
+            if effect_id in IOTBT_E0_MULTICOLOUR_EFFECTS:
+                return IOTBT_E0_MULTICOLOUR_EFFECTS[effect_id]
             return IOTBT_E0_EFFECTS.get(effect_id)
         elif eff_type == EffectType.IOTBT_SEGMENT:
             # IOTBT segment variant: scenes (1-255) and music modes (0x100+)
@@ -2232,6 +2608,7 @@ class LEDNetWFDevice:
             # min(MTU - 4, 255/512) - 8). Log when one is longer than a single
             # ATT write can carry, so a long frame that the device ignores
             # (E1 03 segments, EC 13 zones) shows up in debug logs. Log only.
+            # _send_command_segmented is the opt-in split path.
             mtu = _client_mtu(client)
             if mtu is not None and len(packet) > mtu - 3:
                 _LOGGER.debug(
@@ -2243,11 +2620,77 @@ class LEDNetWFDevice:
 
             if not is_query:
                 self._last_command_time = time.monotonic()
-            await client.write_gatt_char(
-                WRITE_CHARACTERISTIC_UUID,
-                packet,
-                response=with_response,
+                # Any command can take the lamp out of paint mode; paint_leds
+                # sets this again once its own commands are through.
+                self._paint_active = False
+            async with self._write_lock:
+                await client.write_gatt_char(
+                    WRITE_CHARACTERISTIC_UUID,
+                    packet,
+                    response=with_response,
+                )
+            return True
+
+        except BleakError as ex:
+            _LOGGER.error("Failed to send command to %s: %s", self._name, ex)
+            return False
+
+    async def _send_command_segmented(
+        self,
+        raw_payload: bytes,
+        cmd_family: int = 0x0B,
+        with_response: bool = False,
+    ) -> bool:
+        """Send a raw payload split into the apps' transport segments.
+
+        Opt-in path for frames longer than one write (whole-strip paint
+        frames). Takes the payload without a transport header. A payload that
+        fits one packet goes out exactly as wrap_command + _send_command would
+        send it. See protocol.segment_command for the format.
+
+        As in ZGHBWriteUtils.write: one sequence number for the whole frame,
+        packets written in order, each write awaited before the next, no gap,
+        and the write type the caller asks for (the apps take it from the
+        command template's waitGattResponse, default write-without-response).
+        The packet size follows the link MTU, see protocol.segment_size_for_mtu.
+        Always the v0 header, like wrap_command.
+        """
+        try:
+            client = await self._ensure_connected()
+
+            self._seq = (self._seq + 1) % 256
+            mtu = _client_mtu(client)
+            max_segment = protocol.segment_size_for_mtu(mtu)
+            packets = protocol.segment_command(
+                raw_payload, cmd_family=cmd_family, seq=self._seq, max_segment=max_segment
             )
+
+            self._log_identity_once()
+            _LOGGER.debug(
+                "Sending to %s: %d-byte payload in %d packet(s) of up to %d bytes "
+                "(MTU %s)",
+                self._name, len(raw_payload), len(packets), max_segment, mtu,
+            )
+
+            self._last_command_time = time.monotonic()
+            # As in _send_command: any command can take the lamp out of paint
+            # mode; the paint code sets this again once its frame is through.
+            self._paint_active = False
+            async with self._write_lock:
+                for index, packet in enumerate(packets):
+                    if index:
+                        # Write-without-response only queues the packet on
+                        # BlueZ and ESPHome proxies (Android's callback paces
+                        # the app), so leave the light time between segments.
+                        await asyncio.sleep(SEGMENT_GAP_SECONDS)
+                    _LOGGER.debug(
+                        "Sending to %s: %s", self._name, " ".join(f"0x{b:02X}" for b in packet)
+                    )
+                    await client.write_gatt_char(
+                        WRITE_CHARACTERISTIC_UUID,
+                        packet,
+                        response=with_response,
+                    )
             return True
 
         except BleakError as ex:
@@ -2333,6 +2776,153 @@ class LEDNetWFDevice:
             self._notify_callbacks()
             return True
         return False
+
+    async def paint_leds(
+        self,
+        changes: dict[int, paint.Colour | None],
+        *,
+        full: bool = False,
+        replace: bool = False,
+        motion: paint.Motion | None = None,
+    ) -> bool:
+        """Paint LEDs one by one (see paint_protocol for the lights that can).
+
+        Used by lednetwf_ble.paint_leds, set_paint_motion and the paint card.
+        changes maps an LED number (1-based) to (hue 0-359, saturation 0-100,
+        value 1-100), or to None to turn the LED off. replace=True makes
+        changes the whole picture: every LED it leaves out goes off. full=True
+        sends the whole picture even when the lamp is known to show it.
+        motion replaces the motion settings, which every command carries; its
+        name must be one of this light's motions.
+
+        Segment family (0xE1 0x0D): one command per colour, each carrying
+        every LED of that colour, as the vendor app does. The whole picture
+        goes out when the lamp may be showing something else (see
+        _paint_active); a motion change alone sends one command
+        (paint.motion_command). FillLight and 0xA3 family (0x59): one frame
+        with every LED's colour, every time. The picture is updated before
+        sending; after a failed send the next call sends all of it.
+        """
+        paint_protocol = self.paint_protocol
+        if paint_protocol is None:
+            _LOGGER.warning(
+                "%s: painting LEDs is not supported on this light", self._name
+            )
+            return False
+        if motion is not None and motion.name not in paint_protocol.motions:
+            _LOGGER.warning(
+                "%s: paint motion %r is not one of %s",
+                self._name, motion.name, ", ".join(paint_protocol.motions),
+            )
+            return False
+        if paint_protocol is paint.SEGMENT_E1_0D:
+            max_leds = protocol.IOTBT_SEGMENT_PAINT_MAX_LEDS
+        elif paint_protocol is paint.FILLLIGHT_59:
+            max_leds = protocol.FILLLIGHT_PAINT_MAX_LEDS
+        else:
+            max_leds = protocol.SYMPHONY_PAINT_MAX_LEDS
+        led_count = await self.async_ensure_paint_led_count()
+        if not led_count or led_count > max_leds:
+            _LOGGER.warning(
+                "%s: cannot paint, LED count %s is unknown or above %d",
+                self._name, led_count, max_leds,
+            )
+            return False
+        if replace:
+            changes = {led: changes.get(led) for led in range(1, led_count + 1)}
+        changes = {led: colour for led, colour in changes.items() if 1 <= led <= led_count}
+        pixels, effective = paint.apply_changes(self._paint_pixels, changes)
+        # A stored picture can be longer than the lamp after an LED count change.
+        self._paint_pixels = {led: c for led, c in pixels.items() if led <= led_count}
+        motion_changed = motion is not None and motion != self._paint_motion
+        if motion_changed:
+            self._paint_motion = motion
+        if effective or motion_changed:
+            self._notify_paint_listeners()
+
+        if not self._paint_pixels and not effective and not motion_changed and not replace:
+            # Nothing to show: a full resend of an empty picture would turn
+            # every LED off on a lamp that is showing a colour or an effect.
+            return True
+        if paint_protocol.whole_frame:
+            return await self._send_paint_frame(
+                paint_protocol, led_count,
+                send=bool(effective) or motion_changed or full or not self._paint_active,
+            )
+        plan = paint.plan_commands(
+            self._paint_pixels, effective, led_count, full=full or not self._paint_active
+        )
+        if not plan and motion_changed:
+            plan = [paint.motion_command(self._paint_pixels, led_count)]
+        if plan:
+            # Cleared until every command is through, so a failed send makes
+            # the next call send the whole picture.
+            self._paint_active = False
+        for index, (colour, leds) in enumerate(plan):
+            if self._stopping:
+                # Unloading (reload or HA stop): a new device object may be
+                # taking over the lamp's single connection.
+                return False
+            if index:
+                await asyncio.sleep(paint.COMMAND_GAP_SECONDS)
+            packet = protocol.build_iotbt_segment_paint_command(
+                leds, led_count, *colour, **self._paint_motion.command_args()
+            )
+            if not await self._send_command(packet):
+                return False
+        self._paint_active = True
+        if plan:
+            self._is_on = True
+            self._effect = None
+            self._notify_callbacks()
+        return True
+
+    async def _send_paint_frame(
+        self, paint_protocol: paint.PaintProtocol, led_count: int, send: bool
+    ) -> bool:
+        """Send the whole picture as one 0x59 frame (FillLight, 0xA3 family).
+
+        LEDs 1 to led_count, LED 1 first; LEDs outside the picture are sent
+        as 00 00 00. send=False: the lamp is known to show the picture and
+        nothing changed, so nothing goes out.
+        """
+        if not send:
+            return True
+        if self._stopping:
+            # Unloading (reload or HA stop): a new device object may be
+            # taking over the lamp's single connection.
+            return False
+        motion = self._paint_motion
+        if motion.name not in paint_protocol.motions:
+            motion = paint.Motion(paint_protocol.default_motion, speed=motion.speed)
+            self._paint_motion = motion
+        colours = paint.frame_colours(self._paint_pixels, led_count)
+        if paint_protocol is paint.FILLLIGHT_59:
+            payload = protocol.build_filllight_paint_command(
+                colours, **motion.frame_args(paint_protocol)
+            )
+        else:
+            payload = protocol.build_symphony_static_colourful_command(
+                colours, **motion.frame_args(paint_protocol)
+            )
+        # Cleared until the frame is through, so a failed send makes the next
+        # call send again.
+        self._paint_active = False
+        # One packet when it fits (byte for byte wrap_command), split otherwise
+        if not await self._send_command_segmented(payload, cmd_family=0x0B):
+            return False
+        self._paint_active = True
+        self._is_on = True
+        self._effect = None
+        self._notify_callbacks()
+        return True
+
+    def _notify_paint_listeners(self) -> None:
+        for listener in list(self._paint_listeners):
+            try:
+                listener()
+            except Exception:  # noqa: BLE001 - one listener must not stop the others
+                _LOGGER.exception("Error in paint listener")
 
     async def set_rgb_color(
         self, rgb: tuple[int, int, int], brightness: int = 255, transition: float | None = None
@@ -3443,6 +4033,9 @@ class LEDNetWFDevice:
         self,
         manu_data: dict[int, bytes],
         service_data: dict[str, bytes] | None = None,
+        source: str | None = None,
+        rssi: int | None = None,
+        raw: bytes | None = None,
     ) -> bool:
         """Update state from manufacturer and service advertisement data.
 
@@ -3460,6 +4053,14 @@ class LEDNetWFDevice:
         - Firmware feature flags (byte 15, bits 0-4)
 
         Source: protocol_docs/17_device_configuration.md - Service Data Format
+
+        Identity (product ID, versions, flags2) is always taken. State is taken
+        only when _advert_state_decision allows it: no live connection, at least
+        ADVERT_STATE_IGNORE_AFTER_DISCONNECT_SECONDS after a disconnect and
+        ADVERT_STATE_IGNORE_AFTER_COMMAND_SECONDS after our last command, and
+        manufacturer data that differs from the last advert applied
+        (protocol_docs/02_manufacturer_data.md, issue #166). source, rssi and
+        raw are only for the debug line.
 
         Returns True if state was updated.
         """
@@ -3555,52 +4156,203 @@ class LEDNetWFDevice:
             simple_effects=self.effect_type == EffectType.SIMPLE,
             unified_color=self.uses_color_v2,
             has_service_data=bool(service_data),
-        )
-        if not result:
-            return False
+        ) if manu_data else None
 
         changed = False
 
-        # IOTBT device advertising Format B manufacturer data and no service
-        # data: the product ID comes from manufacturer bytes 8-9 instead. Set
-        # only for IOTBT names (parse_manufacturer_data reports it only there).
-        # Service data, when seen, sets the same field above.
-        mf_pid = result.get("advertised_product_id")
-        if self.is_iotbt and mf_pid is not None and mf_pid != self._advertised_product_id:
-            self._advertised_product_id = mf_pid
-            _LOGGER.info(
-                "[%s] Advertised product ID: 0x%02X (%d), from manufacturer "
-                "data (no service data). Capabilities still resolved as "
-                "product 0x00 for IOTBT devices.",
-                self._name, mf_pid, mf_pid,
+        # ----- Identity from manufacturer data (always applied) -----
+        if result:
+            # IOTBT device advertising Format B manufacturer data and no service
+            # data: the product ID comes from manufacturer bytes 8-9 instead. Set
+            # only for IOTBT names (parse_manufacturer_data reports it only there).
+            # Service data, when seen, sets the same field above.
+            mf_pid = result.get("advertised_product_id")
+            if self.is_iotbt and mf_pid is not None and mf_pid != self._advertised_product_id:
+                self._advertised_product_id = mf_pid
+                _LOGGER.info(
+                    "[%s] Advertised product ID: 0x%02X (%d), from manufacturer "
+                    "data (no service data). Capabilities still resolved as "
+                    "product 0x00 for IOTBT devices.",
+                    self._name, mf_pid, mf_pid,
+                )
+                # Same rule as the service-data path: a listed segment product is
+                # segment. _is_iotbt_segment also drives effect_type.
+                if mf_pid in IOTBT_SEGMENT_PRODUCT_IDS and not self._is_iotbt_segment:
+                    self._is_iotbt_segment = True
+
+            # Firmware version and BLE version from manufacturer data
+            if result.get("fw_version"):
+                self._fw_version = result["fw_version"]
+            # Also extract BLE version from manufacturer data if not already set from service data
+            # BLE version is byte 1 of manufacturer data and indicates firmware capabilities
+            if result.get("ble_version") is not None and self._ble_version is None:
+                self._ble_version = result["ble_version"]
+                _LOGGER.debug(
+                    "[%s] BLE version from manufacturer data: %d",
+                    self._name, self._ble_version
+                )
+            # LED version (byte 11 of identity-carrying manufacturer data). With
+            # service data present the manufacturer data is state only and the
+            # service data has already supplied the value.
+            if result.get("led_version") is not None and not service_data:
+                self._led_version = result["led_version"]
+            # Firmware number and flags, likewise only when the manufacturer data
+            # carries identity. Lights that send no service data (0x1D, 0xA3) had
+            # no firmware number at all, so the device page showed 0000.
+            if not service_data:
+                if result.get("firmware_ver") is not None:
+                    self._firmware_ver = result["firmware_ver"]
+                if result.get("firmware_flag") is not None:
+                    self._firmware_flag = result["firmware_flag"]
+
+        # BLE v6+ state-only manufacturer data: the apps build an EA 81 frame
+        # from it and parse it like a notification (protocol.advert_v2_state).
+        v2_frame = None
+        v2_state = protocol.advert_v2_state(manu_data, bool(service_data), self._ble_version)
+        if v2_state is not None:
+            v2_frame = protocol.build_advert_state_frame(
+                v2_state,
+                self._advertised_product_id or self._product_id or 0,
+                self._led_version or 0,
             )
-            # Same rule as the service-data path: a listed segment product is
-            # segment. _is_iotbt_segment also drives effect_type.
-            if mf_pid in IOTBT_SEGMENT_PRODUCT_IDS and not self._is_iotbt_segment:
-                self._is_iotbt_segment = True
+
+        has_state = v2_frame is not None or bool(
+            result and (result.get("power_state") is not None or result.get("color_mode"))
+        )
+        state_key = self._advert_state_key(manu_data)
+        decision = self._advert_state_decision(has_state, state_key)
+        self._log_advert(
+            decision, manu_data, service_data, result, v2_frame, source, rssi, raw,
+        )
+        if decision != ADVERT_DECISION_APPLIED:
+            return False
+        self._last_advert_state = state_key
+
+        # ----- State from manufacturer data (only when the rules above allow) -----
+        if result:
+            changed = self._apply_advert_result(result)
+
+        if v2_frame is not None:
+            # Called directly, not through _handle_state_frame: the own-command
+            # drop and the settle hold are for notifications, and this is not a
+            # reply to a state query. Notifies the callbacks itself.
+            self._parse_device_state2_response(v2_frame, from_advert=True)
+            changed = True
+        elif changed:
+            self._notify_callbacks()
+
+        return changed
+
+    @property
+    def has_live_connection(self) -> bool:
+        """Return True while HA is connected to the light or connecting to it."""
+        if self._client is not None and self._client.is_connected:
+            return True
+        return self._connect_lock.locked()
+
+    @staticmethod
+    def _advert_state_key(manu_data: dict[int, bytes] | None) -> bytes | None:
+        """Return the bytes that identify an advert's state (its manufacturer data).
+
+        The status byte and the state bytes are both in the manufacturer data,
+        and the rest of it (MAC, product ID, versions) does not change, so the
+        whole of it stands in for the app's (status, state) comparison
+        (BleDeviceManagerServer.java:226, 1359-1364).
+        """
+        if not manu_data:
+            return None
+        return b"".join(
+            cid.to_bytes(2, "big") + bytes(data) for cid, data in sorted(manu_data.items())
+        )
+
+    def _advert_state_decision(self, has_state: bool, state_key: bytes | None) -> str:
+        """Decide whether an advert's state may be applied.
+
+        Returns ADVERT_DECISION_APPLIED or a "skipped (...)" reason. Identity
+        fields (product ID, versions, flags2) are applied whatever this says.
+        """
+        if not has_state or state_key is None:
+            return "skipped (no state in packet)"
+        if self.has_live_connection:
+            return "skipped (connected)"
+        now = time.monotonic()
+        since_disconnect = now - self._last_disconnect_time
+        if since_disconnect < ADVERT_STATE_IGNORE_AFTER_DISCONNECT_SECONDS:
+            return f"skipped ({since_disconnect:.0f} s after disconnect)"
+        since_command = now - self._last_command_time
+        if since_command < ADVERT_STATE_IGNORE_AFTER_COMMAND_SECONDS:
+            return f"skipped ({since_command:.0f} s after our last command)"
+        if state_key == self._last_advert_state:
+            return "skipped (same as last)"
+        return ADVERT_DECISION_APPLIED
+
+    def _log_advert(
+        self,
+        decision: str,
+        manu_data: dict[int, bytes] | None,
+        service_data: dict[str, bytes] | None,
+        result: dict | None,
+        v2_frame: bytes | None,
+        source: str | None,
+        rssi: int | None,
+        raw: bytes | None,
+    ) -> None:
+        """Write one debug line per advert: raw data, decoded state, decision.
+
+        For "turn on debug, change the light with the remote, send the log".
+        Identical raw bytes with the same decision are logged at most once per
+        ADVERT_LOG_REPEAT_SECONDS, since several proxies relay every advert.
+        """
+        if not _LOGGER.isEnabledFor(logging.DEBUG):
+            return
+        manu_hex = {f"0x{k:04X}": bytes(v).hex() for k, v in (manu_data or {}).items()}
+        svc_hex = {k: bytes(v).hex() for k, v in (service_data or {}).items()}
+        now = time.monotonic()
+        key = (bytes(raw) if raw else repr((manu_hex, svc_hex)), decision)
+        last = self._advert_log_times.get(key)
+        if last is not None and now - last < ADVERT_LOG_REPEAT_SECONDS:
+            return
+        self._advert_log_times = {
+            k: t for k, t in self._advert_log_times.items()
+            if now - t < ADVERT_LOG_REPEAT_SECONDS
+        }
+        self._advert_log_times[key] = now
+
+        fields = protocol.advert_v2_fields(v2_frame) if v2_frame is not None else None
+        if fields is not None:
+            decoded = (
+                f"power=0x{fields['power']:02X} mode=0x{fields['mode']:02X} "
+                f"fx=0x{fields['fx']:02X} speed={fields['speed']} "
+                f"hue={fields['hue']} sat={fields['saturation']} V={fields['value']} "
+                f"cct={fields['cct']} cctV={fields['cct_value']}"
+            )
+        elif result:
+            decoded = (
+                f"power={result.get('power_state')} mode={result.get('color_mode')} "
+                f"fx={result.get('effect_id')} speed={result.get('effect_speed')} "
+                f"rgb={result.get('rgb')} V%={result.get('brightness_percent')} "
+                f"cct%={result.get('color_temp_percent')} ({result.get('format', 'format_b')})"
+            )
+        else:
+            decoded = "none"
+        _LOGGER.debug(
+            "[%s] Advert via %s (rssi %s): ble_v=%s manu=%s svc=%s raw=%s state: %s -> %s",
+            self._name, source, rssi, self._ble_version, manu_hex, svc_hex,
+            bytes(raw).hex() if raw else None, decoded, decision,
+        )
+
+    def _apply_advert_result(self, result: dict) -> bool:
+        """Apply the state fields parse_manufacturer_data read from an advert.
+
+        Returns True if anything changed. Does not notify the callbacks.
+        """
+        changed = False
 
         # Power state
         if result.get("power_state") is not None:
             if self._is_on != result["power_state"]:
                 self._is_on = result["power_state"]
                 changed = True
-
-        # Firmware version and BLE version from manufacturer data
-        if result.get("fw_version"):
-            self._fw_version = result["fw_version"]
-        # Also extract BLE version from manufacturer data if not already set from service data
-        # BLE version is byte 1 of manufacturer data and indicates firmware capabilities
-        if result.get("ble_version") is not None and self._ble_version is None:
-            self._ble_version = result["ble_version"]
-            _LOGGER.debug(
-                "[%s] BLE version from manufacturer data: %d",
-                self._name, self._ble_version
-            )
-        # LED version (byte 11 of identity-carrying manufacturer data). With
-        # service data present the manufacturer data is state only and the
-        # service data has already supplied the value.
-        if result.get("led_version") is not None and not service_data:
-            self._led_version = result["led_version"]
 
         # Color mode and associated values
         color_mode = result.get("color_mode")
@@ -3649,6 +4401,22 @@ class LEDNetWFDevice:
             # CCT/White mode - update color temperature
             temp_pct = result.get("color_temp_percent")
             bright_pct = result.get("brightness_percent")
+            white_kelvin = result.get("white_kelvin")
+            white_brightness = result.get("white_brightness")
+
+            if white_kelvin is not None and white_brightness is not None:
+                # RGBCW bulb (issue #106): already in kelvin and 0-255, the
+                # same values the 0x81 reply gives, so the two never disagree
+                if self._color_temp_kelvin != white_kelvin:
+                    self._color_temp_kelvin = white_kelvin
+                    changed = True
+                if self._brightness != white_brightness:
+                    self._brightness = white_brightness
+                    changed = True
+                # Clear a stale colour or effect even when the values match
+                if self._rgb is not None or self._effect is not None:
+                    changed = True
+                temp_pct = bright_pct = None
 
             if temp_pct is not None and not self.has_fixed_white:
                 # Convert percent to Kelvin
@@ -3778,8 +4546,10 @@ class LEDNetWFDevice:
                     self._effect, self._rgb, self._effect_speed, self._brightness
                 )
 
-        elif color_mode == "sound_reactive":
-            # Sound reactive mode (built-in microphone)
+        elif color_mode == "sound_reactive" and self.has_builtin_mic:
+            # Sound reactive mode (built-in microphone). Only on products with
+            # a mic, as on the 0x81 reply path and in the effect list (audit
+            # item music-07); elsewhere the mode byte means something else.
             # Byte 17 is SENSITIVITY - shown on the speed slider while this mode runs
             # RGB from bytes 18-20 is real-time color (changes with sound)
             effect_speed = result.get("effect_speed")  # Sensitivity as 0-100%
@@ -3803,9 +4573,6 @@ class LEDNetWFDevice:
             if changed:
                 _LOGGER.debug("Advertisement updated sound reactive: sensitivity=%s%%",
                               self._mic_sensitivity)
-
-        if changed:
-            self._notify_callbacks()
 
         return changed
 
@@ -3971,4 +4738,7 @@ class LEDNetWFDevice:
             self._disconnect_timer = None
 
         await self._disconnect()
+        if self._availability_timer:
+            self._availability_timer.cancel()
+            self._availability_timer = None
         self._callbacks.clear()

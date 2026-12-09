@@ -12,7 +12,7 @@ from __future__ import annotations
 import colorsys
 import logging
 from functools import lru_cache
-from typing import Final, Tuple
+from typing import Final, Iterable, Tuple
 
 from .const import (
     EffectType,
@@ -21,6 +21,8 @@ from .const import (
     IOTBT_E0_MAX_FX_BY_PRODUCT,
     IOTBT_E0_MUSIC_EFFECTS,
     IOTBT_E0_HIDDEN_MUSIC_BY_PRODUCT,
+    IOTBT_E0_MULTICOLOUR_PRESETS,
+    IOTBT_E0_MULTICOLOUR_PRODUCT_IDS,
     IOTBT_E0_MUSIC_V2_EFFECTS,
     IOTBT_E0_MUSIC_V2_SYMPHONY_EFFECTS,
     IOTBT_E0_MUSIC_V2_SYMPHONY_PRODUCT_IDS,
@@ -31,6 +33,8 @@ from .const import (
     IOTBT_E0_WHITE_SCENE_IDS,
     MIN_KELVIN,
     MAX_KELVIN,
+    RGBCW_BULB_STATE_PRODUCT_IDS,
+    RGBCW_BULB_WHITE_MODES,
     SYMPHONY_BG_COLOR_EFFECTS,
     SOUND_REACTIVE_MARKER,
     CANDLE_MODE_MARKER,
@@ -107,6 +111,115 @@ def wrap_command(raw_payload: bytes, cmd_family: int = 0x0b, seq: int = 0) -> by
     return packet
 
 
+# Largest packet (segment) the apps build, by header version: the cap in
+# getTransportMaxLength. The v0 continuation header has a one-byte length, so
+# the v0 cap also keeps that byte in range.
+SEGMENT_MAX_V0: Final = 255
+SEGMENT_MAX_V1: Final = 512
+# The ATT MTU the vendor apps ask for (186 below BLE version 8) and what they
+# subtract from the negotiated MTU to get the packet size.
+APP_REQUESTED_MTU: Final = 186
+APP_MTU_OVERHEAD: Final = 4
+
+
+def segment_size_for_mtu(mtu: int | None, version: int = 0) -> int:
+    """Packet size the vendor apps would split at for an ATT MTU.
+
+    Both apps: packetSize = min(MTU field, 255), or 512 for the v1 header
+    (ZGHBWriteUtils.getTransportMaxLength), where the MTU field is the
+    negotiated ATT MTU - 4 (HBConnectionImpl.onMtuChanged).
+
+    mtu None or 23 (the BLE default, and what bleak's BlueZ backend reports
+    before it has read the real value) means unknown: the apps never write on
+    an unnegotiated link (a failed MTU exchange disconnects), so the app's own
+    request of 186 is assumed, which gives 182. Unsplit frames of up to 232
+    bytes (EC 13 with 30 zones) already work, so the real links carry at least
+    that much in one write.
+    """
+    cap = SEGMENT_MAX_V1 if version == 1 else SEGMENT_MAX_V0
+    if mtu is None or mtu <= 23:
+        mtu = APP_REQUESTED_MTU
+    return min(mtu - APP_MTU_OVERHEAD, cap)
+
+
+def segment_command(
+    raw_payload: bytes,
+    cmd_family: int = 0x0B,
+    seq: int = 0,
+    max_segment: int = APP_REQUESTED_MTU - APP_MTU_OVERHEAD,
+    version: int = 0,
+) -> list[bytearray]:
+    """Split a payload into the apps' lower-transport-layer packets.
+
+    A port of LowerTransportLayerEncoder.generator (v0) and generatorV1 (v1),
+    identical in both vendor apps' Java layers: ZENGGE
+    com/zengge/hagallbjarkan/protocol/zgble/LowerTransportLayerEncoder.java:36-79
+    (v1 :81-124, headers :126-164), Dazzle Bright the same file :35-78. The
+    Dazzle Bright Dart stack has the same layout
+    (zg_ble_protocol/src/transport_protocol.dart createGattSendPackages,
+    createPackageHeader, createSubPackageHeader).
+
+    max_segment is the largest packet, header included (the apps' packetSize).
+
+    A payload of at most max_segment - 8 bytes (v0) is one packet, byte for
+    byte what wrap_command builds. A longer one is split:
+
+      first:  40 SS 00 00 TH TL (max-7) CC + payload[0 : max-8]
+      next:   40 SS IH IL LL + up to max-5 payload bytes
+      last:   as next, with 0x8000 OR'd into the index
+
+    40 is the control byte with the segmented bit (bit 6) set; protect and ack
+    bits are clear, as in ZGHBWriteUtils.write. SS is the same sequence number
+    in every packet of the frame. TH TL is the whole payload length, IH IL the
+    segment index (1, 2, ...), LL the payload bytes in that packet. The first
+    packet's byte 6 is its payload bytes + 1, as in the unsplit header.
+
+    v1 (BLE version 8 and above in the apps): 9-byte first header with a
+    two-byte segment length (`41 SS 00 00 TH TL (max-8)H (max-8)L CC`), 6-byte
+    continuation header with a two-byte length (`41 SS IH IL LH LL`).
+    """
+    if version not in (0, 1):
+        raise ValueError(f"transport version {version} is not 0 or 1")
+    head = 8 if version == 0 else 9  # first / single packet header
+    sub = 5 if version == 0 else 6  # continuation header
+    cap = SEGMENT_MAX_V0 if version == 0 else SEGMENT_MAX_V1
+    if not head < max_segment <= cap:
+        raise ValueError(f"max_segment {max_segment} is outside {head + 1}..{cap}")
+    payload = bytes(raw_payload)
+    total = len(payload)
+    seq &= 0xFF
+    ver = version & 0x03
+
+    def first_header(segmented: bool, frag: int, seg_len: int) -> bytearray:
+        hdr = bytearray([(0x40 if segmented else 0x00) | ver, seq, frag >> 8, frag & 0xFF,
+                         (total >> 8) & 0xFF, total & 0xFF])
+        if version == 0:
+            hdr.append(seg_len & 0xFF)
+        else:
+            hdr += bytes([(seg_len >> 8) & 0xFF, seg_len & 0xFF])
+        hdr.append(cmd_family & 0xFF)
+        return hdr
+
+    first_cap = max_segment - head
+    if total <= first_cap:
+        return [first_header(False, 0x8000, total + 1) + payload]
+
+    # The first packet is exactly max_segment long; seg_len = its bytes + 1.
+    packets = [first_header(True, 0x0000, first_cap + 1) + payload[:first_cap]]
+    step = max_segment - sub
+    offsets = list(range(first_cap, total, step))
+    for index, start in enumerate(offsets, start=1):
+        chunk = payload[start:start + step]
+        frag = index | 0x8000 if index == len(offsets) else index
+        hdr = bytearray([0x40 | ver, seq, frag >> 8, frag & 0xFF])
+        if version == 0:
+            hdr.append(len(chunk))
+        else:
+            hdr += bytes([len(chunk) >> 8, len(chunk) & 0xFF])
+        packets.append(hdr + chunk)
+    return packets
+
+
 def unwrap_response(data: bytes) -> bytes | None:
     """
     Extract payload from transport layer response.
@@ -157,6 +270,32 @@ def kelvin_to_ww_cw(kelvin: int, brightness: int = 255) -> Tuple[int, int]:
     ww = int(warm_ratio * brightness)
     cw = int(cool_ratio * brightness)
     return (ww, cw)
+
+
+def decode_rgbcw_bulb_white(
+    product_id: int | None, mode_type: int, ww: int, cw: int
+) -> Tuple[int, int] | None:
+    """
+    Decode white/CCT state for the RGBCW bulbs in RGBCW_BULB_STATE_PRODUCT_IDS.
+
+    Source: ZENGGE RGBCWBulbDeviceInfo.o0() (white when the mode byte is
+    0x61/0x62/0x63/0xA1/0xA2 and WW or CW is above zero), brightness
+    (WW + CW) / 255, colour temperature CW / (WW + CW) mapped linearly from
+    2700 K to 6500 K (BaseDeviceInfo). Issue #106.
+
+    Returns (brightness 0-255, kelvin) in white mode, or None when the product
+    is not one of these bulbs or the frame is RGB (WW = CW = 0 included).
+    """
+    if product_id not in RGBCW_BULB_STATE_PRODUCT_IDS:
+        return None
+    if mode_type not in RGBCW_BULB_WHITE_MODES:
+        return None
+    total = ww + cw
+    if total <= 0:
+        return None
+    brightness = min(255, total)
+    kelvin = int(MIN_KELVIN + (MAX_KELVIN - MIN_KELVIN) * cw / total)
+    return (brightness, kelvin)
 
 
 # =============================================================================
@@ -488,6 +627,56 @@ def build_iotbt_e0_paint_command(
         white = round(bright * max(0, min(255, w)) / 255)
         raw_cmd += bytearray([0x00, hs_hi, hs_lo, val, 0x00, white, 0x00])
     return wrap_command(raw_cmd, cmd_family=0x0A)
+
+
+def build_iotbt_e0_multicolour_command(
+    colors: list[tuple[int, int, int]] | tuple[tuple[int, int, int], ...],
+    brightness: int = 100,
+) -> bytearray:
+    """Static multi-colour preset (EC 07) for the E0 01 family.
+
+        EC 07 00 <brightness 1-100> <n> n * [hs_hi hs_lo V cct cctV]
+
+    hs = ((hue & 0x1FF) << 7) | (sat & 0x7F), hue 0-359, sat and V 0-100, cct
+    and cctV 0. No checksum. From buildP3StaticColorfulRandomCmd in both
+    vendor apps (Dazzle Bright :279, ZENGGE
+    command_protocol_lib/wifi&ble/P3_1314_EC.dart:265). Confirmed on product
+    197 (issue #126): EC 07 00 64 02 05 64 64 00 00 87 64 64 00 00 lit the
+    string orange and purple (hue 10 and 270, sat 100).
+
+    colors: (r, g, b), 0-255. Each entry's V is the colour's own value (100
+    for a fully saturated or white colour); the overall level goes in byte 3.
+    cmd_family 0x0A, as EC 13 for this family.
+    """
+    raw_cmd = bytearray([0xEC, 0x07, 0x00, max(1, min(100, brightness)), len(colors) & 0xFF])
+    for r, g, b in colors:
+        h, s, v = rgb_to_hsv(r, g, b)
+        hs_hi, hs_lo = pack_hue_saturation(h % 360, max(0, min(100, s)))
+        raw_cmd += bytearray([hs_hi, hs_lo, max(0, min(100, v)), 0x00, 0x00])
+    return wrap_command(raw_cmd, cmd_family=0x0A)
+
+
+def parse_iotbt_e0_state2(data: bytes) -> dict | None:
+    """Read the mode, colour and speed fields of an E0 01 family EA 81 reply.
+
+    Layout (both vendor apps, Dazzle Bright analysis/C_state_parsing.md 3.1-3.3):
+    6 power, 7 mode, 8 mode value (fx), 9 speed, 10 colour type, 11-12 packed
+    hue/sat (hue = b11 << 1 | b12 >> 7, sat = b12 & 0x7F), 13 V 0-100, 14 cct,
+    15 cctV. What byte 7 means is per product (const.IOTBT_E0_READBACK_MODES).
+    None if the frame is too short.
+    """
+    if len(data) < 16 or data[0] != 0xEA or data[1] != 0x81:
+        return None
+    return {
+        "mode": data[7],
+        "fx": data[8],
+        "speed": data[9],
+        "hue": ((data[11] << 1) | (data[12] >> 7)) % 360,
+        "saturation": min(100, data[12] & 0x7F),
+        "value": min(100, data[13]),
+        "cct": data[14],
+        "cct_value": data[15],
+    }
 
 
 # Scene payloads (E1 21 ...) for the same family. Keyed like const.IOTBT_E0_EFFECTS.
@@ -933,6 +1122,10 @@ def iotbt_e0_hidden_scenes(
     if product_id not in IOTBT_E0_WARM_WHITE_PRODUCT_IDS:
         # White-LED scenes show nothing without a warm-white channel.
         hidden.update(IOTBT_E0_WHITE_SCENE_IDS)
+    if product_id not in IOTBT_E0_MULTICOLOUR_PRODUCT_IDS:
+        # EC 07 multi-colour presets: only the products the vendor app sends
+        # them to.
+        hidden.update(IOTBT_E0_MULTICOLOUR_PRESETS)
     for eid in IOTBT_E0_EFFECTS:
         template = table.get(eid)
         if template is None or eid in versioned:
@@ -1340,6 +1533,8 @@ def iotbt_music_default_sensitivity(effect_type: EffectType, effect_id: int) -> 
     if effect_id in (SOUND_REACTIVE_MARKER, CANDLE_MODE_MARKER):
         return None
     if effect_type == EffectType.IOTBT_E0:
+        if effect_id in IOTBT_E0_MULTICOLOUR_PRESETS:
+            return None
         if effect_id in IOTBT_E0_MUSIC_V2_MODES:
             return IOTBT_E0_MUSIC_V2_DEFAULT_SENSITIVITY
         if effect_id >= 0x100:
@@ -1749,6 +1944,188 @@ def build_iotbt_segment_led_commit_command(
         0x00,
     ])
     return wrap_command(raw_cmd, cmd_family=0x0B)
+
+
+# Fixed bytes of the 0xE1 0x0D paint command, as the vendor app sends them.
+IOTBT_SEGMENT_PAINT_COMMAND = bytes([0xE1, 0x0D])
+# Motion settings the app sends while the picture stands still
+IOTBT_SEGMENT_PAINT_STILL = 0x00
+IOTBT_SEGMENT_PAINT_DIRECTION = 0x01
+IOTBT_SEGMENT_PAINT_DENSITY = 0x50
+IOTBT_SEGMENT_PAINT_SPEED = 0x64
+IOTBT_SEGMENT_PAINT_TAIL = 0x64
+# The wrapper's length + 1 byte is one byte wide, so the payload is at most 254
+# bytes: 11 fixed bytes and a mask of up to 243 bytes.
+IOTBT_SEGMENT_PAINT_MAX_LEDS = (254 - 11) * 8
+
+
+def build_iotbt_segment_paint_command(
+    leds: Iterable[int],
+    led_count: int,
+    hue: int,
+    saturation: int,
+    value: int,
+    *,
+    motion: int = IOTBT_SEGMENT_PAINT_STILL,
+    direction: int = IOTBT_SEGMENT_PAINT_DIRECTION,
+    density: int = IOTBT_SEGMENT_PAINT_DENSITY,
+    speed: int = IOTBT_SEGMENT_PAINT_SPEED,
+) -> bytearray:
+    """
+    Build the segment-family paint command (0xE1 0x0D): one colour on chosen LEDs.
+
+    Source: HCI capture of the vendor app (Magic Home Pro 1.6.5) on its paint
+    page ("Smear", database function smear_hc3), lamp IOTBTB6D, product 170,
+    200 LEDs. Payload:
+        E1 0D <motion> <direction> <density> <speed> 00 <hs_hi> <hs_lo> <V> 64 <mask>
+    - motion: how the lamp animates the whole picture. 0 still. The app's
+      motion list as numbers: see paint.MOTIONS. The app sends the current
+      motion in every paint command, so a command with motion 0 stops it.
+    - direction: 1 or 2. 2 reverses accumulation (motion 8), tested on the
+      lamp. The flowing motions have a number for each direction instead.
+    - density, speed: 0-100, the app's sliders (defaults 80 and 100).
+    - hs_hi hs_lo: (hue << 7) | sat, the colour encoding of 0xE1 0x01 and
+      0xE1 0x03. The capture only has saturated even hues (00, 1E, 3C), so
+      the packing is inferred from the rest of the family.
+    - V: value 0-100. V = 0 turns the masked LEDs off (tested on the lamp).
+    - mask: one bit per LED, LED 1 = bit 7 of the first byte, ceil(led_count / 8)
+      bytes. The app sends 25 bytes for 200 LEDs.
+    - Byte 6 and the 64 after V were the same in every frame; their meaning
+      is not known.
+
+    One command paints one colour. LEDs outside the mask keep their colour, so
+    a picture takes one command per colour. The app's command for a colour
+    carries every LED of that colour on its canvas, not only the ones just
+    touched. cmdId 0x0A, as in the capture.
+    """
+    if not 1 <= led_count <= IOTBT_SEGMENT_PAINT_MAX_LEDS:
+        raise ValueError(f"led_count {led_count} outside 1-{IOTBT_SEGMENT_PAINT_MAX_LEDS}")
+    mask = bytearray((led_count + 7) // 8)
+    for led in leds:
+        if 1 <= led <= led_count:
+            mask[(led - 1) // 8] |= 0x80 >> ((led - 1) % 8)
+    hs_hi, hs_lo = pack_hue_saturation(hue % 360, max(0, min(100, saturation)))
+    payload = bytearray(IOTBT_SEGMENT_PAINT_COMMAND)
+    payload += bytes([
+        motion & 0xFF,
+        direction & 0xFF,
+        max(0, min(100, density)),
+        max(0, min(100, speed)),
+        0x00,
+    ])
+    payload += bytes([hs_hi, hs_lo, max(0, min(100, value)), IOTBT_SEGMENT_PAINT_TAIL])
+    payload += mask
+    return wrap_command(payload, cmd_family=0x0A)
+
+
+# Whole-picture paint frames (0x59): one RGB triple per LED, LED 1 first.
+# Both are returned without the transport header; send them with
+# device._send_command_segmented (cmdId 0x0B), which splits a frame that is
+# longer than one write.
+PAINT_59_COMMAND: Final = 0x59
+# FillLight (0x1D): the LED count is one byte in its 62/63 LED settings.
+FILLLIGHT_PAINT_MAX_LEDS: Final = 255
+# 0xA3 family: the frame length field is two bytes (3N + 9 <= 0xFFFF).
+SYMPHONY_PAINT_MAX_LEDS: Final = (0xFFFF - 9) // 3
+
+
+def _rgb_bytes(colours_rgb: Iterable[Iterable[int]]) -> bytearray:
+    out = bytearray()
+    for colour in colours_rgb:
+        red, green, blue = (max(0, min(255, int(c))) for c in colour)
+        out += bytes([red, green, blue])
+    return out
+
+
+def build_filllight_paint_command(
+    colours_rgb: Iterable[Iterable[int]],
+    mode: int = 1,
+    speed: int = 50,
+    brightness: int = 100,
+    clockwise: int = 1,
+) -> bytes:
+    """
+    Build the FillLight (product 0x1D) whole-picture paint frame (0x59).
+
+    Source: ZENGGE Flutter app, SmearFillLightCommand.getCommandData
+    (blutter-out/asm/flutter_control_pages/command/comman_for_fill_light.dart:2663-3312),
+    sent by the "Smear" tab (pages/fill_light/smear/effect.dart) on every change.
+    Raw payload, returned without the transport header:
+        59 {R G B} x N <mode> <speed> <brightness> <clockwise> <cks>
+    - R G B: plain 8-bit colour per LED (Color.red/green/blue, :2700-2950),
+      LED 1 first. No mask, no index.
+    - mode: field_f of the command, the mode list's value (state.dart initState
+      :215-412, ValueModel field_13): 1 Static, 2 Stream, 3 Strobe, 4 Jump. The
+      app lists Stream twice, once clockwise and once anticlockwise; choosing a
+      mode also sets the clockwise flag (lighting_effects.dart:1747-1831,
+      smear/view.dart closure 0x19658d0 -> onChangeClockwise).
+    - speed: BaseTools.countValueFromRangeMin(0, 100, 1, 100, uiSpeed) (:3018,
+      base_tools.dart:224-340) = 1 + 99 * ui / 100, clamped to 1-100. Not
+      inverted. Taken here as the wire value 1-100.
+    - brightness: graffitiBrightness (cmd field_1f), app default 50.
+    - clockwise: bool -> 1 / 0 (tst #0x10; cset ne, :3149). 1 is clockwise.
+    - cks: sum of all previous bytes & 0xFF (:3186-3240).
+
+    Verified on the maintainer's FillLight (9 Dec 2026): 59 + 60 x RGB +
+    01 32 64 01 + cks, cmdId 0x0B, painted LED 1-N in order. A shorter frame
+    (40 RGB of 48 LEDs) painted only those 40 and left the rest unchanged.
+    """
+    payload = bytearray([PAINT_59_COMMAND])
+    payload += _rgb_bytes(colours_rgb)
+    payload += bytes([
+        mode & 0xFF,
+        max(1, min(100, int(speed))),
+        max(0, min(100, int(brightness))),
+        1 if clockwise else 0,
+    ])
+    payload.append(calculate_checksum(payload))
+    return bytes(payload)
+
+
+def build_symphony_static_colourful_command(
+    colours_rgb: Iterable[Iterable[int]],
+    mode: int = 1,
+    speed: int = 100,
+    direction: int = 1,
+) -> bytes:
+    """
+    Build the 0xA3-family "static colourful" whole-picture frame (0x59).
+
+    Source: ZENGGE / LEDnetWF Java app, COMM/Protocol/e.java:15-55, reached from
+    the "static colourful" tab (n7) of Ctrl_Mini_RGB_Symphony_new_0xA3 and its
+    subclasses 0xA4, 0xA7, 0xA9 (Device/Type/*.java). Raw payload, returned
+    without the transport header:
+        59 <L_hi L_lo> {R G B} x N <N_hi N_lo> <mode> <speed> <direction> <cks>
+    - L = 3N + 9, the whole frame including 0x59 and the checksum (:32-38).
+    - R G B: plain 8-bit colour per LED, LED 1 first (:40-46).
+    - mode: StaticColorfulMode.commandType, 1 Static, 2 Running, 3 Strobe,
+      4 Jump, 5 Breathe, 6 Twinkly (Model/colorful/StaticColorfulMode.java).
+      The app's mode picker never offers Breathe and offers Twinkly only on
+      0xA9 (ActivityStaticColorfulSetting.k1).
+    - speed: 1-100, app default 100.
+    - direction: 0 or 1, app default 1; the app has no control for it, only
+      presets (StaticColorful.java:76-136). 0 taken as reverse.
+    - cks: low byte of the sum of the 3N + 8 bytes before it (b.b, :54).
+    The app sends it with cmdId 0x0B. N is the device's LED count (0x81 bytes
+    11-12, which the app sets to points x segments), 150 on 0xA7 (:21).
+
+    Verified on the maintainer's 0xA3 (9 Dec 2026): N = 90, a 279-byte frame
+    sent through device._send_command_segmented painted correctly.
+    """
+    rgb = _rgb_bytes(colours_rgb)
+    count = len(rgb) // 3
+    length = 3 * count + 9
+    payload = bytearray([PAINT_59_COMMAND, (length >> 8) & 0xFF, length & 0xFF])
+    payload += rgb
+    payload += bytes([
+        (count >> 8) & 0xFF,
+        count & 0xFF,
+        mode & 0xFF,
+        max(1, min(100, int(speed))),
+        direction & 0xFF,
+    ])
+    payload.append(calculate_checksum(payload))
+    return bytes(payload)
 
 
 def build_ring_led_settings_command(
@@ -2343,6 +2720,11 @@ def build_effect_command(
           Speed parameter is used as mic sensitivity for music mode
     """
     if effect_type == EffectType.IOTBT_E0:
+        if effect_id in IOTBT_E0_MULTICOLOUR_PRESETS:
+            # EC 07 multi-colour preset; no speed.
+            return build_iotbt_e0_multicolour_command(
+                IOTBT_E0_MULTICOLOUR_PRESETS[effect_id], brightness
+            )
         if effect_id in IOTBT_E0_MUSIC_V2_MODES:
             # E1 24 music mode; speed carries the mic sensitivity here too.
             return build_iotbt_e0_music_v2_command(effect_id, brightness, speed)
@@ -3107,6 +3489,86 @@ def product_id_from_name(device_name: str | None) -> int | None:
 
 
 # AD types that carry data this integration reads from adverts.
+# Manufacturer data company IDs the vendor apps accept: high byte 0x5A, 0x5B or
+# 0x5C. Bleak gives the company ID as the dict key, so the range is
+# 0x5A00-0x5CFF. Both apps' native scanner (hagallbjarkan ZGHBDevice.java
+# getManufacturer, Dazzle Bright and ZENGGE builds) checks the high byte for 90,
+# 91 and 92 and nothing else. Service data UUIDs are matched more widely
+# (0x5A-0x5E, see get_service_data_from_advertisement).
+ZENGGE_COMPANY_ID_MIN: Final = 0x5A00
+ZENGGE_COMPANY_ID_MAX: Final = 0x5CFF
+
+
+def is_zengge_company_id(company_id: int) -> bool:
+    """Return True for a manufacturer data company ID the vendor apps accept."""
+    return ZENGGE_COMPANY_ID_MIN <= company_id <= ZENGGE_COMPANY_ID_MAX
+
+
+def advert_v2_state(
+    manu_data: dict[int, bytes] | None,
+    has_service_data: bool,
+    ble_version: int | None,
+) -> bytes | None:
+    """Return the V2 state array of a BLE v6+ state-only advert, or None.
+
+    When an advert also carries service data, the manufacturer data holds state
+    only (no MAC, no product ID). The native scanner (ZGHBDevice.java, service
+    data branch) takes the state from it as follows, in Bleak offsets (company
+    ID stripped):
+
+    - BLE v7 and later: data[1:26], 25 bytes, needing 26 bytes or more. A
+      27th byte, when present, is the icon flag and is not state.
+    - BLE v6: data[1:], all of it.
+
+    The app then prepends EA 81 00 <pid hi> <pid lo> <led ver> and runs the same
+    state parser as for notifications (Dazzle Bright
+    DeviceStateBusiness._onBLEChannelDeviceUpdate, business.dart:8539 and
+    8757-8840). So data[1 + c] is EA 81 byte c + 6.
+
+    BLE v5 and older adverts are not V2 state and return None: their decode is
+    in parse_manufacturer_data. Byte 1 must be a power marker (0x23 / 0x24),
+    the same test parse_manufacturer_data uses to tell state-only manufacturer
+    data from Format B identity data.
+    """
+    if not manu_data or not has_service_data or ble_version is None or ble_version < 6:
+        return None
+    for company_id, data in manu_data.items():
+        if not is_zengge_company_id(company_id) or len(data) < 2:
+            continue
+        if (data[1] & 0xFF) not in (0x23, 0x24):
+            continue
+        if ble_version >= 7:
+            if len(data) < 26:
+                continue
+            return bytes(data[1:26])
+        return bytes(data[1:])
+    return None
+
+
+def build_advert_state_frame(state: bytes, product_id: int, led_version: int) -> bytes:
+    """Build the EA 81 frame the vendor apps make from an advert's V2 state.
+
+    EA 81 00 <pid hi> <pid lo> <led ver> + state (business.dart:8757-8840).
+    """
+    return bytes([
+        0xEA, 0x81, 0x00, (product_id >> 8) & 0xFF, product_id & 0xFF, led_version & 0xFF,
+    ]) + bytes(state)
+
+
+def advert_v2_fields(frame: bytes) -> dict | None:
+    """Return the shared V2 fields of an advert EA 81 frame, for the debug log.
+
+    power [6], mode [7], fx [8], speed [9], colour type [10], hue/sat [11:13],
+    V [13], cct [14], cctV [15]. None if the frame is too short.
+    """
+    fields = parse_iotbt_e0_state2(frame)
+    if fields is None:
+        return None
+    fields["power"] = frame[6]
+    fields["colour_type"] = frame[10]
+    return fields
+
+
 _AD_TYPE_MANUFACTURER = 0xFF
 _AD_TYPES_SERVICE_DATA = frozenset({0x16, 0x20, 0x21})  # 16-, 32-, 128-bit UUID
 
@@ -3294,7 +3756,7 @@ def parse_manufacturer_data(
         advertised_product_id = None
         if not has_service_data:
             for manu_id, data in manu_data.items():
-                if not (0x5A00 <= manu_id <= 0x5AFF) or len(data) != 27:
+                if not is_zengge_company_id(manu_id) or len(data) != 27:
                     continue
                 if (data[1] & 0xFF) in (0x23, 0x24):
                     continue  # State-only frame, no identity in it
@@ -3424,19 +3886,21 @@ def parse_manufacturer_data(
                 log_prefix, len(data)
             )
 
-    # Find valid company ID in 0x5A** range (23040-23295)
-    # Source: protocol_docs/03_manufacturer_data_parsing.md
-    VALID_COMPANY_ID_MIN = 23040  # 0x5A00
-    VALID_COMPANY_ID_MAX = 23295  # 0x5AFF
-
+    # Find a valid company ID, 0x5A00-0x5CFF (ZGHBDevice.java getManufacturer:
+    # high byte 0x5A, 0x5B or 0x5C). Source: protocol_docs/02_manufacturer_data.md
     for manu_id, data in manu_data.items():
-        if not (VALID_COMPANY_ID_MIN <= manu_id <= VALID_COMPANY_ID_MAX):
+        if not is_zengge_company_id(manu_id):
             continue
 
-        if len(data) != 27:
+        # Format B identity data is exactly 27 bytes. State-only data (service
+        # data in the same advert, power marker in byte 1) needs 26 or more:
+        # the app copies 25 state bytes from byte 1 and reads a 27th byte, the
+        # icon flag, only when it is there (ZGHBDevice.java, service data branch).
+        state_only = has_service_data and len(data) >= 2 and (data[1] & 0xFF) in (0x23, 0x24)
+        if (state_only and len(data) < 26) or (not state_only and len(data) != 27):
             _LOGGER.debug(
-                "Manufacturer data wrong length: %d bytes (expected 27), company_id=0x%04X",
-                len(data), manu_id
+                "Manufacturer data wrong length: %d bytes (expected %s), company_id=0x%04X",
+                len(data), "26 or more" if state_only else "27", manu_id
             )
             continue
 
@@ -3545,6 +4009,14 @@ def parse_manufacturer_data(
         firmware_ver = data[10]
         led_version = data[11]
         fw_version = f"{firmware_ver:02X}.{led_version:02X}"
+        # Firmware number and feature flags as the app reads them from a
+        # manufacturer-data-only advert (Surplife ZGHBDevice.setDeviceInfo,
+        # offsets there are +2 for the company ID): low byte 10, and from BLE
+        # v6 the high bits in byte 12 >> 2. Flags are byte 13 bits 0-4.
+        firmware_number = firmware_ver
+        if ble_version >= 6:
+            firmware_number |= (data[12] >> 2) << 8
+        firmware_flag = data[13] & 0x1F
 
         # Power state is byte 14 of state_data (0x23 = on, 0x24 = off)
         # Only available if ble_version >= 5
@@ -3569,11 +4041,37 @@ def parse_manufacturer_data(
         effect_id = None
         effect_speed = None
 
+        # RGBCW bulbs (RGBCW_BULB_STATE_PRODUCT_IDS) in white mode: brightness
+        # 0-255 and kelvin, same decode as the 0x81 reply (issue #106)
+        white_brightness = None
+        white_kelvin = None
+
         if ble_version >= 5 and len(data) >= 22:
             mode_type = data[15]  # 0x61=color/white, 0x25=effect
             sub_mode = data[16]
 
-            if mode_type == 0x61:
+            # The state block mirrors the 0x81 reply from byte 2: WW is
+            # data[21] and CW data[23]
+            rgbcw_white = None
+            if len(data) >= 24:
+                rgbcw_white = decode_rgbcw_bulb_white(
+                    product_id, mode_type, data[21], data[23]
+                )
+
+            if rgbcw_white is not None:
+                white_brightness, white_kelvin = rgbcw_white
+                color_mode = 'cct'
+                brightness_percent = round(white_brightness * 100 / 255)
+                color_temp_percent = round(
+                    (white_kelvin - MIN_KELVIN) * 100 / (MAX_KELVIN - MIN_KELVIN)
+                )
+                _LOGGER.debug(
+                    "%sManu data RGBCW bulb white (0x%02X/0x%02X): WW=%d CW=%d -> "
+                    "brightness=%d, %dK",
+                    log_prefix, mode_type, sub_mode, data[21], data[23],
+                    white_brightness, white_kelvin,
+                )
+            elif mode_type == 0x61:
                 # Color or white mode
                 if simple_effects and sub_mode == 0x23:
                     # SIMPLE devices echo the power state into sub_mode instead
@@ -3638,6 +4136,16 @@ def parse_manufacturer_data(
                     _LOGGER.debug(
                         "%sManu data unified state (0x61/0x%02X, flag 0x%02X): mode=%s rgb=%s",
                         log_prefix, sub_mode, data[24], color_mode, rgb
+                    )
+                elif product_id in RGBCW_BULB_STATE_PRODUCT_IDS:
+                    # RGBCW bulbs: byte 16 is not a colour-mode flag (0x17 on
+                    # 0x35, issue #106). WW and CW are zero here, so this is RGB
+                    # (ZENGGE RGBCWBulbDeviceInfo.o0()).
+                    color_mode = 'rgb'
+                    rgb = (data[18], data[19], data[20])
+                    _LOGGER.debug(
+                        "%sManu data RGBCW bulb RGB (0x61/0x%02X): rgb=%s",
+                        log_prefix, sub_mode, rgb
                     )
                 else:
                     # Log full state bytes for debugging unknown sub-modes
@@ -3751,6 +4259,8 @@ def parse_manufacturer_data(
             "ble_version": ble_version,
             "led_version": led_version,
             "fw_version": fw_version,
+            "firmware_ver": firmware_number,
+            "firmware_flag": firmware_flag,
             "manu_id": manu_id,
             "sta": sta,
             # State fields from bytes 15-21
@@ -3760,6 +4270,9 @@ def parse_manufacturer_data(
             "brightness_percent": brightness_percent,
             "effect_id": effect_id,
             "effect_speed": effect_speed,
+            # RGBCW bulb white mode only (issue #106), else None
+            "white_brightness": white_brightness,
+            "white_kelvin": white_kelvin,
         }
 
         # Log comprehensive summary of parsed manufacturer data
@@ -3877,6 +4390,10 @@ def parse_service_data(service_data: bytes) -> dict | None:
         led_version = service_data[11] & 0xFF
         flags = service_data[12] & 0xFF
         flags2 = service_data[13] & 0xFF
+        # From BLE v6 the high bits of the firmware number are byte 12 >> 2,
+        # as in the raw-AD branch below and both apps (doc 02).
+        if ble_version >= 6:
+            firmware_ver |= (flags >> 2) << 8
 
         mac_address = ":".join(f"{b:02X}" for b in mac_bytes)
 
@@ -3907,7 +4424,10 @@ def parse_service_data(service_data: bytes) -> dict | None:
             "flags2": flags2,
             "firmware_ver": firmware_ver,
             "firmware_ver_str": str(firmware_ver),
-            "firmware_flag": flags,
+            # The apps keep bits 0-4 of byte 12 as the firmware flag (fwTag);
+            # bits 0-1 are also the check-key flag and bits 2-7 the firmware
+            # version high part (Dazzle Bright ble_stack.dart _parseZGBleDevice).
+            "firmware_flag": flags & 0x1F,
             "product_id": 0,  # Capability lookup key, deliberately not the real ID
         }
 
@@ -4117,7 +4637,7 @@ def is_iotbt_segment_from_manu_data(manu_data: dict[int, bytes]) -> bool:
     IOTBT-named devices come in two protocol families:
     - Old Telink BLE Mesh: advertise company ID 0x1102 (4354), use 0x71 power /
       0xE2 hue color / 0xE0 0x02 effects.
-    - Newer segment variant: advertise a ZengGe company ID (0x5A00-0x5AFF) with the
+    - Newer segment variant: advertise a ZengGe company ID (0x5A00-0x5CFF) with the
       standard wrapped 0x81 protocol, use 0x3B power / 0xE1 0x03 color / 0xE1 0x01
       effects.
 
@@ -4138,18 +4658,14 @@ def is_iotbt_segment_from_manu_data(manu_data: dict[int, bytes]) -> bool:
     if not manu_data:
         return False
 
-    ZENGGE_COMPANY_ID_MIN = 0x5A00  # 23040
-    ZENGGE_COMPANY_ID_MAX = 0x5AFF  # 23295
     TELINK_COMPANY_ID = 0x1102      # 4354
 
     if TELINK_COMPANY_ID in manu_data:
         # Genuine Telink BLE Mesh IOTBT - not a segment variant.
         return False
 
-    return any(
-        ZENGGE_COMPANY_ID_MIN <= cid <= ZENGGE_COMPANY_ID_MAX
-        for cid in manu_data
-    )
+    # ZengGe company IDs 0x5A00-0x5CFF, the range the vendor apps accept
+    return any(is_zengge_company_id(cid) for cid in manu_data)
 
 
 # Bit in service-data flags2 (byte 13) that distinguishes the segment command set
@@ -4183,6 +4699,7 @@ def is_iotbt_segment_from_flags2(flags2: int | None) -> bool:
 # Byte 7 of a segment-family 0xEA 0x81 state frame: which kind of output is running.
 IOTBT_SEGMENT_STATE_STATIC = 0x24  # static colour (0xE1 0x03); byte 8 reads 0x01
 IOTBT_SEGMENT_STATE_MODE = 0x25    # white mode or a scene, told apart by byte 8
+IOTBT_SEGMENT_STATE_PAINT = 0x66   # paint (0xE1 0x0D); product 170 capture, byte 8 reads 0x01
 # Byte 8 value for white mode (0xE0 0x01 ... <brightness>) when byte 7 is 0x25.
 IOTBT_SEGMENT_STATE_WHITE = 0x6F
 
@@ -4198,7 +4715,7 @@ def parse_iotbt_segment_state2(data: bytes) -> dict | None:
         [0:2]   EA 81
         [3:5]   product ID (big-endian)
         [6]     power: 0x23 on, 0x24 off
-        [7]     0x24 static colour, 0x25 white mode or scene
+        [7]     0x24 static colour, 0x25 white mode or scene, 0x66 paint
         [8]     0x01 for static colour; with [7] = 0x25: 0x6F white mode,
                 otherwise the device scene byte (0x01 is also a valid scene byte,
                 so [7] is what tells static colour and scene 0x01 apart)
@@ -4228,6 +4745,7 @@ def parse_iotbt_segment_state2(data: bytes) -> dict | None:
         "is_static_colour": output == IOTBT_SEGMENT_STATE_STATIC,
         "is_white_mode": output == IOTBT_SEGMENT_STATE_MODE and scene == IOTBT_SEGMENT_STATE_WHITE,
         "is_scene_mode": output == IOTBT_SEGMENT_STATE_MODE and scene != IOTBT_SEGMENT_STATE_WHITE,
+        "is_paint_mode": output == IOTBT_SEGMENT_STATE_PAINT,
         "scene": scene,
         "speed": data[9] & 0xFF,
         "hue": packed >> 7,

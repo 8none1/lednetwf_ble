@@ -6,16 +6,23 @@ import logging
 from homeassistant.components.bluetooth import (
     BluetoothCallbackMatcher,
     BluetoothChange,
+    BluetoothScanningMode,
     BluetoothServiceInfoBleak,
     async_last_service_info,
     async_register_callback,
+    async_track_unavailable,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_MAC, CONF_NAME, Platform
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.const import CONF_MAC, CONF_NAME, EVENT_HOMEASSISTANT_STOP, Platform
+from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.typing import ConfigType
 
 from .const import (
     DOMAIN,
+    CONF_MODEL,
     CONF_PRODUCT_ID,
     CONF_DISCONNECT_DELAY,
     CONF_LED_COUNT,
@@ -37,11 +44,19 @@ from .const import (
 )
 from .device import LEDNetWFDevice
 from .capabilities import CAPABILITIES
-from . import protocol
+from . import paint_api, protocol
 
 _LOGGER = logging.getLogger(__name__)
 
 PLATFORMS: list[Platform] = [Platform.LIGHT, Platform.NUMBER]
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Set up what all lights share: the paint card and its stored pictures."""
+    await paint_api.async_setup_paint(hass)
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -53,6 +68,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     name = entry.data.get(CONF_NAME, address)
     product_id = entry.data.get(CONF_PRODUCT_ID)
     disconnect_delay = entry.options.get(CONF_DISCONNECT_DELAY, DEFAULT_DISCONNECT_DELAY)
+
+    _report_legacy_1x_entry(hass, entry, name)
 
     _LOGGER.debug(
         "Setting up LEDnetWF device: %s (%s), product_id=0x%02X",
@@ -108,6 +125,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # #155). Service data only: it carries identity, not state, so an old
     # stored copy cannot set a stale power state or colour.
     last_info = async_last_service_info(hass, address, connectable=False)
+    if last_info is None and product_id == 0x00:
+        # No advert stored, so the real product is unknown and the light entity
+        # would be built with the wrong colour modes and effects, and keep them
+        # until a reload. Let HA retry: it also reloads a retrying entry as soon
+        # as Bluetooth discovery sees the light again.
+        raise ConfigEntryNotReady(
+            f"{name} ({address}) has not been seen over Bluetooth yet, so its "
+            "product type is not known"
+        )
     if last_info is not None and last_info.service_data:
         device.update_from_advertisement({}, dict(last_info.service_data))
 
@@ -132,6 +158,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # Store device instance
     hass.data.setdefault(DOMAIN, {})
     hass.data[DOMAIN][entry.entry_id] = device
+    # Stored paint picture (segment lamps; the lamp cannot report it)
+    entry.async_on_unload(paint_api.async_attach_device(hass, device))
+
+    # An unplugged light sends nothing, so only this callback can mark it
+    # unavailable. The advert callback below marks it available again (issue #176).
+    @callback
+    def _async_unavailable(_service_info: BluetoothServiceInfoBleak) -> None:
+        device.update_availability()
+
+    entry.async_on_unload(
+        async_track_unavailable(hass, _async_unavailable, address, connectable=True)
+    )
 
     # Register Bluetooth callback for advertisement updates
     @callback
@@ -140,6 +178,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         change: BluetoothChange,
     ) -> None:
         """Handle Bluetooth advertisement updates."""
+        # Any advert, a name-only one included, proves the light is on air again.
+        device.update_availability()
         if service_info.manufacturer_data or service_info.service_data:
             # Home Assistant gives the scanner's merged view: this packet's
             # fields plus the scanner's previous, possibly hours-old copy of
@@ -164,22 +204,35 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     device.name, service_info.source,
                 )
             # Source and RSSI show which scanner or proxy relayed the advert,
-            # for tracking down stale states (0xA3, 30 Nov 2026).
-            _LOGGER.debug(
-                "[%s] Advert via %s (rssi %s): %s raw=%s",
-                device.name, service_info.source, service_info.rssi,
-                {k: v.hex() for k, v in manufacturer_data.items()},
-                raw.hex() if raw else None,
+            # for tracking down stale states (0xA3, 30 Nov 2026). The device
+            # writes the "Advert via ..." debug line with the decoded state and
+            # whether it was applied (issue #166).
+            device.update_from_advertisement(
+                manufacturer_data, service_data,
+                source=service_info.source, rssi=service_info.rssi, raw=raw,
             )
-            device.update_from_advertisement(manufacturer_data, service_data)
 
+    # connectable=False: adverts relayed by passive or non-connectable scanners
+    # carry the same state, and the matcher's default (True) dropped them.
+    # ACTIVE asks for scan responses, which carry the manufacturer data.
     entry.async_on_unload(
         async_register_callback(
             hass,
             _async_update_ble,
-            BluetoothCallbackMatcher(address=address),
-            BluetoothChange.ADVERTISEMENT,
+            BluetoothCallbackMatcher(address=address, connectable=False),
+            BluetoothScanningMode.ACTIVE,
         )
+    )
+
+    # HA does not unload config entries when it stops, so close the link here.
+    # Otherwise a held link (disconnect delay 0) on a local adapter can stay
+    # open after HA has gone, and the light will not advertise or accept a new
+    # connection until it is power-cycled.
+    async def _async_stop(_event: Event) -> None:
+        await device.stop()
+
+    entry.async_on_unload(
+        hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _async_stop)
     )
 
     # Handle options updates
@@ -192,6 +245,55 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     device.start_keepalive()
 
     return True
+
+
+def _is_legacy_1x_entry(entry: ConfigEntry) -> bool:
+    """True for an entry made by a 1.x release.
+
+    1.x saved a "model" key (the first manufacturer-data byte, not a product
+    ID) and never a product ID. Every 2.x and 3.x entry has the product ID key,
+    even when its value is None, and none has "model".
+    """
+    return CONF_MODEL in entry.data and CONF_PRODUCT_ID not in entry.data
+
+
+def _legacy_issue_id(entry: ConfigEntry) -> str:
+    return f"legacy_1x_entry_{entry.entry_id}"
+
+
+def _report_legacy_1x_entry(hass: HomeAssistant, entry: ConfigEntry, name: str) -> None:
+    """Raise a Repairs notice for a 1.x entry, which cannot be migrated.
+
+    The 1.x data does not say which product the light is, so the light is set
+    up as an unknown device. The light still loads; the notice tells the user
+    to delete the device and add it again.
+    """
+    if not _is_legacy_1x_entry(entry):
+        return
+    _LOGGER.warning(
+        "%s (%s) was added by version 1.x of this integration and must be "
+        "deleted and added again", name, entry.data[CONF_MAC],
+    )
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        _legacy_issue_id(entry),
+        is_fixable=False,
+        is_persistent=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="legacy_1x_entry",
+        translation_placeholders={"name": name},
+        learn_more_url=(
+            "https://github.com/8none1/lednetwf_ble"
+            "#upgrading-from-1x-you-must-re-add-your-lights"
+        ),
+    )
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Clear what a deleted entry leaves behind: the 1.x notice, the paint picture."""
+    ir.async_delete_issue(hass, DOMAIN, _legacy_issue_id(entry))
+    paint_api.async_forget_device(hass, entry.data[CONF_MAC])
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
