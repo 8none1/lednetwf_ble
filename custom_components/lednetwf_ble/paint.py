@@ -74,7 +74,9 @@ SYMPHONY_MOTIONS: dict[str, int] = {
 SYMPHONY_A9_MOTIONS: dict[str, int] = {**SYMPHONY_MOTIONS, "twinkly": 6}
 # Direction 0/1 (default 1): the app has no control for it, only presets.
 # Taken to turn a running picture round.
-SYMPHONY_DIRECTIONAL_MOTIONS = frozenset({"running"})
+# Empty until a light shows what direction 0 does: the app has no direction
+# control, only presets with 0 and 1, so reverse is not offered yet.
+SYMPHONY_DIRECTIONAL_MOTIONS: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True, eq=False)
@@ -138,7 +140,9 @@ class Motion:
     def command_args(self) -> dict[str, int]:
         """Keyword arguments for protocol.build_iotbt_segment_paint_command."""
         return {
-            "motion": MOTIONS[self.name],
+            # A name from another light type (stored before the type was
+            # known) falls back to still, as the whole-frame path does
+            "motion": MOTIONS.get(self.name, MOTIONS["still"]),
             "direction": 2 if self.reverse else 1,
             "density": self.density,
             "speed": self.speed,

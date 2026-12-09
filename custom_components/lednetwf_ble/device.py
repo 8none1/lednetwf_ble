@@ -77,6 +77,9 @@ from .commands import (
 
 _LOGGER = logging.getLogger(__name__)
 
+# Pause between the segments of one long frame (see _send_command_segmented)
+SEGMENT_GAP_SECONDS = 0.02
+
 # How long after the last command a state frame is treated as possibly stale.
 # Replies seen on product 0xA3 and 0x1D arrive 100-200 ms after their command.
 STATE_SETTLE_SECONDS = 0.5
@@ -170,6 +173,9 @@ class LEDNetWFDevice:
         # second ran while the first was still connecting, before the first had
         # recorded its mode, and the brightness change was dropped (issue #155).
         self.command_lock = asyncio.Lock()
+        # Held for each write, so a single-packet command (number entity,
+        # keepalive query) cannot land between the segments of a long frame.
+        self._write_lock = asyncio.Lock()
         # Keep-alive (disconnect_delay == 0): hold the link and reconnect when it drops
         self._keepalive_task: asyncio.Task | None = None
         self._link_lost = asyncio.Event()
@@ -2521,11 +2527,12 @@ class LEDNetWFDevice:
                 # Any command can take the lamp out of paint mode; paint_leds
                 # sets this again once its own commands are through.
                 self._paint_active = False
-            await client.write_gatt_char(
-                WRITE_CHARACTERISTIC_UUID,
-                packet,
-                response=with_response,
-            )
+            async with self._write_lock:
+                await client.write_gatt_char(
+                    WRITE_CHARACTERISTIC_UUID,
+                    packet,
+                    response=with_response,
+                )
             return True
 
         except BleakError as ex:
@@ -2573,15 +2580,21 @@ class LEDNetWFDevice:
             # As in _send_command: any command can take the lamp out of paint
             # mode; the paint code sets this again once its frame is through.
             self._paint_active = False
-            for packet in packets:
-                _LOGGER.debug(
-                    "Sending to %s: %s", self._name, " ".join(f"0x{b:02X}" for b in packet)
-                )
-                await client.write_gatt_char(
-                    WRITE_CHARACTERISTIC_UUID,
-                    packet,
-                    response=with_response,
-                )
+            async with self._write_lock:
+                for index, packet in enumerate(packets):
+                    if index:
+                        # Write-without-response only queues the packet on
+                        # BlueZ and ESPHome proxies (Android's callback paces
+                        # the app), so leave the light time between segments.
+                        await asyncio.sleep(SEGMENT_GAP_SECONDS)
+                    _LOGGER.debug(
+                        "Sending to %s: %s", self._name, " ".join(f"0x{b:02X}" for b in packet)
+                    )
+                    await client.write_gatt_char(
+                        WRITE_CHARACTERISTIC_UUID,
+                        packet,
+                        response=with_response,
+                    )
             return True
 
         except BleakError as ex:

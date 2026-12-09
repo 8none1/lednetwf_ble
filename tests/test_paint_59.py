@@ -118,7 +118,8 @@ def test_frame_args():
     # Reverse does nothing to a mode without a direction
     assert paint.Motion("jump", reverse=True).frame_args(paint.FILLLIGHT_59)["clockwise"] == 1
     running = paint.Motion("running", reverse=True, speed=7)
-    assert running.frame_args(paint.SYMPHONY_59) == {"mode": 2, "speed": 7, "direction": 0}
+    # The symphony motions offer no reverse yet (direction 0 untested on a light)
+    assert running.frame_args(paint.SYMPHONY_59) == {"mode": 2, "speed": 7, "direction": 1}
     assert paint.Motion().frame_args(paint.SYMPHONY_59) == {"mode": 1, "speed": 100, "direction": 1}
 
 
@@ -255,7 +256,7 @@ def test_symphony_paint_90_leds():
     assert _frames(light) == [protocol.build_symphony_static_colourful_command(colours)]
     running = paint.Motion("running", reverse=True, speed=55)
     assert asyncio.run(light.paint_leds({}, motion=running))
-    assert _frames(light)[0][-6:-1] == bytes([0x00, 0x5A, 2, 55, 0])
+    assert _frames(light)[0][-6:-1] == bytes([0x00, 0x5A, 2, 55, 1])
 
 
 def test_a7_paints_150_leds():

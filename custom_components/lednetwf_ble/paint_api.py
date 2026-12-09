@@ -34,7 +34,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.storage import Store
 
 from . import paint, pattern
-from .protocol import IOTBT_SEGMENT_PAINT_MAX_LEDS
+from .protocol import IOTBT_SEGMENT_PAINT_MAX_LEDS, SYMPHONY_PAINT_MAX_LEDS
 from .const import DOMAIN
 from .device import LEDNetWFDevice
 
@@ -120,8 +120,8 @@ async def async_setup_paint(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_paint_subscribe)
     websocket_api.async_register_command(hass, ws_paint_update)
     # The card is served and loaded on dashboards only once a light that can
-    # paint is set up (async_attach_device), so installs without a segment
-    # lamp never load it.
+    # paint is set up (async_attach_device: segment lamps, FillLight, the
+    # 0xA3 family), so installs without one never load it.
 
 
 async def _async_register_card_once(hass: HomeAssistant, data: _PaintData) -> None:
@@ -308,12 +308,14 @@ def ws_paint_subscribe(
         vol.Required("type"): f"{DOMAIN}/paint/update",
         vol.Required("entity_id"): str,
         # At most one entry per LED the paint command can carry
+        # (the largest any paint protocol carries; checked against the
+        # light's own LED count in the handler)
         vol.Optional("pixels", default=[]): vol.All(
-            [list], vol.Length(max=IOTBT_SEGMENT_PAINT_MAX_LEDS)
+            [list], vol.Length(max=max(IOTBT_SEGMENT_PAINT_MAX_LEDS, SYMPHONY_PAINT_MAX_LEDS))
         ),
         # A pattern string (pattern.py) instead of pixels: replaces the picture
         # (room for the longest lamp with every LED a different colour)
-        vol.Optional("pattern"): vol.All(str, vol.Length(max=32768)),
+        vol.Optional("pattern"): vol.All(str, vol.Length(max=pattern.MAX_PATTERN_LENGTH)),
         vol.Optional("replace", default=False): bool,
         vol.Optional("full", default=False): bool,
         vol.Optional("motion"): {

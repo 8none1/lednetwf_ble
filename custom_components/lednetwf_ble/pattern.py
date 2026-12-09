@@ -32,6 +32,7 @@ No Home Assistant imports, so the tests can run without Home Assistant.
 from __future__ import annotations
 
 import colorsys
+import functools
 import itertools
 import re
 from collections.abc import Mapping
@@ -61,6 +62,13 @@ def _distance(a: Colour, b: Colour) -> tuple[int, int]:
     return abs(a[1] - b[1]) + abs(a[2] - b[2]), min(hue, 360 - hue)
 
 
+# Longest pattern text accepted from the action and the card: room for the
+# longest lamp the card supports with every LED its own colour (9 characters
+# per LED: "#RRGGBB, ")
+MAX_PATTERN_LENGTH = 200_000
+
+
+@functools.lru_cache(maxsize=4096)
 def hex_from_colour(colour: Colour) -> str:
     """The #RRGGBB code for colour, chosen so that parsing it gives colour back when possible.
 

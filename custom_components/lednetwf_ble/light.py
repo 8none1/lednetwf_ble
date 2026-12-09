@@ -136,7 +136,9 @@ SET_PAINT_MOTION_FIELDS = {
 SET_PAINT_PATTERN_FIELDS = {
     # Checked against the LED count in the handler (pattern.parse_pattern).
     # An empty pattern turns every LED off.
-    vol.Required("pattern"): vol.Any(None, cv.string),
+    vol.Required("pattern"): vol.Any(
+        None, vol.All(cv.string, vol.Length(max=pattern.MAX_PATTERN_LENGTH))
+    ),
 }
 
 
