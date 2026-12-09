@@ -101,6 +101,11 @@ OWN_COMMAND_REPLY_IGNORE_SECONDS = 2.0
 # advert state is also ignored for this long after a disconnect (a maintainer
 # choice; the apps have no time window, issue #166).
 ADVERT_STATE_IGNORE_AFTER_DISCONNECT_SECONDS = 60.0
+# A light still counts as available this long after a link ends. Home
+# Assistant forgets a connected light's address after about 195 s without
+# adverts, so after a long link the light would show unavailable until its
+# next advert. An unplugged light goes unavailable when the time is up.
+AVAILABLE_AFTER_DISCONNECT_SECONDS = 60.0
 # Commands need a connection, so the disconnect window normally covers this as
 # well. Kept as a second check in case a command is sent without a connection
 # being recorded.
@@ -240,6 +245,7 @@ class LEDNetWFDevice:
         # Callbacks for state updates
         self._callbacks: list[Callable[[], None]] = []
         self._shown_available: bool | None = None  # availability at the entities' last render
+        self._availability_timer: asyncio.TimerHandle | None = None
 
         # Paint picture (segment family, 0xE1 0x0D): LED number -> (hue, sat,
         # value). The lamp cannot report it, so it is kept here (and stored by
@@ -349,11 +355,14 @@ class LEDNetWFDevice:
     def available(self) -> bool:
         """Return True while the light is reachable: connected, or on air.
 
-        A connected light stops advertising, so a held link counts on its own.
-        Otherwise Home Assistant's presence window decides. A known power state
+        A connected light stops advertising, so a held link counts on its own,
+        and so does the first AVAILABLE_AFTER_DISCONNECT_SECONDS after the link
+        ends. Otherwise Home Assistant's presence window decides. A known power state
         is no proof of reach: it only says the light answered once (issue #176).
         """
         if self._client is not None and self._client.is_connected:
+            return True
+        if time.monotonic() - self._last_disconnect_time < AVAILABLE_AFTER_DISCONNECT_SECONDS:
             return True
         try:
             return bool(
@@ -1434,6 +1443,7 @@ class LEDNetWFDevice:
             except BleakError:
                 pass
             self._last_disconnect_time = time.monotonic()
+            self._schedule_availability_check()
         self._client = None
 
     @callback
@@ -1443,6 +1453,19 @@ class LEDNetWFDevice:
         self._client = None
         self._last_disconnect_time = time.monotonic()
         self._link_lost.set()
+        self.update_availability()
+        self._schedule_availability_check()
+
+    def _schedule_availability_check(self) -> None:
+        """Check availability again once the after-disconnect time is up."""
+        if self._availability_timer:
+            self._availability_timer.cancel()
+        self._availability_timer = self._hass.loop.call_later(
+            AVAILABLE_AFTER_DISCONNECT_SECONDS + 1, self._availability_check_due
+        )
+
+    def _availability_check_due(self) -> None:
+        self._availability_timer = None
         self.update_availability()
 
     def _on_notification(self, sender: int, data: bytearray) -> None:
@@ -4618,4 +4641,7 @@ class LEDNetWFDevice:
             self._disconnect_timer = None
 
         await self._disconnect()
+        if self._availability_timer:
+            self._availability_timer.cancel()
+            self._availability_timer = None
         self._callbacks.clear()
