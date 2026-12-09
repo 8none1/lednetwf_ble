@@ -227,3 +227,7 @@ Other findings reported by the product 197 (firmware 43) tester, by eye on the l
 - Animations repeat per section of the string. No segment setting has been found.
 - No effect on this product: `E0 02` effects, the `E1 03` / `E1 01` segment commands,
   and the `52 5A 5B` custom query (no reply).
+
+## IOTBT dual-colour string light (product 0x49)
+
+Starway SW-LSL-80-800 outdoor string light (`IOTBTDEF`, Surplife app, radio remote). Warm-white LEDs plus fixed-colour LEDs; there is no colour to choose. Power and the `E0 02` effects (the app's IDs 1-16 and `A0`) work; every colour and white command tried is ignored, so the integration offers brightness and effects only, and sends effect 1 (warm white) for a brightness change. Test results and what each effect does are in [19_iotbt_families_and_routing.md](19_iotbt_families_and_routing.md#dual-colour-lights-product-73); the `EA 81` mode `0x70` layout is in [08_state_query_response_parsing.md](08_state_query_response_parsing.md).

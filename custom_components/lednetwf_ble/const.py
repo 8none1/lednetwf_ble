@@ -817,15 +817,102 @@ IOTBT_DEFAULT_EFFECT_COUNT: Final = 12
 # E0 02 00 <id> <speed> <brightness> (pcap/surplife.pcapng and
 # pcap/surplife_after_upgrade.pcapng), and the device echoes the running ID in
 # byte 8 of its 0xEA 0x81 state. 17 is the highest ID seen in those captures.
+#
 IOTBT_EFFECT_COUNT_BY_PRODUCT: Final = {194: 17}
 
+# IOTBT products whose 0xE0 0x02 effects have their own IDs and names in the
+# vendor app. These replace the numbered list (and the effect count above).
+# Order is the app's list order.
+#
+# Product 73 (0x49): two-channel "C1/C2" string light (warm-white LEDs plus
+# fixed-colour LEDs; database stateProtocol wifibleChristmasCC), advertises as
+# IOTBTDEF. The app opens christmasCCPage for 71, 73, 96 and 99; 71 and 73 use
+# the default list: Dazzle Bright
+# flutter_component_library/src/christmas_cc/bean/dynamic_effect.dart:1206
+# (getDefaultList), selected in christmas_cc_data_provider.dart:11 [asm].
+# The command is E0 02 00 <id> <speed> <brightness> (scene_data_v3), confirmed on
+# hardware for IDs 1-16 (PR #163). 0xA0 "Auto" is from the app only.
+IOTBT_NAMED_EFFECTS_BY_PRODUCT: Final = {
+    73: {
+        0xA0: "Auto",
+        1: "C1 Steady on",
+        2: "C2 Steady on",
+        4: "C1 Breath",
+        5: "C2 Breath",
+        13: "C1 Twinkle",
+        14: "C2 Twinkle",
+        3: "Mix (C1&C2 Steady on)",
+        8: "C1&C2 Breath",
+        9: "C1&C2 Gradation",
+        15: "C1&C2 Flash",
+        10: "C1&C2 Shift flash",
+        11: "C1&C2 Chase twinkle",
+        16: "C1&C2 Gradation wave",
+        6: "C1 Shift twinkle",
+        7: "C2 Shift twinkle",
+        12: "C1&C2 Shift gradation wave",
+    },
+}
 
-def get_iotbt_effects(effect_count: int = IOTBT_DEFAULT_EFFECT_COUNT) -> dict[int, str]:
+# Products of the curtain-light ("telink") family that have a warm-white channel
+# and a fixed-colour channel and no settable colour. They ignore every colour
+# and white command tried on hardware (E2 0B, E0 01 00 A1 / B1, E1 03, 3B B1,
+# 31; see protocol_docs/19). Brightness is the only control: effect 1 is
+# plain warm white, so a brightness change with no effect running sends
+# E0 02 00 01 <speed> <brightness>. Product 73: IOTBTDEF, tested on hardware.
+# Music uses the light's own mic with E0 10, not E1 05: see
+# IOTBT_NAMED_MUSIC_BY_PRODUCT.
+IOTBT_DUAL_COLOR_PRODUCT_IDS: Final = frozenset({73})
+
+# IOTBT products whose music modes are the vendor app's device-mic modes sent
+# with E0 10 <on 01/00> <mode> <sensitivity 0-200> 00x7 (12 bytes), not E1 05.
+# Keys are mode << 8, like IOTBT_MUSIC_EFFECTS, so they cannot collide with the
+# effect IDs. Names are the app's, prefixed "Music " because several match
+# effect names.
+#
+# Product 73: christmas_cc music page, device-mic source (needs DP
+# microphone_V2, which 73 has and 71 does not). Dazzle Bright asm:
+# christmas_cc_biz_component/bean/music_effect_mode.dart:543 (getModeList),
+# christmas_cc_music_biz_component/effect.dart:1027 (_onModeItemClick sends
+# E0 10 01 <mode> <sens>), :4359 / :1267 (mic off), buildMicCommand
+# command_protocol_lib/wifi&ble/common2.0_E0.dart:1770. Default sensitivity 100.
+# Not yet tested on hardware.
+IOTBT_NAMED_MUSIC_BY_PRODUCT: Final = {
+    73: {
+        0x600: "Music C1 Twinkle",
+        0x700: "Music C2 Twinkle",
+        0x800: "Music C1 Steady on C2 Twinkle",
+        0x900: "Music C1 Twinkle C2 Steady on",
+        0xA00: "Music C1&C2 Flash",
+        0xB00: "Music C1 Breath",
+        0xC00: "Music C2 Breath",
+        0xD00: "Music C1 Steady on C2 Breath",
+        0xE00: "Music C1 Breath C2 Steady on",
+        0xF00: "Music C1&C2 Breath",
+    },
+}
+IOTBT_MIC_E010_DEFAULT_SENSITIVITY: Final = 100
+
+
+def get_iotbt_music_effects(product_id: int | None = None) -> dict[int, str]:
+    """Return the IOTBT music effects (mode << 8 -> name) for a device."""
+    if product_id in IOTBT_NAMED_MUSIC_BY_PRODUCT:
+        return dict(IOTBT_NAMED_MUSIC_BY_PRODUCT[product_id])
+    return dict(IOTBT_MUSIC_EFFECTS)
+
+
+def get_iotbt_effects(
+    effect_count: int = IOTBT_DEFAULT_EFFECT_COUNT,
+    product_id: int | None = None,
+) -> dict[int, str]:
     """Return the IOTBT 0xE0 0x02 effects (ID -> name) for a device.
 
-    IDs 1-12 keep their IOTBT_EFFECTS names; higher IDs follow the same
-    "Effect N" pattern. Never returns fewer than the 12 default effects.
+    A product in IOTBT_NAMED_EFFECTS_BY_PRODUCT gets the vendor app's own IDs
+    and names. Otherwise IDs 1-12 keep their IOTBT_EFFECTS names, higher IDs
+    follow the same "Effect N" pattern, and never fewer than 12 are returned.
     """
+    if product_id in IOTBT_NAMED_EFFECTS_BY_PRODUCT:
+        return dict(IOTBT_NAMED_EFFECTS_BY_PRODUCT[product_id])
     count = max(len(IOTBT_EFFECTS), effect_count)
     return {eid: IOTBT_EFFECTS.get(eid, f"Effect {eid}") for eid in range(1, count + 1)}
 
@@ -1475,6 +1562,7 @@ def get_effect_list(
     iotbt_effect_count: int = IOTBT_DEFAULT_EFFECT_COUNT,
     iotbt_e0_hidden_scenes: frozenset[int] = frozenset(),
     iotbt_music: bool = True,
+    iotbt_product_id: int | None = None,
 ) -> list[str]:
     """Get list of effect names for the given effect type.
 
@@ -1525,9 +1613,9 @@ def get_effect_list(
         # IOTBT devices have 12 effects via 0xE0 0x02 command (more on some
         # products, see IOTBT_EFFECT_COUNT_BY_PRODUCT)
         # Plus the music reactive effects via 0xE1 0x05 command, except on v3
-        effects = list(get_iotbt_effects(iotbt_effect_count).values())
+        effects = list(get_iotbt_effects(iotbt_effect_count, iotbt_product_id).values())
         if iotbt_music:
-            effects.extend(list(IOTBT_MUSIC_EFFECTS.values()))
+            effects.extend(list(get_iotbt_music_effects(iotbt_product_id).values()))
     elif effect_type == EffectType.IOTBT_E0:
         effects = [
             name for eid, name in IOTBT_E0_EFFECTS.items()
@@ -1591,6 +1679,7 @@ def get_effect_id(
     iotbt_effect_count: int = IOTBT_DEFAULT_EFFECT_COUNT,
     iotbt_e0_hidden_scenes: frozenset[int] = frozenset(),
     iotbt_music: bool = True,
+    iotbt_product_id: int | None = None,
 ) -> int | None:
     """Get effect ID from name.
 
@@ -1662,12 +1751,12 @@ def get_effect_id(
                 return eid
     elif effect_type == EffectType.IOTBT:
         # Regular effects (1-12, or more for products in IOTBT_EFFECT_COUNT_BY_PRODUCT)
-        for eid, name in get_iotbt_effects(iotbt_effect_count).items():
+        for eid, name in get_iotbt_effects(iotbt_effect_count, iotbt_product_id).items():
             if name == effect_name:
                 return eid
         # Music reactive effects (encoded as effect_num << 8)
         if iotbt_music:
-            for eid, name in IOTBT_MUSIC_EFFECTS.items():
+            for eid, name in get_iotbt_music_effects(iotbt_product_id).items():
                 if name == effect_name:
                     return eid  # Already encoded (e.g., 0x100 for Music 1)
     elif effect_type == EffectType.IOTBT_E0:

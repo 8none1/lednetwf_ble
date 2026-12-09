@@ -1545,6 +1545,29 @@ def iotbt_music_default_sensitivity(effect_type: EffectType, effect_id: int) -> 
     return None
 
 
+def build_iotbt_mic_e010_command(
+    mode: int, sensitivity: int = 100, mic_on: bool = True
+) -> bytearray:
+    """
+    Build the device-mic music command (0xE0 0x10), 12 bytes, no checksum.
+
+        E0 10 <01 on / 00 off> <mode> <sensitivity 0-200> 00 00 00 00 00 00 00
+
+    Source: Dazzle Bright buildMicCommand,
+    command_protocol_lib/wifi&ble/common2.0_E0.dart:1770 [asm]; sent with no
+    response by the christmas_cc music page for product 73
+    (christmas_cc_music_biz_component/effect.dart:1027 on a mode tap, :4359 and
+    :1267 for mic off). cmd_family 0x0A, as the E0 02 effects that work on 73.
+    Not yet tested on hardware.
+    """
+    sensitivity = max(0, min(200, sensitivity))
+    raw_cmd = bytearray([
+        0xE0, 0x10, 0x01 if mic_on else 0x00, mode & 0xFF, sensitivity & 0xFF,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    ])
+    return wrap_command(raw_cmd, cmd_family=0x0a)
+
+
 def build_iotbt_state_query() -> bytearray:
     """
     Build IOTBT state query command (0xEA format for firmware >= 11).
@@ -2663,6 +2686,8 @@ def build_effect_command(
     bg_rgb: tuple[int, int, int] | None = None,
     iotbt_effect_count: int = IOTBT_DEFAULT_EFFECT_COUNT,
     iotbt_e0_product_id: int | None = None,
+    iotbt_named_effect: bool = False,
+    iotbt_mic_e010: bool = False,
 ) -> bytearray | None:
     """
     Build effect command based on device effect type.
@@ -2723,6 +2748,9 @@ def build_effect_command(
             return build_iotbt_segment_effect_command(effect_id, speed, brightness)
     elif effect_type == EffectType.IOTBT:
         # Standard IOTBT devices use different commands for regular effects vs music effects
+        if effect_id >= 0x100 and iotbt_mic_e010:
+            # Device-mic music (product 73): E0 10, speed carries the sensitivity
+            return build_iotbt_mic_e010_command(effect_id >> 8, speed)
         if effect_id >= 0x100:
             # Music reactive effect (encoded as effect_num << 8)
             # Decode the effect ID and use music command
@@ -2731,8 +2759,10 @@ def build_effect_command(
             return build_iotbt_music_command(music_effect_id, brightness, speed)
         else:
             # Regular effect (1-12, or up to iotbt_effect_count) via 0xE0 0x02 command
+            # A vendor-named ID (e.g. 0xA0 "Auto" on product 73) is sent as is.
             return build_iotbt_effect_command(
-                effect_id, speed, brightness, max_effect_id=iotbt_effect_count
+                effect_id, speed, brightness,
+                max_effect_id=0xFF if iotbt_named_effect else iotbt_effect_count,
             )
     elif effect_type == EffectType.ADDRESSABLE_0x53:
         # 4 bytes, NO checksum - brightness is critical!
@@ -4722,4 +4752,39 @@ def parse_iotbt_segment_state2(data: bytes) -> dict | None:
         "saturation": data[12] & 0x7F,
         "value": data[13] & 0xFF,
         "white_brightness": data[15] & 0xFF,
+    }
+
+
+# Byte 7 of the 0xEA 0x81 state frame of a dual-colour IOTBT light (product 73)
+IOTBT_DUAL_COLOR_STATE_MODE = 0x70
+
+
+def parse_iotbt_dual_color_state2(data: bytes) -> dict | None:
+    """
+    Parse the state fields of a dual-colour IOTBT 0xEA 0x81 frame (product 73).
+
+    Layout from IOTBTDEF on hardware, for example
+    EA 81 01 00 49 09 23 70 01 32 64 64 after E0 02 00 01 32 64:
+
+        [0:2]   EA 81
+        [3:5]   product ID (big-endian), 0x0049
+        [5]     version
+        [6]     power: 0x23 on, 0x24 off
+        [7]     0x70
+        [8]     running 0xE0 0x02 effect ID
+        [9]     effect speed 1-100
+        [10]    brightness 1-100
+        [11]    0x64 in every frame seen; not read
+
+    Returns None if the frame is too short or byte 7 is not 0x70.
+    """
+    if len(data) < 11 or data[0] != 0xEA or data[1] != 0x81:
+        return None
+    if data[7] != IOTBT_DUAL_COLOR_STATE_MODE:
+        return None
+    return {
+        "is_on": data[6] == 0x23,
+        "effect_id": data[8] & 0xFF,
+        "speed": data[9] & 0xFF,
+        "brightness": data[10] & 0xFF,
     }
