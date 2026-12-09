@@ -5,10 +5,13 @@ segment-family lamp and sends changes over the websocket:
 
 - lednetwf_ble/paint/subscribe {entity_id}: the picture now and after every
   change, as {supported, led_count, pixels: [[led, hue, sat, value], ...],
-  motion: {name, reverse, density, speed}, motions, directional_motions}.
-- lednetwf_ble/paint/update {entity_id, pixels, replace, full, motion}: apply
-  changes ([led, hue, sat, value], value 0 turns the LED off) and motion
-  settings (any of name, reverse, density, speed), and send them.
+  pattern, motion: {name, reverse, density, speed}, motions,
+  directional_motions, uses_density}. pattern is the picture as a pattern
+  string (pattern.py), for the card's Copy pattern button.
+- lednetwf_ble/paint/update {entity_id, pixels, pattern, replace, full, motion}:
+  apply changes ([led, hue, sat, value], value 0 turns the LED off) or a
+  pattern string (replaces the whole picture), and motion settings (any of
+  name, reverse, density, speed), and send them.
 
 The lamp cannot report its picture, so pictures and motion settings are
 stored per light address and survive a restart.
@@ -30,8 +33,8 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.storage import Store
 
-from . import paint
-from .protocol import IOTBT_SEGMENT_PAINT_MAX_LEDS
+from . import paint, pattern
+from .protocol import IOTBT_SEGMENT_PAINT_MAX_LEDS, SYMPHONY_PAINT_MAX_LEDS
 from .const import DOMAIN
 from .device import LEDNetWFDevice
 
@@ -117,8 +120,8 @@ async def async_setup_paint(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_paint_subscribe)
     websocket_api.async_register_command(hass, ws_paint_update)
     # The card is served and loaded on dashboards only once a light that can
-    # paint is set up (async_attach_device), so installs without a segment
-    # lamp never load it.
+    # paint is set up (async_attach_device: segment lamps, FillLight, the
+    # 0xA3 family), so installs without one never load it.
 
 
 async def _async_register_card_once(hass: HomeAssistant, data: _PaintData) -> None:
@@ -228,13 +231,23 @@ def _allowed(
 
 
 def _picture(device: LEDNetWFDevice) -> dict[str, Any]:
+    pixels = device.paint_pixels
+    # The light's own motion list, where the device has one (light types with
+    # other motions); else the segment lamp's.
+    motions = getattr(device, "paint_motion_names", None)
+    directional = getattr(device, "paint_directional_motions", None)
+    uses_density = getattr(device, "paint_uses_density", True)
     return {
         "supported": device.supports_paint,
-        "led_count": device.led_count,
-        "pixels": paint.pixels_to_list(device.paint_pixels),
+        "led_count": device.paint_led_count,
+        "pixels": paint.pixels_to_list(pixels),
+        "pattern": pattern.format_pattern(pixels, device.paint_led_count or max(pixels, default=0)),
         "motion": device.paint_motion.to_dict(),
-        "motions": list(paint.MOTIONS),
-        "directional_motions": sorted(paint.DIRECTIONAL_MOTIONS),
+        "motions": list(motions) if motions is not None else list(paint.MOTIONS),
+        "directional_motions": sorted(
+            directional if directional is not None else paint.DIRECTIONAL_MOTIONS
+        ),
+        "uses_density": bool(uses_density),
     }
 
 
@@ -269,7 +282,7 @@ def ws_paint_subscribe(
     connection.send_result(msg["id"])
     forward(device)
 
-    if device.supports_paint and device.led_count is None and device.address not in data.querying:
+    if device.supports_paint and device.paint_led_count is None and device.address not in data.querying:
         # The card cannot draw the LEDs without the count: ask the light. One
         # query per light at a time, under command_lock: the device keeps a
         # single pending state reply, so overlapping queries time out.
@@ -278,8 +291,7 @@ def ws_paint_subscribe(
         async def _query() -> None:
             try:
                 async with device.command_lock:
-                    if device.led_count is None:
-                        await device.query_state_and_wait(timeout=5.0)
+                    await device.async_ensure_paint_led_count()
             except Exception as err:  # noqa: BLE001 - logged, the card shows the wait
                 _LOGGER.debug("%s: state query for the paint card failed: %s", device.name, err)
             finally:
@@ -296,13 +308,19 @@ def ws_paint_subscribe(
         vol.Required("type"): f"{DOMAIN}/paint/update",
         vol.Required("entity_id"): str,
         # At most one entry per LED the paint command can carry
+        # (the largest any paint protocol carries; checked against the
+        # light's own LED count in the handler)
         vol.Optional("pixels", default=[]): vol.All(
-            [list], vol.Length(max=IOTBT_SEGMENT_PAINT_MAX_LEDS)
+            [list], vol.Length(max=max(IOTBT_SEGMENT_PAINT_MAX_LEDS, SYMPHONY_PAINT_MAX_LEDS))
         ),
+        # A pattern string (pattern.py) instead of pixels: replaces the picture
+        # (room for the longest lamp with every LED a different colour)
+        vol.Optional("pattern"): vol.All(str, vol.Length(max=pattern.MAX_PATTERN_LENGTH)),
         vol.Optional("replace", default=False): bool,
         vol.Optional("full", default=False): bool,
         vol.Optional("motion"): {
-            vol.Optional("name"): vol.In(list(paint.MOTIONS)),
+            # Checked by Motion.updated: the light's own motion list may differ
+            vol.Optional("name"): str,
             vol.Optional("reverse"): bool,
             vol.Optional("density"): vol.All(int, vol.Range(min=1, max=100)),
             vol.Optional("speed"): vol.All(int, vol.Range(min=1, max=100)),
@@ -326,23 +344,32 @@ async def ws_paint_update(
             f"{msg['entity_id']} does not support painting LEDs",
         )
         return
+    if "pattern" in msg and msg["pixels"]:
+        connection.send_error(
+            msg["id"], websocket_api.ERR_INVALID_FORMAT, "Send pixels or a pattern, not both"
+        )
+        return
     try:
         async with device.command_lock:
-            if device.led_count is None:
-                await device.query_state_and_wait(timeout=5.0)
-            if not device.led_count:
+            led_count = await device.async_ensure_paint_led_count()
+            if not led_count:
                 connection.send_error(
                     msg["id"], "led_count_unknown", "The LED count of the light is not known yet"
                 )
                 return
+            replace = msg["replace"]
             try:
-                changes = paint.changes_from_list(msg["pixels"], device.led_count)
+                if "pattern" in msg:
+                    changes = pattern.parse_pattern(msg["pattern"], led_count)
+                    replace = True
+                else:
+                    changes = paint.changes_from_list(msg["pixels"], led_count)
+                motion = device.updated_paint_motion(msg["motion"]) if "motion" in msg else None
             except ValueError as err:
                 connection.send_error(msg["id"], websocket_api.ERR_INVALID_FORMAT, str(err))
                 return
-            motion = device.paint_motion.updated(msg["motion"]) if "motion" in msg else None
             ok = await device.paint_leds(
-                changes, full=msg["full"], replace=msg["replace"], motion=motion
+                changes, full=msg["full"], replace=replace, motion=motion
             )
     except Exception as err:  # noqa: BLE001 - reported to the card
         _LOGGER.debug("%s: paint update failed: %s", device.name, err)

@@ -74,7 +74,7 @@
     },
     "paint_leds": {
       "name": "Maluj diody",
-      "description": "Maluje wybrane diody lampy segmentowej IOTBT jednym kolorem. Pozostałe diody zachowują swój kolor. Integracja przechowuje rysunek, więc karta malowania go pokazuje. Przykłady w README.",
+      "description": "Maluje wybrane diody lampy jednym kolorem. Pozostałe diody zachowują swój kolor. Integracja przechowuje rysunek, więc karta malowania go pokazuje. Przykłady w README.",
       "fields": {
         "leds": {
           "name": "Diody",
@@ -104,7 +104,7 @@
     },
     "set_paint_motion": {
       "name": "Ustaw ruch rysunku",
-      "description": "Animuje namalowane diody lampy segmentowej IOTBT albo zatrzymuje je w miejscu. Pominięte pola zachowują swoją wartość. Szczegóły w README.",
+      "description": "Animuje namalowane diody lampy albo zatrzymuje je w miejscu. Pominięte pola zachowują swoją wartość. Szczegóły w README.",
       "fields": {
         "motion": {
           "name": "Ruch",
@@ -121,6 +121,16 @@
         "speed": {
           "name": "Prędkość",
           "description": "Prędkość animacji, 1-100 (domyślnie w aplikacji 100)."
+        }
+      }
+    },
+    "set_paint_pattern": {
+      "name": "Ustaw wzór rysunku",
+      "description": "Maluje cały rysunek lampy według wzoru: jeden kolor na diodę, od diody 1. Przycisk Kopiuj wzór na karcie malowania daje wzór obecnego rysunku. Szczegóły w README.",
+      "fields": {
+        "pattern": {
+          "name": "Wzór",
+          "description": "Kody kolorów HTML, np. #FF0000, oddzielone przecinkami lub spacjami. off, - lub #000000 gasi diodę. #FF0000*10 powtarza kolor 10 razy. Diody za wzorem są gaszone."
         }
       }
     }
@@ -147,7 +157,12 @@
         "twinkling_stars_breathe": "Migoczące gwiazdy: oddychanie",
         "stars_appear": "Gwiazdy się pojawiają",
         "stars_fade": "Gwiazdy gasną",
-        "accumulation": "Akumulacja"
+        "accumulation": "Akumulacja",
+        "stream": "Strumień",
+        "strobe": "Stroboskop",
+        "jump": "Skok",
+        "running": "Bieg",
+        "twinkly": "Migotanie"
       }
     }
   },

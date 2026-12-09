@@ -33,7 +33,7 @@ New devices on this platform are released all the time. If your light is not sup
   - 77 named scenes and 26 music modes on IOTBT segment lamps and strips
   - 82 named scenes and 9 music modes on IOTBT string lights, plus 9 warm-white scenes on strings with a warm-white LED (some products are shown a shorter list, matching what the vendor app offers)
 - A different colour on each zone of a string light, held still or moving, with the `lednetwf_ble.set_zones` action. See [Zone colours](#zone-colours-string-lights).
-- Single LEDs painted in any colour on IOTBT segment lamps, still or animated by the lamp, from a dashboard card or the `lednetwf_ble.paint_leds` and `lednetwf_ble.set_paint_motion` actions. See [Painting LEDs](#painting-leds-segment-lamps).
+- Each LED painted in its own colour, still or animated by the light, on IOTBT segment lamps, FillLight ring lights (0x1D) and Symphony strip controllers (0xA3, 0xA4, 0xA7, 0xA9). Paint by hand on a dashboard card, or send a picture from an automation as one line of text with the `lednetwf_ble.set_paint_pattern` action. See [Painting LEDs](#painting-leds).
 - On IOTBT string lights and segment lamps the brightness slider dims a running scene. On string lights the Effect Speed slider also changes the speed of a running scene.
 - Sound reactive mode on lights with a built-in microphone. While sound reactive mode is running, the Effect Speed slider sets the microphone sensitivity.
 - Candle mode on the lights that have one
@@ -171,15 +171,34 @@ actions:
 
 After the action, Home Assistant shows the light as on with no effect selected. Picking a colour, white or an effect replaces the zone pattern. A `static` pattern survives turning the light off and on. The string may flicker briefly each time the zones change; the vendor app does the same. A `[0, 0, 0, 255]` entry only lights on strings with a warm-white LED (products 88 and 134); on the others the zone stays dark.
 
-## Painting LEDs (segment lamps)
+## Painting LEDs
 
-IOTBT segment lamps (the `segment` family, for example the IOTBTB6D lamp, product 170) can light each LED in its own colour, like the Smear page of the vendor app. The lamp can also animate the picture. The integration adds a dashboard card for this and the `lednetwf_ble.paint_leds` and `lednetwf_ble.set_paint_motion` actions. Other lights reject them with an error.
+Some lights can show a picture: every LED in its own colour, held still or animated by the light. The vendor apps call this Smear or static colourful mode. The integration adds a dashboard card for painting by hand, and three actions for automations and scripts:
 
-The lamp cannot report which LEDs are lit. The integration keeps the picture and its motion itself and saves them across restarts. The card and the actions share them.
+- `lednetwf_ble.paint_leds` paints some LEDs in one colour.
+- `lednetwf_ble.set_paint_pattern` paints a whole picture from one line of text, a [pattern](#patterns).
+- `lednetwf_ble.set_paint_motion` sets how the light animates the picture.
+
+These lights can paint:
+
+| Light | Product ID | Motions | Tested |
+|---|---|---|---|
+| IOTBT segment lamps with one segment, for example the IOTBTB6D lamp | segment family, such as 170 | `still`, `flowing_water`, `twinkling_stars_strobe`, `twinkling_stars_flicker`, `twinkling_stars_breathe`, `stars_appear`, `stars_fade`, `accumulation` | product 170 |
+| FillLight ring and circle lights | 0x1D | `still`, `stream`, `strobe`, `jump` | yes |
+| Symphony strip controllers | 0xA3, 0xA4, 0xA7 | `still`, `running`, `strobe`, `jump` | 0xA3 |
+| Symphony strip controllers with Twinkly | 0xA9 | as above, plus `twinkly` | no |
+
+The product ID is the `product_id` attribute of the light (on IOTBT lights, `advertised_product_id`). Other lights reject the actions with an error, and the card says the light cannot paint. If you have one of the untested lights, please [report](#reporting-a-bug) whether painting works.
+
+The light cannot report which LEDs are lit. The integration keeps the picture and its motion itself and saves them across restarts. The card and the actions share them, so a picture sent by an automation shows on the card, and the other way round.
+
+### How many LEDs
+
+The picture has one entry per LED in the light's **LED count** setting (see [LED settings](#led-settings)), which is the `led_count` attribute of the light. This is the number the controller is set to drive, not always the number on the strip. If the setting is higher than the real strip, the entries past the end of the strip go nowhere. If the setting is lower, the LEDs past the setting stay dark. To check, paint a pattern with a few equal bands, for example `#FF0000*10, #00FF00*10, #0000FF*10`, and count the bands on the light. The 0xA7 always takes 150 LEDs, as in the vendor app.
 
 ### The paint card
 
-The integration loads the card once a lamp that can paint (an IOTBT segment lamp with one segment) is set up. Reload the dashboard page in the browser after installing or upgrading. Then add a card of type `custom:lednetwf-paint-card`. The card picker lists it as **LEDnetWF paint**.
+The integration loads the card once a light that can paint is set up. Reload the dashboard page in the browser after installing or upgrading. Then add a card of type `custom:lednetwf-paint-card`. The card picker lists it as **LEDnetWF paint**.
 
 ```yaml
 type: custom:lednetwf-paint-card
@@ -188,7 +207,7 @@ entity: light.iotbtb6d
 
 | Option | Required | Values |
 |---|---|---|
-| `entity` | yes | A LEDnetWF BLE segment lamp. |
+| `entity` | yes | A LEDnetWF BLE light that can paint. |
 | `title` | no | Card title. The default is the light's name. |
 | `columns` | no | LEDs per row on the grid. By default the card uses at least 10 and adds more until the grid fits in about half the screen height, so the controls under it stay in view on a phone. |
 | `serpentine` | no | `true` (the default) runs every other row right to left, as the vendor app draws the grid. `false` runs every row left to right. |
@@ -197,11 +216,142 @@ entity: light.iotbtb6d
 
 The grid shows the LEDs in order, numbered from 1. Tap or drag to paint with the brush colour. Tapping an LED that already has the brush colour turns it off. The eraser turns LEDs off, and so does the right mouse button. The picker takes the colour of an LED. **Fill** paints every LED, **Clear** turns every LED off, and **Send all** sends the whole picture again. The row under the colour sliders lists the colours in the picture.
 
-Changes go to the lamp as you paint. The lamp takes one command per colour, so a picture with many colours takes longer to send.
+Changes go to the light as you paint. Segment lamps take one command per colour, so a picture with many colours takes longer to send. The other lights take the whole picture in one command.
 
-Under the grid, **Colour**, **Motion** and **Effects** switch the panel below. **Motion** picks how the lamp animates the picture, with the motions of the vendor app. The arrow button reverses flowing water and accumulation. **Density** shows for the star motions, **Speed** for every motion. The arrows next to **Shift picture** move the whole picture one LED along the string.
+Under the grid, **Colour**, **Motion**, **Effects** and **Pattern** switch the panel below.
 
-**Effects** is the alternative to the picture: it lists the light's own effects, the same list as the light's dialog in Home Assistant, and plays the one you pick. **Speed** there is the light's effect speed entity. While an effect plays, the card's status line names it. Painting, or **Show the picture**, sends the whole picture again and stops the effect.
+- **Motion** picks how the light animates the picture, with the motions the light's own app offers (see the table above). The arrow button reverses the motions that have a direction: flowing water and accumulation on segment lamps, stream on FillLight lights. **Density** shows for the star motions, **Speed** for every motion. The arrows next to **Shift picture** move the whole picture one LED along.
+- **Effects** is the alternative to the picture: it lists the light's own effects, the same list as the light's dialog in Home Assistant, and plays the one you pick. **Speed** there is the light's effect speed entity. While an effect plays, the card's status line names it. Painting, or **Show the picture**, sends the whole picture again and stops the effect.
+- **Pattern** shows the picture as a [pattern](#patterns). **Copy pattern** puts the pattern on the clipboard. Paste a pattern into the box below and press **Apply** to paint it: the pattern replaces the whole picture. The panel also shows a ready `set_paint_pattern` action for the light, with **Copy automation** to copy the action. Browsers only allow the clipboard on HTTPS pages. On a plain HTTP page the card tries the older copy command, and if that fails too, it selects the text so you can copy it yourself.
+
+For on/off, brightness and colour, put a tile card for the same light above the paint card, for example in a vertical stack. Tapping the tile card opens the light's normal dialog.
+
+```yaml
+type: vertical-stack
+cards:
+  - type: tile
+    entity: light.iotbtb6d
+    features:
+      - type: light-brightness
+  - type: custom:lednetwf-paint-card
+    entity: light.iotbtb6d
+```
+
+### Patterns
+
+A pattern is a whole picture as one line of text, one colour per LED from LED 1.
+
+- A colour is an HTML colour code such as `#FF0000`. The `#` is optional, and upper or lower case both work.
+- `off`, `-` or `#000000` turns an LED off.
+- `#FF0000*10` repeats a colour 10 times, so a long strip needs only a short pattern. The count must be 1 or more.
+- Commas, spaces and new lines all separate colours.
+- LEDs after the end of the pattern are turned off. An empty pattern turns every LED off.
+- Colours past the light's last LED are ignored, so one pattern works on lights of different lengths.
+
+| Pattern | Picture |
+|---|---|
+| `#FF0000*15, #0000FF*45` | the first 15 LEDs red, the next 45 blue |
+| `#FF0000, off, #00FF00, off` | LED 1 red, LED 3 green, the rest off |
+| `#FF0000*3, #FFFFFF*3, #FF0000*3, #FFFFFF*3` | red and white stripes, three LEDs each |
+| `ff8800 - - ff8800` | LEDs 1 and 4 orange |
+| `off` | every LED off |
+
+Segment lamps store colours as hue, saturation and brightness in whole percent, not as RGB, so a colour code is rounded to the nearest colour the lamp can show. For a copied pattern, the integration picks codes that come back as the same colour, so the pattern paints the same picture. Only some pale or dim colours have no exact code. Those colours can shift by a few degrees of hue, too little to see.
+
+### Making your own patterns
+
+There are three ways to make a pattern.
+
+1. **Paint the picture on the card.** Open the **Pattern** tab and press **Copy pattern**, or **Copy automation** for a complete action. Paste the result into an automation or a script.
+2. **Write the pattern by hand**, using the rules above. Start from a few bands of colour and use `*` to repeat.
+3. **Build the pattern with a template.** The `pattern` field takes a template like any other action field, so the picture can follow a sensor, the time or anything else Home Assistant knows. The light's `led_count` attribute gives the number of LEDs. In the YAML editor, put a template after `>` on its own lines, as below. Try a template under **Developer tools > Template** first: the result should be a pattern.
+
+Quote a pattern in YAML when it is on one line: a `#` outside quotes starts a comment.
+
+Show a saved picture at sunset:
+
+```yaml
+triggers:
+  - trigger: sun
+    event: sunset
+actions:
+  - action: lednetwf_ble.set_paint_pattern
+    target:
+      entity_id: light.iotbtb6d
+    data:
+      pattern: "#FF0000*15, #0000FF*45"
+```
+
+Red and white stripes along the whole light, moving:
+
+```yaml
+actions:
+  - action: lednetwf_ble.set_paint_pattern
+    target:
+      entity_id: light.living_room_strip
+    data:
+      pattern: >
+        {{ (['#FF0000*3', '#FFFFFF*3'] * 50) | join(', ') }}
+  - action: lednetwf_ble.set_paint_motion
+    target:
+      entity_id: light.living_room_strip
+    data:
+      motion: running
+      speed: 40
+```
+
+The repeats past the end of the light are ignored, so the same action works on short and long lights.
+
+A gradient from red at LED 1 to blue at the last LED:
+
+```yaml
+action: lednetwf_ble.set_paint_pattern
+target:
+  entity_id: light.circle_light
+data:
+  pattern: >
+    {% set n = state_attr('light.circle_light', 'led_count') | int(0) %}
+    {% for i in range(n) %}
+    #{{ '%02X%02X%02X' | format((255 * (n - 1 - i) / (n - 1)) | int, 0, (255 * i / (n - 1)) | int) }}
+    {% endfor %}
+```
+
+A bar that shows a phone's battery level, green for the charged part and off for the rest, updated whenever the level changes:
+
+```yaml
+triggers:
+  - trigger: state
+    entity_id: sensor.phone_battery_level
+actions:
+  - action: lednetwf_ble.set_paint_pattern
+    target:
+      entity_id: light.circle_light
+    data:
+      pattern: >
+        {% set leds = state_attr('light.circle_light', 'led_count') | int(0) %}
+        {% set lit = (states('sensor.phone_battery_level') | int(0) * leds / 100) | round(0) | int %}
+        {{ '#00FF00*%d' % lit if lit > 0 else 'off' }}
+```
+
+A script that shows one of several saved pictures by name. Call it with `script.show_picture` and `picture: christmas`, for example from a button or a dropdown helper:
+
+```yaml
+alias: Show picture
+fields:
+  picture:
+    example: christmas
+variables:
+  pictures:
+    christmas: "#FF0000*3, #00FF00*3, #FF0000*3, #00FF00*3, #FFFFFF*6"
+    halloween: "#FF6600*4, #6600CC*4, #FF6600*4, #6600CC*4"
+    night: "#FF8800*2, off*10, #FF8800*2, off*10"
+sequence:
+  - action: lednetwf_ble.set_paint_pattern
+    target:
+      entity_id: light.circle_light
+    data:
+      pattern: "{{ pictures[picture] }}"
+```
 
 ### The paint_leds action
 
@@ -238,16 +388,24 @@ data:
   replace: true
 ```
 
+### The set_paint_pattern action
+
+| Field | Required | Values |
+|---|---|---|
+| `pattern` | yes | A [pattern](#patterns), or a template that gives one. The pattern replaces the whole picture. |
+
+A mistake in the pattern stops the action with an error that names the bad entry, counted from 1. The motion settings stay as they are: use `set_paint_motion` to change the motion. Examples are under [Making your own patterns](#making-your-own-patterns).
+
 ### The set_paint_motion action
 
 | Field | Required | Values |
 |---|---|---|
-| `motion` | no | `still`, `flowing_water`, `twinkling_stars_strobe`, `twinkling_stars_flicker`, `twinkling_stars_breathe`, `stars_appear`, `stars_fade` or `accumulation`. |
-| `reverse` | no | `true` runs flowing water and accumulation the other way. |
-| `density` | no | 1-100, default 80. Used by the star motions. |
+| `motion` | no | One of the light's motions, see the table at the top of [Painting LEDs](#painting-leds). A motion the light does not have stops the action with an error. |
+| `reverse` | no | `true` runs the motion the other way: flowing water and accumulation on segment lamps, stream on FillLight lights. |
+| `density` | no | 1-100, default 80. Used by the star motions on segment lamps. |
 | `speed` | no | 1-100, default 100. |
 
-Fields left out keep their value. The painted LEDs flowing slowly the other way:
+Fields left out keep their value. The painted LEDs flowing slowly the other way on a segment lamp:
 
 ```yaml
 action: lednetwf_ble.set_paint_motion
@@ -262,11 +420,11 @@ data:
 ### Behaviour
 
 - After painting, Home Assistant shows the light as on with no effect selected.
-- Picking a colour, white or an effect on the light replaces the picture on the lamp. The integration keeps the picture: the next paint sends all of it again.
-- Changes made in the vendor app do not reach the picture. Use **Send all** to put the picture back on the lamp.
-- The lamp takes one Bluetooth connection at a time and does not advertise while connected. While the vendor app or another computer is connected to it, Home Assistant shows it as unavailable and the card waits for it.
+- Picking a colour, white or an effect on the light replaces the picture on the light. The integration keeps the picture: the next paint sends all of it again.
+- Changes made in the vendor app do not reach the picture. Use **Send all** to put the picture back on the light.
+- Most of these lights take one Bluetooth connection at a time. While the vendor app or another computer is connected to the light, Home Assistant shows it as unavailable and the card waits for it.
 - The motion applies to the whole picture and stays when you paint more LEDs. `motion: still` stops it.
-- The grid has as many LEDs as the light reports per segment. Lamps with more than one segment are untested.
+- Segment lamps with more than one segment cannot paint yet: no capture of one exists.
 
 ## Bluetooth scanning, connections and proxies
 
@@ -352,6 +510,7 @@ For a light that is not supported at all, a capture of the vendor app controllin
 
 - https://github.com/dave-code-ruiz/elkbledom for most of the original Home Assistant integration code
 - https://openclipart.org/detail/185270/light-bulb-icon for the original icon
+- [iceludek](https://github.com/iceludek) (Wojciech Górecki) for per-LED painting and the paint card (#173)
 - Everyone who has provided captures, logs and test reports. Captures are what make support for new devices possible.
 
 Special thanks to those who bought me a coffee:

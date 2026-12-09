@@ -43,7 +43,7 @@
   "services": {
     "paint_leds": {
       "name": "LEDs einfärben",
-      "description": "Färbt ausgewählte LEDs einer IOTBT-Segmentleuchte in einer Farbe ein. Die übrigen LEDs behalten ihre Farbe. Die Integration speichert das Bild, damit die Malkarte es anzeigen kann. Beispiele stehen in der README.",
+      "description": "Färbt ausgewählte LEDs einer Leuchte in einer Farbe ein. Die übrigen LEDs behalten ihre Farbe. Die Integration speichert das Bild, damit die Malkarte es anzeigen kann. Beispiele stehen in der README.",
       "fields": {
         "leds": {
           "name": "LEDs",
@@ -73,7 +73,7 @@
     },
     "set_paint_motion": {
       "name": "Bildbewegung festlegen",
-      "description": "Lässt eine IOTBT-Segmentleuchte ihre eingefärbten LEDs animieren oder stillstehen. Nicht angegebene Felder behalten ihren Wert. Siehe README.",
+      "description": "Lässt eine Leuchte ihre eingefärbten LEDs animieren oder stillstehen. Nicht angegebene Felder behalten ihren Wert. Siehe README.",
       "fields": {
         "motion": {
           "name": "Bewegung",
@@ -92,6 +92,16 @@
           "description": "Animationsgeschwindigkeit, 1-100 (Standard der App: 100)."
         }
       }
+    },
+    "set_paint_pattern": {
+      "name": "Bildmuster festlegen",
+      "description": "Färbt das ganze Bild einer Leuchte nach einem Muster ein: eine Farbe pro LED, ab LED 1. Die Schaltfläche „Muster kopieren“ der Malkarte liefert das Muster des aktuellen Bilds. Siehe README.",
+      "fields": {
+        "pattern": {
+          "name": "Muster",
+          "description": "HTML-Farbcodes wie #FF0000, getrennt durch Kommas oder Leerzeichen. off, - oder #000000 schaltet eine LED aus. #FF0000*10 wiederholt eine Farbe 10-mal. LEDs nach dem Muster werden ausgeschaltet."
+        }
+      }
     }
   },
   "selector": {
@@ -104,7 +114,12 @@
         "twinkling_stars_breathe": "Funkelnde Sterne, Atmen",
         "stars_appear": "Sterne erscheinen",
         "stars_fade": "Sterne verblassen",
-        "accumulation": "Ansammlung"
+        "accumulation": "Ansammlung",
+        "stream": "Strömen",
+        "strobe": "Stroboskop",
+        "jump": "Springen",
+        "running": "Lauflicht",
+        "twinkly": "Funkeln"
       }
     }
   },

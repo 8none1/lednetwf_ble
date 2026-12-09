@@ -43,7 +43,7 @@
   "services": {
     "paint_leds": {
       "name": "Peindre des LEDs",
-      "description": "Peint d'une seule couleur les LEDs choisies d'une lumière à segments IOTBT. Les autres LEDs gardent leur couleur. L'intégration conserve le dessin, que la carte de peinture peut ainsi afficher. Voir le README pour des exemples.",
+      "description": "Peint d'une seule couleur les LEDs choisies d'une lumière. Les autres LEDs gardent leur couleur. L'intégration conserve le dessin, que la carte de peinture peut ainsi afficher. Voir le README pour des exemples.",
       "fields": {
         "leds": {
           "name": "LEDs",
@@ -73,7 +73,7 @@
     },
     "set_paint_motion": {
       "name": "Définir le mouvement du dessin",
-      "description": "Anime les LEDs peintes d'une lumière à segments IOTBT, ou les fige. Les champs omis gardent leur valeur. Voir le README.",
+      "description": "Anime les LEDs peintes d'une lumière, ou les fige. Les champs omis gardent leur valeur. Voir le README.",
       "fields": {
         "motion": {
           "name": "Mouvement",
@@ -92,6 +92,16 @@
           "description": "Vitesse de l'animation, 1-100 (100 par défaut dans l'app)."
         }
       }
+    },
+    "set_paint_pattern": {
+      "name": "Définir le motif du dessin",
+      "description": "Peint tout le dessin d'une lumière à partir d'un motif : une couleur par LED, à partir de la LED 1. Le bouton Copier le motif de la carte de peinture donne le motif du dessin actuel. Voir le README.",
+      "fields": {
+        "pattern": {
+          "name": "Motif",
+          "description": "Codes couleur HTML comme #FF0000, séparés par des virgules ou des espaces. off, - ou #000000 éteint une LED. #FF0000*10 répète une couleur 10 fois. Les LEDs après le motif sont éteintes."
+        }
+      }
     }
   },
   "selector": {
@@ -104,7 +114,12 @@
         "twinkling_stars_breathe": "Étoiles scintillantes, respiration",
         "stars_appear": "Étoiles qui apparaissent",
         "stars_fade": "Étoiles qui s'estompent",
-        "accumulation": "Accumulation"
+        "accumulation": "Accumulation",
+        "stream": "Flux",
+        "strobe": "Stroboscope",
+        "jump": "Saut",
+        "running": "Défilement",
+        "twinkly": "Scintillement"
       }
     }
   },

@@ -459,6 +459,16 @@ SYMPHONY_A1_PRODUCT_ID: Final = 0xA1
 # (comman_for_fill_light.dart:3471-3560), 4 bytes, not 63 12 21 F0 <cks>.
 FILL_LIGHT_PRODUCT_ID: Final = 0x1D
 
+# Products the ZENGGE Java app paints with the 0x59 "static colourful" frame
+# (COMM/Protocol/e.java): the n7 tab of Ctrl_Mini_RGB_Symphony_new_0xA3 and
+# its subclasses 0xA4, 0xA7 and 0xA9. 0xA2 has no such tab. Tested on 0xA3
+# only (9 Dec 2026).
+SYMPHONY_PAINT_PRODUCT_IDS: Final = frozenset({0xA3, 0xA4, 0xA7, 0xA9})
+# The app paints 0xA7 with 150 LEDs whatever its LED count (e.java:21).
+SYMPHONY_PAINT_FIXED_LED_COUNT: Final = {0xA7: 150}
+# 0xA9 alone gets the Twinkly mode in the app's mode picker.
+SYMPHONY_PAINT_TWINKLY_PRODUCT_ID: Final = 0xA9
+
 
 class ColorOrder(IntEnum):
     """RGB color ordering for LED strips (addressable/Symphony devices)."""

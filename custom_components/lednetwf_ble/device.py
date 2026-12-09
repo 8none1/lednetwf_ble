@@ -5,6 +5,7 @@ Handles BLE connection, state management, and command sending.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import logging
 import time
 import warnings
@@ -57,6 +58,9 @@ from .const import (
     SYMPHONY_A1_PRODUCT_ID,
     SYMPHONY_A2_A9_PRODUCT_IDS,
     FILL_LIGHT_PRODUCT_ID,
+    SYMPHONY_PAINT_PRODUCT_IDS,
+    SYMPHONY_PAINT_FIXED_LED_COUNT,
+    SYMPHONY_PAINT_TWINKLY_PRODUCT_ID,
     IOTBT_DEFAULT_EFFECT_COUNT,
     IOTBT_EFFECT_COUNT_BY_PRODUCT,
     get_iotbt_effects,
@@ -72,6 +76,9 @@ from .commands import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+# Pause between the segments of one long frame (see _send_command_segmented)
+SEGMENT_GAP_SECONDS = 0.02
 
 # How long after the last command a state frame is treated as possibly stale.
 # Replies seen on product 0xA3 and 0x1D arrive 100-200 ms after their command.
@@ -166,6 +173,9 @@ class LEDNetWFDevice:
         # second ran while the first was still connecting, before the first had
         # recorded its mode, and the brightness change was dropped (issue #155).
         self.command_lock = asyncio.Lock()
+        # Held for each write, so a single-packet command (number entity,
+        # keepalive query) cannot land between the segments of a long frame.
+        self._write_lock = asyncio.Lock()
         # Keep-alive (disconnect_delay == 0): hold the link and reconnect when it drops
         self._keepalive_task: asyncio.Task | None = None
         self._link_lost = asyncio.Event()
@@ -676,15 +686,83 @@ class LEDNetWFDevice:
         return self._segments
 
     @property
-    def supports_paint(self) -> bool:
-        """Per-LED painting (0xE1 0x0D), the vendor app's Smear page.
+    def paint_protocol(self) -> paint.PaintProtocol | None:
+        """How this light is painted LED by LED, or None when it cannot be.
 
-        Captured on product 170. The other segment products declare the same
-        smear_hc3 function in the app database, so the family is offered it.
-        Single-segment lamps only: the mask covers led_count (LEDs per
-        segment), and no multi-segment lamp has been captured.
+        - IOTBT segment family: 0xE1 0x0D, the vendor app's Smear page.
+          Captured on product 170. The other segment products declare the same
+          smear_hc3 function in the app database, so the family is offered it.
+          Single-segment lamps only: the mask covers led_count (LEDs per
+          segment), and no multi-segment lamp has been captured.
+        - FillLight 0x1D: 0x59 whole-picture frame (ZENGGE Smear tab).
+        - 0xA3, 0xA4, 0xA7, 0xA9: 0x59 static colourful frame (ZENGGE Java).
         """
-        return self.is_iotbt_segment and self._segments in (None, 1)
+        if self.is_iotbt_segment:
+            return paint.SEGMENT_E1_0D if self._segments in (None, 1) else None
+        if self.is_iotbt:
+            return None
+        if self._product_id == FILL_LIGHT_PRODUCT_ID:
+            return paint.FILLLIGHT_59
+        if self._product_id in SYMPHONY_PAINT_PRODUCT_IDS:
+            if self._product_id == SYMPHONY_PAINT_TWINKLY_PRODUCT_ID:
+                return paint.SYMPHONY_59_A9
+            return paint.SYMPHONY_59
+        return None
+
+    @property
+    def supports_paint(self) -> bool:
+        """Per-LED painting: see paint_protocol."""
+        return self.paint_protocol is not None
+
+    @property
+    def paint_motion_names(self) -> list[str]:
+        """The motion names this light accepts, in menu order ([] if it cannot paint)."""
+        protocol = self.paint_protocol
+        return protocol.motion_names if protocol is not None else []
+
+    @property
+    def paint_directional_motions(self) -> frozenset[str]:
+        """The motions the reverse setting changes on this light."""
+        protocol = self.paint_protocol
+        return protocol.directional if protocol is not None else frozenset()
+
+    @property
+    def paint_uses_density(self) -> bool:
+        """True when this light's paint command has a density setting."""
+        protocol = self.paint_protocol
+        return protocol.uses_density if protocol is not None else False
+
+    @property
+    def paint_led_count(self) -> int | None:
+        """LEDs the paint picture covers.
+
+        Segment family and FillLight: led_count. 0xA3 family: every LED of
+        every segment (the app's count, 0x81 bytes 11-12, is points x
+        segments), and 150 on 0xA7, as the app sends.
+        """
+        protocol = self.paint_protocol
+        if protocol is paint.SYMPHONY_59 or protocol is paint.SYMPHONY_59_A9:
+            fixed = SYMPHONY_PAINT_FIXED_LED_COUNT.get(self._product_id)
+            return fixed if fixed is not None else self.total_leds
+        return self.led_count
+
+    async def async_ensure_paint_led_count(self) -> int | None:
+        """paint_led_count, asking the light once if it is not known yet."""
+        protocol = self.paint_protocol
+        if protocol is not None and self.paint_led_count is None:
+            if protocol.whole_frame:
+                # These lights report their LED count in the 63 reply
+                await self.query_led_settings_and_wait(timeout=5.0)
+            else:
+                await self.query_state_and_wait(timeout=5.0)
+        return self.paint_led_count
+
+    def updated_paint_motion(self, settings: dict[str, Any]) -> paint.Motion:
+        """paint_motion with settings changed, names checked against this light.
+
+        Raises ValueError for a bad setting or a motion this light lacks.
+        """
+        return self._paint_motion.updated(settings, self.paint_protocol)
 
     @property
     def paint_pixels(self) -> dict[int, paint.Colour]:
@@ -702,6 +780,10 @@ class LEDNetWFDevice:
         """Load a stored picture. Sends nothing: the next paint sends it all."""
         self._paint_pixels = dict(pixels)
         if motion is not None:
+            protocol = self.paint_protocol
+            if protocol is not None and motion.name not in protocol.motions:
+                # Stored for another kind of light: keep the rest, default motion
+                motion = dataclasses.replace(motion, name=protocol.default_motion, reverse=False)
             self._paint_motion = motion
         self._paint_active = False
 
@@ -2430,6 +2512,7 @@ class LEDNetWFDevice:
             # min(MTU - 4, 255/512) - 8). Log when one is longer than a single
             # ATT write can carry, so a long frame that the device ignores
             # (E1 03 segments, EC 13 zones) shows up in debug logs. Log only.
+            # _send_command_segmented is the opt-in split path.
             mtu = _client_mtu(client)
             if mtu is not None and len(packet) > mtu - 3:
                 _LOGGER.debug(
@@ -2444,11 +2527,74 @@ class LEDNetWFDevice:
                 # Any command can take the lamp out of paint mode; paint_leds
                 # sets this again once its own commands are through.
                 self._paint_active = False
-            await client.write_gatt_char(
-                WRITE_CHARACTERISTIC_UUID,
-                packet,
-                response=with_response,
+            async with self._write_lock:
+                await client.write_gatt_char(
+                    WRITE_CHARACTERISTIC_UUID,
+                    packet,
+                    response=with_response,
+                )
+            return True
+
+        except BleakError as ex:
+            _LOGGER.error("Failed to send command to %s: %s", self._name, ex)
+            return False
+
+    async def _send_command_segmented(
+        self,
+        raw_payload: bytes,
+        cmd_family: int = 0x0B,
+        with_response: bool = False,
+    ) -> bool:
+        """Send a raw payload split into the apps' transport segments.
+
+        Opt-in path for frames longer than one write (whole-strip paint
+        frames). Takes the payload without a transport header. A payload that
+        fits one packet goes out exactly as wrap_command + _send_command would
+        send it. See protocol.segment_command for the format.
+
+        As in ZGHBWriteUtils.write: one sequence number for the whole frame,
+        packets written in order, each write awaited before the next, no gap,
+        and the write type the caller asks for (the apps take it from the
+        command template's waitGattResponse, default write-without-response).
+        The packet size follows the link MTU, see protocol.segment_size_for_mtu.
+        Always the v0 header, like wrap_command.
+        """
+        try:
+            client = await self._ensure_connected()
+
+            self._seq = (self._seq + 1) % 256
+            mtu = _client_mtu(client)
+            max_segment = protocol.segment_size_for_mtu(mtu)
+            packets = protocol.segment_command(
+                raw_payload, cmd_family=cmd_family, seq=self._seq, max_segment=max_segment
             )
+
+            self._log_identity_once()
+            _LOGGER.debug(
+                "Sending to %s: %d-byte payload in %d packet(s) of up to %d bytes "
+                "(MTU %s)",
+                self._name, len(raw_payload), len(packets), max_segment, mtu,
+            )
+
+            self._last_command_time = time.monotonic()
+            # As in _send_command: any command can take the lamp out of paint
+            # mode; the paint code sets this again once its frame is through.
+            self._paint_active = False
+            async with self._write_lock:
+                for index, packet in enumerate(packets):
+                    if index:
+                        # Write-without-response only queues the packet on
+                        # BlueZ and ESPHome proxies (Android's callback paces
+                        # the app), so leave the light time between segments.
+                        await asyncio.sleep(SEGMENT_GAP_SECONDS)
+                    _LOGGER.debug(
+                        "Sending to %s: %s", self._name, " ".join(f"0x{b:02X}" for b in packet)
+                    )
+                    await client.write_gatt_char(
+                        WRITE_CHARACTERISTIC_UUID,
+                        packet,
+                        response=with_response,
+                    )
             return True
 
         except BleakError as ex:
@@ -2543,34 +2689,47 @@ class LEDNetWFDevice:
         replace: bool = False,
         motion: paint.Motion | None = None,
     ) -> bool:
-        """Paint LEDs one by one on a segment-family lamp (0xE1 0x0D).
+        """Paint LEDs one by one (see paint_protocol for the lights that can).
 
         Used by lednetwf_ble.paint_leds, set_paint_motion and the paint card.
         changes maps an LED number (1-based) to (hue 0-359, saturation 0-100,
         value 1-100), or to None to turn the LED off. replace=True makes
         changes the whole picture: every LED it leaves out goes off. full=True
         sends the whole picture even when the lamp is known to show it.
-        motion replaces the motion settings, which every command carries; a
-        motion change alone sends one command (paint.motion_command).
+        motion replaces the motion settings, which every command carries; its
+        name must be one of this light's motions.
 
-        One command per colour, each carrying every LED of that colour, as the
-        vendor app does. The whole picture goes out when the lamp may be
-        showing something else (see _paint_active). The picture is updated
-        before sending; after a failed send the next call sends all of it.
+        Segment family (0xE1 0x0D): one command per colour, each carrying
+        every LED of that colour, as the vendor app does. The whole picture
+        goes out when the lamp may be showing something else (see
+        _paint_active); a motion change alone sends one command
+        (paint.motion_command). FillLight and 0xA3 family (0x59): one frame
+        with every LED's colour, every time. The picture is updated before
+        sending; after a failed send the next call sends all of it.
         """
-        if not self.supports_paint:
+        paint_protocol = self.paint_protocol
+        if paint_protocol is None:
             _LOGGER.warning(
-                "%s: painting LEDs is only supported on the IOTBT segment family",
-                self._name,
+                "%s: painting LEDs is not supported on this light", self._name
             )
             return False
-        if self.led_count is None:
-            await self.query_state_and_wait(timeout=5.0)
-        led_count = self.led_count
-        if not led_count or led_count > protocol.IOTBT_SEGMENT_PAINT_MAX_LEDS:
+        if motion is not None and motion.name not in paint_protocol.motions:
+            _LOGGER.warning(
+                "%s: paint motion %r is not one of %s",
+                self._name, motion.name, ", ".join(paint_protocol.motions),
+            )
+            return False
+        if paint_protocol is paint.SEGMENT_E1_0D:
+            max_leds = protocol.IOTBT_SEGMENT_PAINT_MAX_LEDS
+        elif paint_protocol is paint.FILLLIGHT_59:
+            max_leds = protocol.FILLLIGHT_PAINT_MAX_LEDS
+        else:
+            max_leds = protocol.SYMPHONY_PAINT_MAX_LEDS
+        led_count = await self.async_ensure_paint_led_count()
+        if not led_count or led_count > max_leds:
             _LOGGER.warning(
                 "%s: cannot paint, LED count %s is unknown or above %d",
-                self._name, led_count, protocol.IOTBT_SEGMENT_PAINT_MAX_LEDS,
+                self._name, led_count, max_leds,
             )
             return False
         if replace:
@@ -2589,6 +2748,11 @@ class LEDNetWFDevice:
             # Nothing to show: a full resend of an empty picture would turn
             # every LED off on a lamp that is showing a colour or an effect.
             return True
+        if paint_protocol.whole_frame:
+            return await self._send_paint_frame(
+                paint_protocol, led_count,
+                send=bool(effective) or motion_changed or full or not self._paint_active,
+            )
         plan = paint.plan_commands(
             self._paint_pixels, effective, led_count, full=full or not self._paint_active
         )
@@ -2615,6 +2779,46 @@ class LEDNetWFDevice:
             self._is_on = True
             self._effect = None
             self._notify_callbacks()
+        return True
+
+    async def _send_paint_frame(
+        self, paint_protocol: paint.PaintProtocol, led_count: int, send: bool
+    ) -> bool:
+        """Send the whole picture as one 0x59 frame (FillLight, 0xA3 family).
+
+        LEDs 1 to led_count, LED 1 first; LEDs outside the picture are sent
+        as 00 00 00. send=False: the lamp is known to show the picture and
+        nothing changed, so nothing goes out.
+        """
+        if not send:
+            return True
+        if self._stopping:
+            # Unloading (reload or HA stop): a new device object may be
+            # taking over the lamp's single connection.
+            return False
+        motion = self._paint_motion
+        if motion.name not in paint_protocol.motions:
+            motion = paint.Motion(paint_protocol.default_motion, speed=motion.speed)
+            self._paint_motion = motion
+        colours = paint.frame_colours(self._paint_pixels, led_count)
+        if paint_protocol is paint.FILLLIGHT_59:
+            payload = protocol.build_filllight_paint_command(
+                colours, **motion.frame_args(paint_protocol)
+            )
+        else:
+            payload = protocol.build_symphony_static_colourful_command(
+                colours, **motion.frame_args(paint_protocol)
+            )
+        # Cleared until the frame is through, so a failed send makes the next
+        # call send again.
+        self._paint_active = False
+        # One packet when it fits (byte for byte wrap_command), split otherwise
+        if not await self._send_command_segmented(payload, cmd_family=0x0B):
+            return False
+        self._paint_active = True
+        self._is_on = True
+        self._effect = None
+        self._notify_callbacks()
         return True
 
     def _notify_paint_listeners(self) -> None:
