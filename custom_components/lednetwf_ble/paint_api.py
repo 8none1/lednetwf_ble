@@ -5,10 +5,13 @@ segment-family lamp and sends changes over the websocket:
 
 - lednetwf_ble/paint/subscribe {entity_id}: the picture now and after every
   change, as {supported, led_count, pixels: [[led, hue, sat, value], ...],
-  motion: {name, reverse, density, speed}, motions, directional_motions}.
-- lednetwf_ble/paint/update {entity_id, pixels, replace, full, motion}: apply
-  changes ([led, hue, sat, value], value 0 turns the LED off) and motion
-  settings (any of name, reverse, density, speed), and send them.
+  pattern, motion: {name, reverse, density, speed}, motions,
+  directional_motions, uses_density}. pattern is the picture as a pattern
+  string (pattern.py), for the card's Copy pattern button.
+- lednetwf_ble/paint/update {entity_id, pixels, pattern, replace, full, motion}:
+  apply changes ([led, hue, sat, value], value 0 turns the LED off) or a
+  pattern string (replaces the whole picture), and motion settings (any of
+  name, reverse, density, speed), and send them.
 
 The lamp cannot report its picture, so pictures and motion settings are
 stored per light address and survive a restart.
@@ -30,7 +33,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.storage import Store
 
-from . import paint
+from . import paint, pattern
 from .protocol import IOTBT_SEGMENT_PAINT_MAX_LEDS
 from .const import DOMAIN
 from .device import LEDNetWFDevice
@@ -228,13 +231,23 @@ def _allowed(
 
 
 def _picture(device: LEDNetWFDevice) -> dict[str, Any]:
+    pixels = device.paint_pixels
+    # The light's own motion list, where the device has one (light types with
+    # other motions); else the segment lamp's.
+    motions = getattr(device, "paint_motion_names", None)
+    directional = getattr(device, "paint_directional_motions", None)
+    uses_density = getattr(device, "paint_uses_density", True)
     return {
         "supported": device.supports_paint,
         "led_count": device.led_count,
-        "pixels": paint.pixels_to_list(device.paint_pixels),
+        "pixels": paint.pixels_to_list(pixels),
+        "pattern": pattern.format_pattern(pixels, device.led_count or max(pixels, default=0)),
         "motion": device.paint_motion.to_dict(),
-        "motions": list(paint.MOTIONS),
-        "directional_motions": sorted(paint.DIRECTIONAL_MOTIONS),
+        "motions": list(motions) if motions is not None else list(paint.MOTIONS),
+        "directional_motions": sorted(
+            directional if directional is not None else paint.DIRECTIONAL_MOTIONS
+        ),
+        "uses_density": bool(uses_density),
     }
 
 
@@ -299,10 +312,14 @@ def ws_paint_subscribe(
         vol.Optional("pixels", default=[]): vol.All(
             [list], vol.Length(max=IOTBT_SEGMENT_PAINT_MAX_LEDS)
         ),
+        # A pattern string (pattern.py) instead of pixels: replaces the picture
+        # (room for the longest lamp with every LED a different colour)
+        vol.Optional("pattern"): vol.All(str, vol.Length(max=32768)),
         vol.Optional("replace", default=False): bool,
         vol.Optional("full", default=False): bool,
         vol.Optional("motion"): {
-            vol.Optional("name"): vol.In(list(paint.MOTIONS)),
+            # Checked by Motion.updated: the light's own motion list may differ
+            vol.Optional("name"): str,
             vol.Optional("reverse"): bool,
             vol.Optional("density"): vol.All(int, vol.Range(min=1, max=100)),
             vol.Optional("speed"): vol.All(int, vol.Range(min=1, max=100)),
@@ -326,6 +343,11 @@ async def ws_paint_update(
             f"{msg['entity_id']} does not support painting LEDs",
         )
         return
+    if "pattern" in msg and msg["pixels"]:
+        connection.send_error(
+            msg["id"], websocket_api.ERR_INVALID_FORMAT, "Send pixels or a pattern, not both"
+        )
+        return
     try:
         async with device.command_lock:
             if device.led_count is None:
@@ -335,14 +357,19 @@ async def ws_paint_update(
                     msg["id"], "led_count_unknown", "The LED count of the light is not known yet"
                 )
                 return
+            replace = msg["replace"]
             try:
-                changes = paint.changes_from_list(msg["pixels"], device.led_count)
+                if "pattern" in msg:
+                    changes = pattern.parse_pattern(msg["pattern"], device.led_count)
+                    replace = True
+                else:
+                    changes = paint.changes_from_list(msg["pixels"], device.led_count)
+                motion = device.paint_motion.updated(msg["motion"]) if "motion" in msg else None
             except ValueError as err:
                 connection.send_error(msg["id"], websocket_api.ERR_INVALID_FORMAT, str(err))
                 return
-            motion = device.paint_motion.updated(msg["motion"]) if "motion" in msg else None
             ok = await device.paint_leds(
-                changes, full=msg["full"], replace=msg["replace"], motion=motion
+                changes, full=msg["full"], replace=replace, motion=motion
             )
     except Exception as err:  # noqa: BLE001 - reported to the card
         _LOGGER.debug("%s: paint update failed: %s", device.name, err)

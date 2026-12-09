@@ -124,6 +124,16 @@
           "description": "Animation speed, 1-100 (the app's default is 100)."
         }
       }
+    },
+    "set_paint_pattern": {
+      "name": "Set paint pattern",
+      "description": "Paint the whole picture of an IOTBT segment lamp from a pattern: one colour per LED, from LED 1. The card's Copy pattern button gives the pattern of the current picture. See the README.",
+      "fields": {
+        "pattern": {
+          "name": "Pattern",
+          "description": "HTML colour codes such as #FF0000, separated by commas or spaces. off, - or #000000 turns an LED off. #FF0000*10 repeats a colour 10 times. LEDs after the pattern are turned off."
+        }
+      }
     }
   },
   "selector": {

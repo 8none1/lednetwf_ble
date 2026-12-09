@@ -92,6 +92,16 @@
           "description": "Vitesse de l'animation, 1-100 (100 par défaut dans l'app)."
         }
       }
+    },
+    "set_paint_pattern": {
+      "name": "Définir le motif du dessin",
+      "description": "Peint tout le dessin d'une lumière à segments IOTBT à partir d'un motif : une couleur par LED, à partir de la LED 1. Le bouton Copier le motif de la carte de peinture donne le motif du dessin actuel. Voir le README.",
+      "fields": {
+        "pattern": {
+          "name": "Motif",
+          "description": "Codes couleur HTML comme #FF0000, séparés par des virgules ou des espaces. off, - ou #000000 éteint une LED. #FF0000*10 répète une couleur 10 fois. Les LEDs après le motif sont éteintes."
+        }
+      }
     }
   },
   "selector": {

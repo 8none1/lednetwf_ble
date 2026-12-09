@@ -26,7 +26,7 @@ from homeassistant.helpers import entity_platform
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 import voluptuous as vol
 
-from . import paint
+from . import paint, pattern
 from .const import DOMAIN, IOTBT_E0_SMEAR_MAX_ZONES, IOTBT_E0_ZONE_EFFECTS
 from .device import LEDNetWFDevice
 
@@ -93,11 +93,17 @@ async def async_setup_entry(
     platform.async_register_entity_service(
         SERVICE_SET_PAINT_MOTION, SET_PAINT_MOTION_FIELDS, _async_set_paint_motion
     )
+    # lednetwf_ble.set_paint_pattern: a whole picture from a pattern string
+    # (pattern.py), such as one copied from the paint card
+    platform.async_register_entity_service(
+        SERVICE_SET_PAINT_PATTERN, SET_PAINT_PATTERN_FIELDS, _async_set_paint_pattern
+    )
 
 
 SERVICE_SET_ZONES = "set_zones"
 SERVICE_PAINT_LEDS = "paint_leds"
 SERVICE_SET_PAINT_MOTION = "set_paint_motion"
+SERVICE_SET_PAINT_PATTERN = "set_paint_pattern"
 
 PAINT_LEDS_FIELDS = {
     # Checked against the LED count in the handler (paint.parse_leds).
@@ -125,6 +131,12 @@ SET_PAINT_MOTION_FIELDS = {
     vol.Optional("reverse"): cv.boolean,
     vol.Optional("density"): vol.All(vol.Coerce(int), vol.Range(min=1, max=100)),
     vol.Optional("speed"): vol.All(vol.Coerce(int), vol.Range(min=1, max=100)),
+}
+
+SET_PAINT_PATTERN_FIELDS = {
+    # Checked against the LED count in the handler (pattern.parse_pattern).
+    # An empty pattern turns every LED off.
+    vol.Required("pattern"): vol.Any(None, cv.string),
 }
 
 
@@ -192,6 +204,22 @@ async def _async_set_paint_motion(entity: LightEntity, call: ServiceCall) -> Non
         ok = await device.paint_leds({}, motion=motion)
     if not ok:
         raise HomeAssistantError(f"Setting the paint motion on {entity.entity_id} failed")
+    entity.async_write_ha_state()
+
+
+async def _async_set_paint_pattern(entity: LightEntity, call: ServiceCall) -> None:
+    """Handle lednetwf_ble.set_paint_pattern for one targeted light."""
+    device = _paint_device(entity, SERVICE_SET_PAINT_PATTERN)
+    text = call.data.get("pattern") or ""
+    async with device.command_lock:
+        led_count = await _async_need_led_count(entity, device)
+        try:
+            changes = pattern.parse_pattern(text, led_count)
+        except ValueError as err:
+            raise ServiceValidationError(f"pattern: {err}") from err
+        ok = await device.paint_leds(changes, replace=True)
+    if not ok:
+        raise HomeAssistantError(f"Painting the pattern on {entity.entity_id} failed")
     entity.async_write_ha_state()
 
 
