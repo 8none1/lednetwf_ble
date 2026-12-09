@@ -1,0 +1,187 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Wybierz urządzenie",
+        "description": "Wybierz z listy poniżej swoje urządzenie LEDnetWF.",
+        "data": {
+          "mac": "Urządzenie"
+        }
+      },
+      "confirm": {
+        "title": "Dodaj urządzenie",
+        "description": "Znaleziono urządzenie **{name}**\n\n- Adres: `{address}`\n- ID produktu: `{product_id}`\n- Oprogramowanie: `{fw_version}`\n\nCzy sprawdzić połączenie, migając lampą?",
+        "data": {
+          "test_device": "Sprawdź urządzenie (miganie kolorami)"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Nie można połączyć się z urządzeniem. Upewnij się, że lampa jest włączona i w zasięgu, a potem spróbuj ponownie.",
+      "unknown": "Wystąpił nieoczekiwany błąd."
+    },
+    "abort": {
+      "already_configured": "To urządzenie jest już skonfigurowane.",
+      "no_devices_found": "Nie znaleziono obsługiwanych urządzeń LEDnetWF. Upewnij się, że urządzenie jest włączone.",
+      "not_supported": "To urządzenie nie jest obsługiwane.",
+      "no_discovery_info": "Brak informacji o wykrytym urządzeniu."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Opcje urządzenia",
+        "data": {
+          "disconnect_delay": "Opóźnienie rozłączenia (sekundy, 0 = stałe połączenie)",
+          "led_count": "Liczba diod (na segment, w urządzeniach z segmentami)",
+          "segments": "Liczba segmentów",
+          "led_type": "Typ układu LED",
+          "color_order": "Kolejność kolorów",
+          "iotbt_protocol": "Protokół IOTBT",
+          "default_transition": "Domyślny czas przejścia (sekundy)"
+        },
+        "data_description": {
+          "disconnect_delay": "Jak długo połączenie Bluetooth pozostaje otwarte po ostatnim poleceniu. 0 utrzymuje stałe połączenie z lampą, co zajmuje jedno gniazdo połączenia i nie pozwala połączyć się aplikacji producenta.",
+          "led_count": "Ustawienia diod są zapisywane w lampie tylko wtedy, gdy zmieni się jedno z pól diod.",
+          "iotbt_protocol": "Zostaw auto, chyba że kolory lub efekty nie działają. telink to zestaw poleceń producenta dla lamp kurtynowych (kolor jednej barwy, numerowane efekty). segment jest dla lamp i adresowalnych taśm (nazwane sceny). v3 jest dla żarówek i lamp nastrojowych.",
+          "default_transition": "Używany, gdy polecenie nie podaje czasu przejścia. Zostaw puste, aby zachować domyślny czas lampy."
+        }
+      }
+    }
+  },
+  "services": {
+    "set_zones": {
+      "name": "Ustaw strefy",
+      "description": "Nadaj każdej strefie girlandy z rodziny E0 01 własny kolor, stały lub animowany. Pierwszy kolor trafia do strefy 1. Przykłady w README.",
+      "fields": {
+        "colors": {
+          "name": "Kolory",
+          "description": "Jedno [R, G, B] lub [R, G, B, W] na strefę, każda wartość 0-255. W to dioda ciepłej bieli. Tryb statyczny przyjmuje do 16 kolorów i powtarza krótszą listę wzdłuż girlandy; animacje przyjmują do 30."
+        },
+        "effect": {
+          "name": "Efekt",
+          "description": "static trzyma każdą strefę w jej kolorze (domyślnie). Pozostałe przesuwają kolory wzdłuż girlandy."
+        },
+        "speed": {
+          "name": "Prędkość",
+          "description": "Prędkość animacji, 1-100 (domyślnie w aplikacji 75). Nieużywana w trybie static."
+        },
+        "brightness": {
+          "name": "Jasność",
+          "description": "Ogólna jasność 0-255, dla koloru i bieli."
+        }
+      }
+    },
+    "paint_leds": {
+      "name": "Maluj diody",
+      "description": "Maluje wybrane diody lampy jednym kolorem. Pozostałe diody zachowują swój kolor. Integracja przechowuje rysunek, więc karta malowania go pokazuje. Przykłady w README.",
+      "fields": {
+        "leds": {
+          "name": "Diody",
+          "description": "Numery diod od 1, jako jedna liczba, lista lub tekst, np. \"1-10, 15\". Zostaw puste dla wszystkich diod."
+        },
+        "rgb_color": {
+          "name": "Kolor RGB",
+          "description": "Kolor jako [R, G, B], każda wartość 0-255. Wysyłany do lampy jako barwa, nasycenie i jasność."
+        },
+        "hs_color": {
+          "name": "Barwa i nasycenie",
+          "description": "Kolor jako [barwa 0-360, nasycenie 0-100]. Użyj tego pola albo koloru RGB."
+        },
+        "brightness": {
+          "name": "Jasność",
+          "description": "Jasność malowanych diod, 0-255. 0 gasi diody."
+        },
+        "erase": {
+          "name": "Wymaż",
+          "description": "Gasi wybrane diody zamiast je malować."
+        },
+        "replace": {
+          "name": "Zastąp",
+          "description": "Gasi wszystkie niewybrane diody, więc lampa pokazuje tylko diody z tego wywołania."
+        }
+      }
+    },
+    "set_paint_motion": {
+      "name": "Ustaw ruch rysunku",
+      "description": "Animuje namalowane diody lampy albo zatrzymuje je w miejscu. Pominięte pola zachowują swoją wartość. Szczegóły w README.",
+      "fields": {
+        "motion": {
+          "name": "Ruch",
+          "description": "Jak poruszają się namalowane diody. still zatrzymuje je w miejscu."
+        },
+        "reverse": {
+          "name": "Odwróć",
+          "description": "Odwraca kierunek ruchów Płynąca woda i Akumulacja."
+        },
+        "density": {
+          "name": "Gęstość",
+          "description": "Gęstość ruchów z gwiazdami, 1-100 (domyślnie w aplikacji 80)."
+        },
+        "speed": {
+          "name": "Prędkość",
+          "description": "Prędkość animacji, 1-100 (domyślnie w aplikacji 100)."
+        }
+      }
+    },
+    "set_paint_pattern": {
+      "name": "Ustaw wzór rysunku",
+      "description": "Maluje cały rysunek lampy według wzoru: jeden kolor na diodę, od diody 1. Przycisk Kopiuj wzór na karcie malowania daje wzór obecnego rysunku. Szczegóły w README.",
+      "fields": {
+        "pattern": {
+          "name": "Wzór",
+          "description": "Kody kolorów HTML, np. #FF0000, oddzielone przecinkami lub spacjami. off, - lub #000000 gasi diodę. #FF0000*10 powtarza kolor 10 razy. Diody za wzorem są gaszone."
+        }
+      }
+    }
+  },
+  "selector": {
+    "zone_effect": {
+      "options": {
+        "static": "Statyczny",
+        "loop_right": "Pętla w prawo",
+        "loop_left": "Pętla w lewo",
+        "marquee_left": "Przewijanie w lewo",
+        "marquee_right": "Przewijanie w prawo",
+        "back_and_forth": "Tam i z powrotem",
+        "blink": "Miganie",
+        "breath": "Oddychanie"
+      }
+    },
+    "paint_motion": {
+      "options": {
+        "still": "Bez ruchu",
+        "flowing_water": "Płynąca woda",
+        "twinkling_stars_strobe": "Migoczące gwiazdy: stroboskop",
+        "twinkling_stars_flicker": "Migoczące gwiazdy: migotanie",
+        "twinkling_stars_breathe": "Migoczące gwiazdy: oddychanie",
+        "stars_appear": "Gwiazdy się pojawiają",
+        "stars_fade": "Gwiazdy gasną",
+        "accumulation": "Akumulacja",
+        "stream": "Strumień",
+        "strobe": "Stroboskop",
+        "jump": "Skok",
+        "running": "Bieg",
+        "twinkly": "Migotanie"
+      }
+    }
+  },
+  "entity": {
+    "light": {
+      "background": {
+        "name": "Tło"
+      }
+    },
+    "number": {
+      "effect_speed": {
+        "name": "Prędkość efektu"
+      }
+    }
+  },
+  "issues": {
+    "legacy_1x_entry": {
+      "title": "{name} dodano w wersji 1.x i trzeba dodać ponownie",
+      "description": "{name} skonfigurowano w wersji 1.x LEDnetWF BLE. Wersja 1.x nie zapisywała, jakim produktem jest lampa, a ze starych ustawień nie da się tego ustalić, więc lampa działa jako nieznane urządzenie: niektórych elementów sterowania może brakować lub mogą nie działać.\n\nAby to naprawić, przejdź do **Ustawienia** > **Urządzenia oraz usługi** > **LEDnetWF BLE**, usuń urządzenie, a potem dodaj lampę ponownie, gdy zostanie wykryta. Automatyzacje, sceny i dashboardy używające starych identyfikatorów encji trzeba będzie zaktualizować. To powiadomienie zniknie po usunięciu urządzenia."
+    }
+  }
+}

@@ -4,6 +4,22 @@ This document tracks significant findings and corrections made during the revers
 
 ## Documentation Errors Found and Fixed
 
+### Segment paint: `E1 0D`
+
+**Date**: 8 December 2026 (branch `feat/segment-paint`)
+
+The paint page of Magic Home Pro 1.6.5 sends `E1 0D 00 01 50 64 00 <hs_hi> <hs_lo> <V> 64 <mask>` on an IOTBTB6D
+lamp (product 170, 200 LEDs): one colour per frame, one mask bit per LED (LED 1 = MSB of the first byte),
+transport `0x0A` **[capture]**. `V = 0` turns the masked LEDs off **[device]**. The state frame then reads mode `66`.
+The integration adds `lednetwf_ble.paint_leds` and a dashboard card, and keeps the picture in Home Assistant
+storage. Hue packing for odd hues and low saturation is **[inferred]** from `E1 03`. Doc 19, doc 08.
+
+Header bytes 2-5 are the app's motion settings for the whole picture **[capture]**, from three HCI logs taken while
+the app's "Efekt dynamiczny" sheet was changed: byte 2 motion (`00` still, `01` flowing water, `03`-`05` twinkling
+stars flicker/breathe/strobe, `06`/`07` blinking stars, `08` accumulation), byte 3 direction (`02` reverses flowing
+water and accumulation **[device]**), byte 4 density, byte 5 speed. Added as `lednetwf_ble.set_paint_motion` and
+the card's Motion controls.
+
 ### Firmware number from manufacturer data, and the v6 high bits
 
 **Date**: 7 December 2026 (PR #170)

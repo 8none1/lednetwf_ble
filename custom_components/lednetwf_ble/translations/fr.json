@@ -40,6 +40,89 @@
       }
     }
   },
+  "services": {
+    "paint_leds": {
+      "name": "Peindre des LEDs",
+      "description": "Peint d'une seule couleur les LEDs choisies d'une lumière. Les autres LEDs gardent leur couleur. L'intégration conserve le dessin, que la carte de peinture peut ainsi afficher. Voir le README pour des exemples.",
+      "fields": {
+        "leds": {
+          "name": "LEDs",
+          "description": "Numéros de LED à partir de 1 : un nombre, une liste ou un texte comme \"1-10, 15\". Laisser vide pour toutes les LEDs."
+        },
+        "rgb_color": {
+          "name": "Couleur RVB",
+          "description": "La couleur au format [R, G, B], chaque valeur de 0 à 255. Envoyée à la lumière en teinte, saturation et luminosité."
+        },
+        "hs_color": {
+          "name": "Teinte et saturation",
+          "description": "La couleur au format [teinte 0-360, saturation 0-100]. Utiliser ce champ ou Couleur RVB."
+        },
+        "brightness": {
+          "name": "Luminosité",
+          "description": "Luminosité des LEDs peintes, 0-255. À 0, elles sont éteintes."
+        },
+        "erase": {
+          "name": "Effacer",
+          "description": "Éteindre les LEDs choisies au lieu de les peindre."
+        },
+        "replace": {
+          "name": "Remplacer",
+          "description": "Éteindre toutes les LEDs non choisies, pour que la lumière n'affiche que les LEDs de cet appel."
+        }
+      }
+    },
+    "set_paint_motion": {
+      "name": "Définir le mouvement du dessin",
+      "description": "Anime les LEDs peintes d'une lumière, ou les fige. Les champs omis gardent leur valeur. Voir le README.",
+      "fields": {
+        "motion": {
+          "name": "Mouvement",
+          "description": "Comment les LEDs peintes bougent. « Fixe » les fige."
+        },
+        "reverse": {
+          "name": "Inverser",
+          "description": "Faire défiler l'eau qui coule et l'accumulation dans l'autre sens."
+        },
+        "density": {
+          "name": "Densité",
+          "description": "Densité des mouvements d'étoiles, 1-100 (80 par défaut dans l'app)."
+        },
+        "speed": {
+          "name": "Vitesse",
+          "description": "Vitesse de l'animation, 1-100 (100 par défaut dans l'app)."
+        }
+      }
+    },
+    "set_paint_pattern": {
+      "name": "Définir le motif du dessin",
+      "description": "Peint tout le dessin d'une lumière à partir d'un motif : une couleur par LED, à partir de la LED 1. Le bouton Copier le motif de la carte de peinture donne le motif du dessin actuel. Voir le README.",
+      "fields": {
+        "pattern": {
+          "name": "Motif",
+          "description": "Codes couleur HTML comme #FF0000, séparés par des virgules ou des espaces. off, - ou #000000 éteint une LED. #FF0000*10 répète une couleur 10 fois. Les LEDs après le motif sont éteintes."
+        }
+      }
+    }
+  },
+  "selector": {
+    "paint_motion": {
+      "options": {
+        "still": "Fixe",
+        "flowing_water": "Eau qui coule",
+        "twinkling_stars_strobe": "Étoiles scintillantes, stroboscope",
+        "twinkling_stars_flicker": "Étoiles scintillantes, vacillement",
+        "twinkling_stars_breathe": "Étoiles scintillantes, respiration",
+        "stars_appear": "Étoiles qui apparaissent",
+        "stars_fade": "Étoiles qui s'estompent",
+        "accumulation": "Accumulation",
+        "stream": "Flux",
+        "strobe": "Stroboscope",
+        "jump": "Saut",
+        "running": "Défilement",
+        "twinkly": "Scintillement"
+      }
+    }
+  },
   "entity": {
     "light": {
       "background": {
