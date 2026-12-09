@@ -61,6 +61,7 @@ const STRINGS = {
       still: "No motion", flowing_water: "Flowing water", twinkling_stars_strobe: "Twinkling stars: strobe",
       twinkling_stars_flicker: "Twinkling stars: flicker", twinkling_stars_breathe: "Twinkling stars: breathe",
       stars_appear: "Stars appear", stars_fade: "Stars fade", accumulation: "Accumulation",
+      stream: "Stream", strobe: "Strobe", jump: "Jump", running: "Running", twinkly: "Twinkle",
     },
   },
   pl: {
@@ -85,6 +86,7 @@ const STRINGS = {
       still: "Bez ruchu", flowing_water: "Płynąca woda", twinkling_stars_strobe: "Migoczące gwiazdy: stroboskop",
       twinkling_stars_flicker: "Migoczące gwiazdy: migotanie", twinkling_stars_breathe: "Migoczące gwiazdy: oddychanie",
       stars_appear: "Gwiazdy się pojawiają", stars_fade: "Gwiazdy gasną", accumulation: "Akumulacja",
+      stream: "Strumień", strobe: "Stroboskop", jump: "Skok", running: "Bieg", twinkly: "Migotanie",
     },
   },
   de: {
@@ -109,6 +111,7 @@ const STRINGS = {
       still: "Keine Bewegung", flowing_water: "Fließendes Wasser", twinkling_stars_strobe: "Funkelnde Sterne: Stroboskop",
       twinkling_stars_flicker: "Funkelnde Sterne: Flackern", twinkling_stars_breathe: "Funkelnde Sterne: Atmen",
       stars_appear: "Sterne erscheinen", stars_fade: "Sterne verblassen", accumulation: "Ansammlung",
+      stream: "Strömen", strobe: "Stroboskop", jump: "Springen", running: "Lauflicht", twinkly: "Funkeln",
     },
   },
   es: {
@@ -133,6 +136,7 @@ const STRINGS = {
       still: "Sin movimiento", flowing_water: "Agua que fluye", twinkling_stars_strobe: "Estrellas centelleantes: estroboscopio",
       twinkling_stars_flicker: "Estrellas centelleantes: parpadeo", twinkling_stars_breathe: "Estrellas centelleantes: respiración",
       stars_appear: "Estrellas que aparecen", stars_fade: "Estrellas que se desvanecen", accumulation: "Acumulación",
+      stream: "Flujo", strobe: "Estroboscopio", jump: "Salto", running: "Carrera", twinkly: "Centelleo",
     },
   },
   fr: {
@@ -157,6 +161,7 @@ const STRINGS = {
       still: "Aucun mouvement", flowing_water: "Eau qui coule", twinkling_stars_strobe: "Étoiles scintillantes : stroboscope",
       twinkling_stars_flicker: "Étoiles scintillantes : vacillement", twinkling_stars_breathe: "Étoiles scintillantes : respiration",
       stars_appear: "Étoiles qui apparaissent", stars_fade: "Étoiles qui s'estompent", accumulation: "Accumulation",
+      stream: "Flux", strobe: "Stroboscope", jump: "Saut", running: "Défilement", twinkly: "Scintillement",
     },
   },
   pt: {
@@ -181,6 +186,7 @@ const STRINGS = {
       still: "Sem movimento", flowing_water: "Água corrente", twinkling_stars_strobe: "Estrelas cintilantes: estroboscópio",
       twinkling_stars_flicker: "Estrelas cintilantes: tremeluzir", twinkling_stars_breathe: "Estrelas cintilantes: respiração",
       stars_appear: "Estrelas a aparecer", stars_fade: "Estrelas a desvanecer", accumulation: "Acumulação",
+      stream: "Fluxo", strobe: "Estroboscópio", jump: "Salto", running: "Corrida", twinkly: "Cintilação",
     },
   },
 };

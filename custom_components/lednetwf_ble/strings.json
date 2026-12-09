@@ -158,7 +158,12 @@
         "twinkling_stars_breathe": "Twinkling stars, breathe",
         "stars_appear": "Stars appear",
         "stars_fade": "Stars fade",
-        "accumulation": "Accumulation"
+        "accumulation": "Accumulation",
+        "stream": "Stream",
+        "strobe": "Strobe",
+        "jump": "Jump",
+        "running": "Running",
+        "twinkly": "Twinkle"
       }
     }
   },

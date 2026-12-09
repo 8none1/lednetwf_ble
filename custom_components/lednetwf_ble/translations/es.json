@@ -114,7 +114,12 @@
         "twinkling_stars_breathe": "Estrellas centelleantes, respiración",
         "stars_appear": "Estrellas que aparecen",
         "stars_fade": "Estrellas que se desvanecen",
-        "accumulation": "Acumulación"
+        "accumulation": "Acumulación",
+        "stream": "Flujo",
+        "strobe": "Estroboscopio",
+        "jump": "Salto",
+        "running": "Carrera",
+        "twinkly": "Centelleo"
       }
     }
   },

@@ -114,7 +114,12 @@
         "twinkling_stars_breathe": "Étoiles scintillantes, respiration",
         "stars_appear": "Étoiles qui apparaissent",
         "stars_fade": "Étoiles qui s'estompent",
-        "accumulation": "Accumulation"
+        "accumulation": "Accumulation",
+        "stream": "Flux",
+        "strobe": "Stroboscope",
+        "jump": "Saut",
+        "running": "Défilement",
+        "twinkly": "Scintillement"
       }
     }
   },

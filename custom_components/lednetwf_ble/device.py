@@ -740,6 +740,17 @@ class LEDNetWFDevice:
             return fixed if fixed is not None else self.total_leds
         return self.led_count
 
+    async def async_ensure_paint_led_count(self) -> int | None:
+        """paint_led_count, asking the light once if it is not known yet."""
+        protocol = self.paint_protocol
+        if protocol is not None and self.paint_led_count is None:
+            if protocol.whole_frame:
+                # These lights report their LED count in the 63 reply
+                await self.query_led_settings_and_wait(timeout=5.0)
+            else:
+                await self.query_state_and_wait(timeout=5.0)
+        return self.paint_led_count
+
     def updated_paint_motion(self, settings: dict[str, Any]) -> paint.Motion:
         """paint_motion with settings changed, names checked against this light.
 
@@ -2701,13 +2712,7 @@ class LEDNetWFDevice:
             max_leds = protocol.FILLLIGHT_PAINT_MAX_LEDS
         else:
             max_leds = protocol.SYMPHONY_PAINT_MAX_LEDS
-        if self.paint_led_count is None:
-            if paint_protocol.whole_frame:
-                # These lights report their LED count in the 63 reply
-                await self.query_led_settings_and_wait(timeout=5.0)
-            else:
-                await self.query_state_and_wait(timeout=5.0)
-        led_count = self.paint_led_count
+        led_count = await self.async_ensure_paint_led_count()
         if not led_count or led_count > max_leds:
             _LOGGER.warning(
                 "%s: cannot paint, LED count %s is unknown or above %d",

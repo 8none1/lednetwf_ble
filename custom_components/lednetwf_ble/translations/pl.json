@@ -157,7 +157,12 @@
         "twinkling_stars_breathe": "Migoczące gwiazdy: oddychanie",
         "stars_appear": "Gwiazdy się pojawiają",
         "stars_fade": "Gwiazdy gasną",
-        "accumulation": "Akumulacja"
+        "accumulation": "Akumulacja",
+        "stream": "Strumień",
+        "strobe": "Stroboskop",
+        "jump": "Skok",
+        "running": "Bieg",
+        "twinkly": "Migotanie"
       }
     }
   },

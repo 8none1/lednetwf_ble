@@ -127,7 +127,7 @@ PAINT_LEDS_FIELDS = {
 }
 
 SET_PAINT_MOTION_FIELDS = {
-    vol.Optional("motion"): vol.In(list(paint.MOTIONS)),
+    vol.Optional("motion"): vol.In(paint.ALL_MOTION_NAMES),
     vol.Optional("reverse"): cv.boolean,
     vol.Optional("density"): vol.All(vol.Coerce(int), vol.Range(min=1, max=100)),
     vol.Optional("speed"): vol.All(vol.Coerce(int), vol.Range(min=1, max=100)),
@@ -153,14 +153,13 @@ def _paint_device(entity: LightEntity, service: str) -> LEDNetWFDevice:
 
 async def _async_need_led_count(entity: LightEntity, device: LEDNetWFDevice) -> int:
     """The LED count, asking the light if it is not known. Call under command_lock."""
-    if device.led_count is None:
-        await device.query_state_and_wait(timeout=5.0)
-    if not device.led_count:
+    led_count = await device.async_ensure_paint_led_count()
+    if not led_count:
         raise HomeAssistantError(
             f"The LED count of {entity.entity_id} is not known yet; try again "
             "when the light is connected"
         )
-    return device.led_count
+    return led_count
 
 
 async def _async_paint_leds(entity: LightEntity, call: ServiceCall) -> None:
@@ -193,12 +192,16 @@ async def _async_set_paint_motion(entity: LightEntity, call: ServiceCall) -> Non
     """Handle lednetwf_ble.set_paint_motion for one targeted light."""
     device = _paint_device(entity, SERVICE_SET_PAINT_MOTION)
     data = call.data
-    motion = device.paint_motion.updated({
-        "name": data.get("motion"),
-        "reverse": data.get("reverse"),
-        "density": data.get("density"),
-        "speed": data.get("speed"),
-    })
+    try:
+        motion = device.updated_paint_motion({
+            "name": data.get("motion"),
+            "reverse": data.get("reverse"),
+            "density": data.get("density"),
+            "speed": data.get("speed"),
+        })
+    except ValueError as err:
+        # For example a motion this kind of light does not have
+        raise ServiceValidationError(f"{entity.entity_id}: {err}") from err
     async with device.command_lock:
         await _async_need_led_count(entity, device)
         ok = await device.paint_leds({}, motion=motion)

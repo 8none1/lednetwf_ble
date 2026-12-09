@@ -44,11 +44,12 @@ def test_picture_carries_the_pattern(paint_api, hass):
     assert card.send_message.call_args.args[0]["event"]["pattern"] == "#FF0000*3, off, #0000FF"
 
 
-def test_picture_uses_the_lights_own_motions(paint_api, hass):
+def test_picture_uses_the_lights_own_motions(paint_api, hass, monkeypatch):
     device, _detach = _set_up(paint_api, hass)
-    device.paint_motion_names = ["still", "jump"]
-    device.paint_directional_motions = frozenset({"jump"})
-    device.paint_uses_density = False
+    cls = type(device)
+    monkeypatch.setattr(cls, "paint_motion_names", property(lambda self: ["still", "jump"]))
+    monkeypatch.setattr(cls, "paint_directional_motions", property(lambda self: frozenset({"jump"})))
+    monkeypatch.setattr(cls, "paint_uses_density", property(lambda self: False))
     event = paint_api._picture(device)
     assert event["motions"] == ["still", "jump"]
     assert event["directional_motions"] == ["jump"]

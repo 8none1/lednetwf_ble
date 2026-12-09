@@ -239,9 +239,9 @@ def _picture(device: LEDNetWFDevice) -> dict[str, Any]:
     uses_density = getattr(device, "paint_uses_density", True)
     return {
         "supported": device.supports_paint,
-        "led_count": device.led_count,
+        "led_count": device.paint_led_count,
         "pixels": paint.pixels_to_list(pixels),
-        "pattern": pattern.format_pattern(pixels, device.led_count or max(pixels, default=0)),
+        "pattern": pattern.format_pattern(pixels, device.paint_led_count or max(pixels, default=0)),
         "motion": device.paint_motion.to_dict(),
         "motions": list(motions) if motions is not None else list(paint.MOTIONS),
         "directional_motions": sorted(
@@ -282,7 +282,7 @@ def ws_paint_subscribe(
     connection.send_result(msg["id"])
     forward(device)
 
-    if device.supports_paint and device.led_count is None and device.address not in data.querying:
+    if device.supports_paint and device.paint_led_count is None and device.address not in data.querying:
         # The card cannot draw the LEDs without the count: ask the light. One
         # query per light at a time, under command_lock: the device keeps a
         # single pending state reply, so overlapping queries time out.
@@ -291,8 +291,7 @@ def ws_paint_subscribe(
         async def _query() -> None:
             try:
                 async with device.command_lock:
-                    if device.led_count is None:
-                        await device.query_state_and_wait(timeout=5.0)
+                    await device.async_ensure_paint_led_count()
             except Exception as err:  # noqa: BLE001 - logged, the card shows the wait
                 _LOGGER.debug("%s: state query for the paint card failed: %s", device.name, err)
             finally:
@@ -350,9 +349,8 @@ async def ws_paint_update(
         return
     try:
         async with device.command_lock:
-            if device.led_count is None:
-                await device.query_state_and_wait(timeout=5.0)
-            if not device.led_count:
+            led_count = await device.async_ensure_paint_led_count()
+            if not led_count:
                 connection.send_error(
                     msg["id"], "led_count_unknown", "The LED count of the light is not known yet"
                 )
@@ -360,11 +358,11 @@ async def ws_paint_update(
             replace = msg["replace"]
             try:
                 if "pattern" in msg:
-                    changes = pattern.parse_pattern(msg["pattern"], device.led_count)
+                    changes = pattern.parse_pattern(msg["pattern"], led_count)
                     replace = True
                 else:
-                    changes = paint.changes_from_list(msg["pixels"], device.led_count)
-                motion = device.paint_motion.updated(msg["motion"]) if "motion" in msg else None
+                    changes = paint.changes_from_list(msg["pixels"], led_count)
+                motion = device.updated_paint_motion(msg["motion"]) if "motion" in msg else None
             except ValueError as err:
                 connection.send_error(msg["id"], websocket_api.ERR_INVALID_FORMAT, str(err))
                 return

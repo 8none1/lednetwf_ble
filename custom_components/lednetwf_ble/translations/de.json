@@ -114,7 +114,12 @@
         "twinkling_stars_breathe": "Funkelnde Sterne, Atmen",
         "stars_appear": "Sterne erscheinen",
         "stars_fade": "Sterne verblassen",
-        "accumulation": "Ansammlung"
+        "accumulation": "Ansammlung",
+        "stream": "Strömen",
+        "strobe": "Stroboskop",
+        "jump": "Springen",
+        "running": "Lauflicht",
+        "twinkly": "Funkeln"
       }
     }
   },

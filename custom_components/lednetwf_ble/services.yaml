@@ -88,6 +88,11 @@ set_paint_motion:
             - stars_appear
             - stars_fade
             - accumulation
+            - stream
+            - strobe
+            - jump
+            - running
+            - twinkly
     reverse:
       selector:
         boolean:
