@@ -95,7 +95,13 @@ class _PaintData:
 async def async_setup_paint(hass: HomeAssistant) -> None:
     """Load the stored pictures, serve the card and register the commands."""
     store = Store(hass, STORAGE_VERSION, STORAGE_KEY)
-    stored = await store.async_load()
+    try:
+        stored = await store.async_load()
+    except Exception:  # noqa: BLE001 - the lights must load without stored pictures
+        # For example a storage version from a later release after a
+        # downgrade. HA already moves a corrupt file aside by itself.
+        _LOGGER.exception("Could not load the stored paint pictures; starting empty")
+        stored = None
     hass.data[DATA_PAINT] = _PaintData(store, stored if isinstance(stored, dict) else {})
     websocket_api.async_register_command(hass, ws_paint_subscribe)
     websocket_api.async_register_command(hass, ws_paint_update)
@@ -129,10 +135,13 @@ def async_attach_device(hass: HomeAssistant, device: LEDNetWFDevice) -> Callable
         return lambda: None
     stored = data.pictures.get(device.address)
     if isinstance(stored, dict):
-        device.restore_paint(
-            paint.pixels_from_list(stored.get("pixels", [])),
-            paint.Motion.from_dict(stored.get("motion")),
-        )
+        try:
+            device.restore_paint(
+                paint.pixels_from_list(stored.get("pixels") or []),
+                paint.Motion.from_dict(stored.get("motion")),
+            )
+        except Exception:  # noqa: BLE001 - a bad stored picture must not stop the light loading
+            _LOGGER.exception("%s: could not restore the stored paint picture", device.name)
     return device.add_paint_listener(lambda: data.changed(device))
 
 

@@ -147,3 +147,27 @@ def test_closed_card_is_forgotten(paint_api, hass):
     assert _last_pixels(other) == [[1, 0, 100, 100]]
     other.subscriptions[8]()
     assert hass.data[paint_api.DATA_PAINT].subscribers == {}
+
+
+def test_unloadable_store_does_not_stop_setup(paint_api, monkeypatch):
+    # e.g. a storage version written by a later release, after a downgrade
+    store = MagicMock()
+    store.async_load = AsyncMock(side_effect=RuntimeError("unsupported storage version"))
+    monkeypatch.setattr(paint_api, "Store", MagicMock(return_value=store))
+    monkeypatch.setattr(paint_api, "_async_register_card", AsyncMock())
+    hass = MagicMock()
+    hass.data = {}
+    asyncio.run(paint_api.async_setup_paint(hass))
+    assert hass.data[paint_api.DATA_PAINT].pictures == {}
+
+
+@pytest.mark.parametrize("stored", [
+    {"pixels": None, "motion": None},
+    {"pixels": 5},
+    {"pixels": [[1, 2]], "motion": "fast"},
+])
+def test_bad_stored_picture_does_not_stop_the_light(paint_api, hass, stored):
+    hass.data[paint_api.DATA_PAINT].pictures[ADDRESS] = stored
+    device, detach = _set_up(paint_api, hass)
+    assert callable(detach)
+    assert device.paint_pixels == {}
