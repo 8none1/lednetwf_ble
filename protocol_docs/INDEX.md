@@ -182,6 +182,7 @@ How to repeat the decompile: [SNIFFING_BLE_TRAFFIC.md](../SNIFFING_BLE_TRAFFIC.m
 
 | Date | Changes |
 |------|---------|
+| 9 Dec 2026 | v4.5 - Whole-picture paint `59` on the FillLight 0x1D and on 0xA3 / 0xA4 / 0xA7 / 0xA9, from the ZENGGE app, tested on a 0x1D and a 0xA3. Doc 06. |
 | 8 Dec 2026 | v4.4 - Segment paint `E1 0D` (single LEDs) from a capture on product 170; state mode `66`. Docs 19 and 08. |
 | 5 Dec 2026 | v4.3 - Command audit against Dazzle Bright and ZENGGE. cmdId rules of both apps; MTU and CCCD order; `63` reply layout (points and segments big-endian after `00/01 63`); per-product IC tables for 0xA1-0xA9; `81` byte 4 is colour order plus wiring on SIMPLE products; `EA 81` SymphonyDeviceInfo tail; `EC 13` header fields and the version 6 rule; `E1 03` header; disagreement items 3, 7, 9, 16 and 20. |
 | 2 Dec 2026 | v4.2 - Final audit against the app. `E2 0B` described as the packed word; `35 B1` labelled a template; page and template forms of `71` power told apart; product 0x5B back to a SIMPLE strip; segment power and the `C1` colour bytes added to the kept list. |

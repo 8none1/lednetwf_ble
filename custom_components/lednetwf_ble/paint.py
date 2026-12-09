@@ -1,4 +1,8 @@
-"""Paint pictures for segment-family lamps (0xE1 0x0D): the model and the command plan.
+"""Paint pictures LED by LED: the model, the command plan and the paint protocols.
+
+Three paint protocols (PaintProtocol below): the IOTBT segment family
+(0xE1 0x0D, one command per colour with an LED mask), the FillLight 0x1D and
+the 0xA3 family (0x59, one frame with every LED's colour).
 
 The lamp cannot report what its LEDs show, so the integration keeps the
 picture: a map from LED number (1-based) to a colour. A colour is
@@ -46,6 +50,81 @@ MOTIONS: dict[str, int] = {
 # Motions the direction byte changes (tested on the lamp)
 DIRECTIONAL_MOTIONS = frozenset({"flowing_water", "accumulation"})
 
+# FillLight (0x1D) Smear tab modes, the 0x59 mode byte (ZENGGE Flutter app,
+# pages/fill_light/smear/state.dart initState). The app lists Stream twice,
+# clockwise and anticlockwise; the clockwise byte carries the direction.
+FILLLIGHT_MOTIONS: dict[str, int] = {
+    "still": 1,
+    "stream": 2,
+    "strobe": 3,
+    "jump": 4,
+}
+FILLLIGHT_DIRECTIONAL_MOTIONS = frozenset({"stream"})
+
+# 0xA3 family "static colourful" modes, the 0x59 mode byte (ZENGGE Java app,
+# Model/colorful/StaticColorfulMode.java). The app's picker offers Static,
+# Running, Strobe and Jump; Twinkly (6) only on 0xA9, Breathe (5) never, so
+# Breathe is not offered here either.
+SYMPHONY_MOTIONS: dict[str, int] = {
+    "still": 1,
+    "running": 2,
+    "strobe": 3,
+    "jump": 4,
+}
+SYMPHONY_A9_MOTIONS: dict[str, int] = {**SYMPHONY_MOTIONS, "twinkly": 6}
+# Direction 0/1 (default 1): the app has no control for it, only presets.
+# Taken to turn a running picture round.
+SYMPHONY_DIRECTIONAL_MOTIONS = frozenset({"running"})
+
+
+@dataclass(frozen=True, eq=False)
+class PaintProtocol:
+    """How one kind of light is painted.
+
+    name: segment_e1_0d (one 0xE1 0x0D command per colour), filllight_59 or
+    symphony_59 (one 0x59 frame with the whole picture). motions: motion
+    name -> wire value. directional: the motions the reverse setting changes.
+    uses_density: the command has a density byte.
+    """
+
+    name: str
+    motions: Mapping[str, int]
+    directional: frozenset[str]
+    uses_density: bool
+    whole_frame: bool
+    default_motion: str = "still"
+
+    @property
+    def motion_names(self) -> list[str]:
+        return list(self.motions)
+
+
+SEGMENT_E1_0D = PaintProtocol(
+    "segment_e1_0d", MOTIONS, DIRECTIONAL_MOTIONS, uses_density=True, whole_frame=False
+)
+FILLLIGHT_59 = PaintProtocol(
+    "filllight_59", FILLLIGHT_MOTIONS, FILLLIGHT_DIRECTIONAL_MOTIONS,
+    uses_density=False, whole_frame=True,
+)
+SYMPHONY_59 = PaintProtocol(
+    "symphony_59", SYMPHONY_MOTIONS, SYMPHONY_DIRECTIONAL_MOTIONS,
+    uses_density=False, whole_frame=True,
+)
+SYMPHONY_59_A9 = PaintProtocol(
+    "symphony_59", SYMPHONY_A9_MOTIONS, SYMPHONY_DIRECTIONAL_MOTIONS,
+    uses_density=False, whole_frame=True,
+)
+PAINT_PROTOCOLS = (SEGMENT_E1_0D, FILLLIGHT_59, SYMPHONY_59, SYMPHONY_59_A9)
+
+# Every motion name of every protocol, segment names first, for the action
+# schema and translations. A light accepts only its own protocol's names.
+ALL_MOTION_NAMES: list[str] = list(
+    dict.fromkeys(name for proto in PAINT_PROTOCOLS for name in proto.motions)
+)
+
+# FillLight brightness byte: the colours carry the brightness (V), so full.
+FILLLIGHT_PAINT_BRIGHTNESS = 100
+
 
 @dataclass(frozen=True)
 class Motion:
@@ -65,17 +144,41 @@ class Motion:
             "speed": self.speed,
         }
 
+    def frame_args(self, protocol: PaintProtocol) -> dict[str, int]:
+        """Keyword arguments for the 0x59 builder of a whole-frame protocol.
+
+        Reverse applies to the protocol's directional motions only: the
+        FillLight app sends clockwise with every other mode.
+        """
+        forward = not (self.reverse and self.name in protocol.directional)
+        mode = protocol.motions[self.name]
+        if protocol is FILLLIGHT_59:
+            return {
+                "mode": mode,
+                "speed": self.speed,
+                "brightness": FILLLIGHT_PAINT_BRIGHTNESS,
+                "clockwise": 1 if forward else 0,
+            }
+        return {"mode": mode, "speed": self.speed, "direction": 1 if forward else 0}
+
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
-    def updated(self, settings: Mapping[str, Any]) -> Motion:
-        """A copy with the given settings changed. Raises ValueError for a bad one."""
+    def updated(
+        self, settings: Mapping[str, Any], protocol: PaintProtocol | None = None
+    ) -> Motion:
+        """A copy with the given settings changed. Raises ValueError for a bad one.
+
+        A name must be one of protocol's motions; without a protocol, any name
+        in ALL_MOTION_NAMES (device.paint_leds then checks it against the light).
+        """
+        names = protocol.motions if protocol is not None else ALL_MOTION_NAMES
         changes: dict[str, Any] = {}
         for key, value in settings.items():
             if value is None:
                 continue
             if key == "name":
-                if value not in MOTIONS:
+                if value not in names:
                     raise ValueError(f"unknown motion {value!r}")
                 changes[key] = value
             elif key == "reverse":
@@ -89,14 +192,14 @@ class Motion:
         return replace(self, **changes)
 
     @classmethod
-    def from_dict(cls, data: Any) -> Motion:
+    def from_dict(cls, data: Any, protocol: PaintProtocol | None = None) -> Motion:
         """From storage. Falls back to the defaults for anything unreadable."""
         motion = cls()
         if not isinstance(data, Mapping):
             return motion
         for key in ("name", "reverse", "density", "speed"):
             try:
-                motion = motion.updated({key: data.get(key)})
+                motion = motion.updated({key: data.get(key)}, protocol)
             except ValueError:
                 continue
         return motion
@@ -170,6 +273,22 @@ def parse_leds(spec: Any, led_count: int) -> set[int]:
                 raise ValueError(f"LED {bad} is outside 1-{led_count}")
             leds.update(range(first, last + 1))
     return leds
+
+
+def colour_to_rgb(colour: Colour | None) -> tuple[int, int, int]:
+    """A paint colour to (R, G, B) 0-255, value scaling the brightness. None is off."""
+    if colour is None:
+        return 0, 0, 0
+    hue, sat, val = colour
+    red, green, blue = colorsys.hsv_to_rgb(
+        (hue % 360) / 360.0, max(0, min(100, sat)) / 100.0, max(0, min(100, val)) / 100.0
+    )
+    return int(red * 255 + 0.5), int(green * 255 + 0.5), int(blue * 255 + 0.5)
+
+
+def frame_colours(pixels: Mapping[int, Colour], led_count: int) -> list[tuple[int, int, int]]:
+    """RGB for LEDs 1 to led_count, LED 1 first, for a whole-picture 0x59 frame."""
+    return [colour_to_rgb(pixels.get(led)) for led in range(1, led_count + 1)]
 
 
 def apply_changes(

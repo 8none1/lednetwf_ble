@@ -1995,6 +1995,116 @@ def build_iotbt_segment_paint_command(
     return wrap_command(payload, cmd_family=0x0A)
 
 
+# Whole-picture paint frames (0x59): one RGB triple per LED, LED 1 first.
+# Both are returned without the transport header; send them with
+# device._send_command_segmented (cmdId 0x0B), which splits a frame that is
+# longer than one write.
+PAINT_59_COMMAND: Final = 0x59
+# FillLight (0x1D): the LED count is one byte in its 62/63 LED settings.
+FILLLIGHT_PAINT_MAX_LEDS: Final = 255
+# 0xA3 family: the frame length field is two bytes (3N + 9 <= 0xFFFF).
+SYMPHONY_PAINT_MAX_LEDS: Final = (0xFFFF - 9) // 3
+
+
+def _rgb_bytes(colours_rgb: Iterable[Iterable[int]]) -> bytearray:
+    out = bytearray()
+    for colour in colours_rgb:
+        red, green, blue = (max(0, min(255, int(c))) for c in colour)
+        out += bytes([red, green, blue])
+    return out
+
+
+def build_filllight_paint_command(
+    colours_rgb: Iterable[Iterable[int]],
+    mode: int = 1,
+    speed: int = 50,
+    brightness: int = 100,
+    clockwise: int = 1,
+) -> bytes:
+    """
+    Build the FillLight (product 0x1D) whole-picture paint frame (0x59).
+
+    Source: ZENGGE Flutter app, SmearFillLightCommand.getCommandData
+    (blutter-out/asm/flutter_control_pages/command/comman_for_fill_light.dart:2663-3312),
+    sent by the "Smear" tab (pages/fill_light/smear/effect.dart) on every change.
+    Raw payload, returned without the transport header:
+        59 {R G B} x N <mode> <speed> <brightness> <clockwise> <cks>
+    - R G B: plain 8-bit colour per LED (Color.red/green/blue, :2700-2950),
+      LED 1 first. No mask, no index.
+    - mode: field_f of the command, the mode list's value (state.dart initState
+      :215-412, ValueModel field_13): 1 Static, 2 Stream, 3 Strobe, 4 Jump. The
+      app lists Stream twice, once clockwise and once anticlockwise; choosing a
+      mode also sets the clockwise flag (lighting_effects.dart:1747-1831,
+      smear/view.dart closure 0x19658d0 -> onChangeClockwise).
+    - speed: BaseTools.countValueFromRangeMin(0, 100, 1, 100, uiSpeed) (:3018,
+      base_tools.dart:224-340) = 1 + 99 * ui / 100, clamped to 1-100. Not
+      inverted. Taken here as the wire value 1-100.
+    - brightness: graffitiBrightness (cmd field_1f), app default 50.
+    - clockwise: bool -> 1 / 0 (tst #0x10; cset ne, :3149). 1 is clockwise.
+    - cks: sum of all previous bytes & 0xFF (:3186-3240).
+
+    Verified on the maintainer's FillLight (9 Dec 2026): 59 + 60 x RGB +
+    01 32 64 01 + cks, cmdId 0x0B, painted LED 1-N in order. A shorter frame
+    (40 RGB of 48 LEDs) painted only those 40 and left the rest unchanged.
+    """
+    payload = bytearray([PAINT_59_COMMAND])
+    payload += _rgb_bytes(colours_rgb)
+    payload += bytes([
+        mode & 0xFF,
+        max(1, min(100, int(speed))),
+        max(0, min(100, int(brightness))),
+        1 if clockwise else 0,
+    ])
+    payload.append(calculate_checksum(payload))
+    return bytes(payload)
+
+
+def build_symphony_static_colourful_command(
+    colours_rgb: Iterable[Iterable[int]],
+    mode: int = 1,
+    speed: int = 100,
+    direction: int = 1,
+) -> bytes:
+    """
+    Build the 0xA3-family "static colourful" whole-picture frame (0x59).
+
+    Source: ZENGGE / LEDnetWF Java app, COMM/Protocol/e.java:15-55, reached from
+    the "static colourful" tab (n7) of Ctrl_Mini_RGB_Symphony_new_0xA3 and its
+    subclasses 0xA4, 0xA7, 0xA9 (Device/Type/*.java). Raw payload, returned
+    without the transport header:
+        59 <L_hi L_lo> {R G B} x N <N_hi N_lo> <mode> <speed> <direction> <cks>
+    - L = 3N + 9, the whole frame including 0x59 and the checksum (:32-38).
+    - R G B: plain 8-bit colour per LED, LED 1 first (:40-46).
+    - mode: StaticColorfulMode.commandType, 1 Static, 2 Running, 3 Strobe,
+      4 Jump, 5 Breathe, 6 Twinkly (Model/colorful/StaticColorfulMode.java).
+      The app's mode picker never offers Breathe and offers Twinkly only on
+      0xA9 (ActivityStaticColorfulSetting.k1).
+    - speed: 1-100, app default 100.
+    - direction: 0 or 1, app default 1; the app has no control for it, only
+      presets (StaticColorful.java:76-136). 0 taken as reverse.
+    - cks: low byte of the sum of the 3N + 8 bytes before it (b.b, :54).
+    The app sends it with cmdId 0x0B. N is the device's LED count (0x81 bytes
+    11-12, which the app sets to points x segments), 150 on 0xA7 (:21).
+
+    Verified on the maintainer's 0xA3 (9 Dec 2026): N = 90, a 279-byte frame
+    sent through device._send_command_segmented painted correctly.
+    """
+    rgb = _rgb_bytes(colours_rgb)
+    count = len(rgb) // 3
+    length = 3 * count + 9
+    payload = bytearray([PAINT_59_COMMAND, (length >> 8) & 0xFF, length & 0xFF])
+    payload += rgb
+    payload += bytes([
+        (count >> 8) & 0xFF,
+        count & 0xFF,
+        mode & 0xFF,
+        max(1, min(100, int(speed))),
+        direction & 0xFF,
+    ])
+    payload.append(calculate_checksum(payload))
+    return bytes(payload)
+
+
 def build_ring_led_settings_command(
     led_count: int, chip_type: int, color_order: int
 ) -> bytearray:
