@@ -32,6 +32,7 @@ New devices on this platform are released all the time. If your light is not sup
   - 113 named effects on ring lights
   - 77 named scenes and 26 music modes on IOTBT segment lamps and strips
   - 82 named scenes and 9 music modes on IOTBT string lights, plus 9 warm-white scenes on strings with a warm-white LED (some products are shown a shorter list, matching what the vendor app offers)
+  - the vendor app's 17 effects and 10 music modes on the IOTBT dual-colour string light (product 73, warm-white and fixed-colour LEDs), which has brightness but no colour picker
 - A different colour on each zone of a string light, held still or moving, with the `lednetwf_ble.set_zones` action. See [Zone colours](#zone-colours-string-lights).
 - Each LED painted in its own colour, still or animated by the light, on IOTBT segment lamps, FillLight ring lights (0x1D) and Symphony strip controllers (0xA3, 0xA4, 0xA7, 0xA9). Paint by hand on a dashboard card, or send a picture from an automation as one line of text with the `lednetwf_ble.set_paint_pattern` action. See [Painting LEDs](#painting-leds).
 - On IOTBT string lights and segment lamps the brightness slider dims a running scene. On string lights the Effect Speed slider also changes the speed of a running scene.
@@ -446,13 +447,23 @@ Scanning is how Home Assistant receives advertisements. Scanning never uses a co
 
 The integration works in either mode. Discovery and control work with passive scanning. Active scanning adds live state: the entity follows changes made with a remote or the vendor app without a connection.
 
-Scanners that cannot make connections, such as Shelly devices with Bluetooth scanning turned on, also count. From 3.0.2-beta3 their advertisements update the light's state. Control still needs a local adapter or an ESPHome proxy with `bluetooth_proxy:`, because a command needs a connection.
+Scanners that cannot make connections, such as Shelly devices with Bluetooth scanning turned on, also count. From 3.0.2-beta3 their advertisements update the light's state. Control still needs a local adapter or an ESPHome proxy with `bluetooth_proxy:`, because a command needs a connection. A light heard only by such scanners shows as unavailable, unless [Always show as available](#always-show-as-available) is on.
 
 Adverts that reach Home Assistant through a proxy without state of their own are ignored. This stops Home Assistant showing an old state that a proxy had remembered.
 
 ### Connections
 
 A connection is made only when the integration sends a command. Each connection uses one of the adapter's or proxy's connection slots, and is dropped again after the disconnect delay. If you are short of slots, shorten the disconnect delay. The scanning mode has no effect on connection slots.
+
+### Availability
+
+A light is available while Home Assistant is connected to it, or while an adapter or proxy that can connect has heard it in the last few minutes. Home Assistant forgets a light after about 3 minutes without an advertisement and checks every 5 minutes, so an unplugged light shows as unavailable within about 3 to 8 minutes. It is available again as soon as Home Assistant hears it.
+
+- A connected light stops advertising, so the connection counts on its own. After a connection closes, the light stays available for 60 seconds while it starts advertising again.
+- While the vendor app is connected to the light, the light does not advertise, so Home Assistant shows it as unavailable after a few minutes.
+- Home Assistant does not send commands to an unavailable light. If a light that still works goes unavailable now and then, because its adverts are missed, turn on [Always show as available](#always-show-as-available).
+
+Up to 3.0.2-beta4, a light that had answered once stayed available until Home Assistant restarted, even when unplugged.
 
 ### ESPHome proxy notes
 
