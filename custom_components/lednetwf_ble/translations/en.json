@@ -74,7 +74,7 @@
     },
     "paint_leds": {
       "name": "Paint LEDs",
-      "description": "Paint chosen LEDs of an IOTBT segment lamp one colour. The other LEDs keep their colour. The integration keeps the picture, so the paint card shows it. See the README for examples.",
+      "description": "Paint chosen LEDs of a light one colour. The other LEDs keep their colour. The integration keeps the picture, so the paint card shows it. See the README for examples.",
       "fields": {
         "leds": {
           "name": "LEDs",
@@ -104,7 +104,7 @@
     },
     "set_paint_motion": {
       "name": "Set paint motion",
-      "description": "Make an IOTBT segment lamp animate its painted LEDs, or hold them still. Fields left out keep their value. See the README.",
+      "description": "Make a light animate its painted LEDs, or hold them still. Fields left out keep their value. See the README.",
       "fields": {
         "motion": {
           "name": "Motion",
@@ -126,7 +126,7 @@
     },
     "set_paint_pattern": {
       "name": "Set paint pattern",
-      "description": "Paint the whole picture of an IOTBT segment lamp from a pattern: one colour per LED, from LED 1. The card's Copy pattern button gives the pattern of the current picture. See the README.",
+      "description": "Paint the whole picture of a light from a pattern: one colour per LED, from LED 1. The card's Copy pattern button gives the pattern of the current picture. See the README.",
       "fields": {
         "pattern": {
           "name": "Pattern",

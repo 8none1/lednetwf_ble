@@ -43,7 +43,7 @@
   "services": {
     "paint_leds": {
       "name": "Pintar LEDs",
-      "description": "Pinta de un color los LEDs elegidos de una luz de segmentos IOTBT. Los demás LEDs conservan su color. La integración guarda el dibujo, así la tarjeta de pintura puede mostrarlo. Consulta el README para ver ejemplos.",
+      "description": "Pinta de un color los LEDs elegidos de una luz. Los demás LEDs conservan su color. La integración guarda el dibujo, así la tarjeta de pintura puede mostrarlo. Consulta el README para ver ejemplos.",
       "fields": {
         "leds": {
           "name": "LEDs",
@@ -73,7 +73,7 @@
     },
     "set_paint_motion": {
       "name": "Establecer movimiento del dibujo",
-      "description": "Hace que una luz de segmentos IOTBT anime sus LEDs pintados o los mantenga quietos. Los campos omitidos conservan su valor. Consulta el README.",
+      "description": "Hace que una luz anime sus LEDs pintados o los mantenga quietos. Los campos omitidos conservan su valor. Consulta el README.",
       "fields": {
         "motion": {
           "name": "Movimiento",
@@ -95,7 +95,7 @@
     },
     "set_paint_pattern": {
       "name": "Establecer patrón del dibujo",
-      "description": "Pinta todo el dibujo de una luz de segmentos IOTBT a partir de un patrón: un color por LED, desde el LED 1. El botón Copiar patrón de la tarjeta de pintura da el patrón del dibujo actual. Consulta el README.",
+      "description": "Pinta todo el dibujo de una luz a partir de un patrón: un color por LED, desde el LED 1. El botón Copiar patrón de la tarjeta de pintura da el patrón del dibujo actual. Consulta el README.",
       "fields": {
         "pattern": {
           "name": "Patrón",

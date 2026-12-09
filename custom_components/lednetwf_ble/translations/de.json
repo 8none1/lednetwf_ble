@@ -43,7 +43,7 @@
   "services": {
     "paint_leds": {
       "name": "LEDs einfärben",
-      "description": "Färbt ausgewählte LEDs einer IOTBT-Segmentleuchte in einer Farbe ein. Die übrigen LEDs behalten ihre Farbe. Die Integration speichert das Bild, damit die Malkarte es anzeigen kann. Beispiele stehen in der README.",
+      "description": "Färbt ausgewählte LEDs einer Leuchte in einer Farbe ein. Die übrigen LEDs behalten ihre Farbe. Die Integration speichert das Bild, damit die Malkarte es anzeigen kann. Beispiele stehen in der README.",
       "fields": {
         "leds": {
           "name": "LEDs",
@@ -73,7 +73,7 @@
     },
     "set_paint_motion": {
       "name": "Bildbewegung festlegen",
-      "description": "Lässt eine IOTBT-Segmentleuchte ihre eingefärbten LEDs animieren oder stillstehen. Nicht angegebene Felder behalten ihren Wert. Siehe README.",
+      "description": "Lässt eine Leuchte ihre eingefärbten LEDs animieren oder stillstehen. Nicht angegebene Felder behalten ihren Wert. Siehe README.",
       "fields": {
         "motion": {
           "name": "Bewegung",
@@ -95,7 +95,7 @@
     },
     "set_paint_pattern": {
       "name": "Bildmuster festlegen",
-      "description": "Färbt das ganze Bild einer IOTBT-Segmentleuchte nach einem Muster ein: eine Farbe pro LED, ab LED 1. Die Schaltfläche „Muster kopieren“ der Malkarte liefert das Muster des aktuellen Bilds. Siehe README.",
+      "description": "Färbt das ganze Bild einer Leuchte nach einem Muster ein: eine Farbe pro LED, ab LED 1. Die Schaltfläche „Muster kopieren“ der Malkarte liefert das Muster des aktuellen Bilds. Siehe README.",
       "fields": {
         "pattern": {
           "name": "Muster",

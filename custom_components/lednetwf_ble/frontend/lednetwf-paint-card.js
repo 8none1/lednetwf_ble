@@ -1,5 +1,5 @@
 /*
- * LEDnetWF paint card: paint the LEDs of an IOTBT segment lamp one by one,
+ * LEDnetWF paint card: paint the LEDs of a light one by one,
  * like the Smear page of the vendor app.
  *
  *   type: custom:lednetwf-paint-card
@@ -46,7 +46,7 @@ const STRINGS = {
     sending: "Sending…", send_failed: "Not sent: {error}", no_entity: "Set an entity in the card options.",
     not_found: "{entity} is not a LEDnetWF BLE light.",
     not_ready: "Home Assistant has not set up the light yet, because it has not seen it over Bluetooth. The light takes one connection at a time: close other apps that are connected to it. The card retries by itself.",
-    not_supported: "This light cannot paint single LEDs (IOTBT segment lamps only).",
+    not_supported: "This light cannot paint single LEDs.",
     waiting: "Waiting for the LED count from the light…", unavailable: "The light is unavailable.",
     confirm_clear: "Turn every LED off?",
     help: "Tap or drag to paint. Tapping an LED that already has the brush colour turns it off. Right mouse button: eraser.",
@@ -71,7 +71,7 @@ const STRINGS = {
     sending: "Wysyłanie…", send_failed: "Nie wysłano: {error}", no_entity: "Wybierz encję w opcjach karty.",
     not_found: "{entity} nie jest lampą LEDnetWF BLE.",
     not_ready: "Home Assistant jeszcze nie uruchomił lampy, bo nie widzi jej przez Bluetooth. Lampa przyjmuje jedno połączenie naraz: zamknij inne aplikacje połączone z lampą. Karta spróbuje ponownie sama.",
-    not_supported: "Ta lampa nie umie malować pojedynczych diod (tylko lampy segmentowe IOTBT).",
+    not_supported: "Ta lampa nie umie malować pojedynczych diod.",
     waiting: "Czekam na liczbę diod z lampy…", unavailable: "Lampa jest niedostępna.",
     confirm_clear: "Zgasić wszystkie diody?",
     help: "Dotknij lub przeciągnij, aby malować. Dotknięcie diody w kolorze pędzla gasi ją. Prawy przycisk myszy: gumka.",
@@ -96,7 +96,7 @@ const STRINGS = {
     sending: "Wird gesendet…", send_failed: "Nicht gesendet: {error}", no_entity: "In den Kartenoptionen eine Entität festlegen.",
     not_found: "{entity} ist keine LEDnetWF-BLE-Leuchte.",
     not_ready: "Home Assistant hat die Leuchte noch nicht eingerichtet, weil es sie noch nicht über Bluetooth gesehen hat. Die Leuchte nimmt nur eine Verbindung gleichzeitig an: Andere Apps schließen, die mit der Leuchte verbunden sind. Die Karte versucht es selbst erneut.",
-    not_supported: "Diese Leuchte kann keine einzelnen LEDs einfärben (nur IOTBT-Segmentleuchten).",
+    not_supported: "Diese Leuchte kann keine einzelnen LEDs einfärben.",
     waiting: "Warte auf die LED-Anzahl der Leuchte…", unavailable: "Die Leuchte ist nicht verfügbar.",
     confirm_clear: "Alle LEDs ausschalten?",
     help: "Zum Malen tippen oder ziehen. Tippen auf eine LED, die schon die Pinselfarbe hat, schaltet die LED aus. Rechte Maustaste: Radierer.",
@@ -121,7 +121,7 @@ const STRINGS = {
     sending: "Enviando…", send_failed: "No enviado: {error}", no_entity: "Elige una entidad en las opciones de la tarjeta.",
     not_found: "{entity} no es una luz LEDnetWF BLE.",
     not_ready: "Home Assistant aún no ha configurado la luz porque todavía no la ha visto por Bluetooth. La luz acepta una sola conexión a la vez: cierra otras apps conectadas a la luz. La tarjeta vuelve a intentarlo sola.",
-    not_supported: "Esta luz no puede pintar LEDs sueltos (solo luces de segmentos IOTBT).",
+    not_supported: "Esta luz no puede pintar LEDs sueltos.",
     waiting: "Esperando el número de LEDs de la luz…", unavailable: "La luz no está disponible.",
     confirm_clear: "¿Apagar todos los LEDs?",
     help: "Toca o arrastra para pintar. Tocar un LED que ya tiene el color del pincel lo apaga. Botón derecho del ratón: borrador.",
@@ -146,7 +146,7 @@ const STRINGS = {
     sending: "Envoi…", send_failed: "Non envoyé : {error}", no_entity: "Choisissez une entité dans les options de la carte.",
     not_found: "{entity} n'est pas une lumière LEDnetWF BLE.",
     not_ready: "Home Assistant n'a pas encore configuré la lumière, car il ne l'a pas encore vue en Bluetooth. La lumière n'accepte qu'une connexion à la fois : fermez les autres applis connectées à la lumière. La carte réessaie d'elle-même.",
-    not_supported: "Cette lumière ne peut pas peindre les LEDs une à une (lumières à segments IOTBT uniquement).",
+    not_supported: "Cette lumière ne peut pas peindre les LEDs une à une.",
     waiting: "En attente du nombre de LEDs de la lumière…", unavailable: "La lumière est indisponible.",
     confirm_clear: "Éteindre toutes les LEDs ?",
     help: "Touchez ou glissez pour peindre. Toucher une LED qui a déjà la couleur du pinceau l'éteint. Bouton droit de la souris : gomme.",
@@ -171,7 +171,7 @@ const STRINGS = {
     sending: "A enviar…", send_failed: "Não enviado: {error}", no_entity: "Defina uma entidade nas opções do cartão.",
     not_found: "{entity} não é uma luz LEDnetWF BLE.",
     not_ready: "O Home Assistant ainda não configurou a luz, porque ainda não a viu por Bluetooth. A luz aceita uma ligação de cada vez: feche outras apps ligadas à luz. O cartão volta a tentar sozinho.",
-    not_supported: "Esta luz não consegue pintar LEDs individuais (apenas luzes de segmentos IOTBT).",
+    not_supported: "Esta luz não consegue pintar LEDs individuais.",
     waiting: "A aguardar o número de LEDs da luz…", unavailable: "A luz está indisponível.",
     confirm_clear: "Desligar todos os LEDs?",
     help: "Toque ou arraste para pintar. Tocar num LED que já tem a cor do pincel desliga o LED. Botão direito do rato: borracha.",
@@ -1062,6 +1062,6 @@ if (!customElements.get(CARD_TYPE)) {
   window.customCards.push({
     type: CARD_TYPE,
     name: "LEDnetWF paint",
-    description: "Paint the LEDs of an IOTBT segment lamp one by one, or pick one of its effects.",
+    description: "Paint the LEDs of a light one by one, or pick one of its effects.",
   });
 }
