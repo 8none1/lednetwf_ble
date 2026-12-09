@@ -105,6 +105,13 @@ The LED settings do not match the hardware. Open **Configure** on the device and
 
 **What to send us** when a change made with the remote or the vendor app does not show up: turn on debug logging, wait until Home Assistant has been disconnected from the light for more than a minute, change the light with the remote, wait 10 seconds, then download the log. Say what you changed and when. The `Advert via` lines show what the light advertised and whether Home Assistant applied it.
 
+### A light shows as unavailable
+
+A light shows as unavailable when Home Assistant has not heard it for a few minutes and is not connected to it. See [Availability](README.md#availability).
+
+- Check that the light has power, and that the vendor app is not connected to it.
+- If the light still works but goes unavailable now and then, its adverts are being missed: add an adapter or ESPHome proxy closer to the light, or turn on **Always show as available** in the light's options.
+
 ### An IOTBT light shows "Retrying setup"
 
 Home Assistant has not heard an advertisement from the light since it started, so the integration cannot tell which model the light is. Setup waits rather than create the light with the wrong controls. Setup finishes by itself as soon as Home Assistant hears the light. If it never does, check that the light has power, close the vendor app, and move the light closer to an adapter or proxy.
