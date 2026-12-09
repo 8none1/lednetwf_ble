@@ -8,7 +8,7 @@
  *   columns: 10               # optional, LEDs per row; default: fit about half the screen height
  *   serpentine: true          # optional, every other row right to left, as the app draws
  *   show_numbers: false       # optional, LED numbers on the grid
- *   language: pl              # optional, en or pl; default: the Home Assistant language
+ *   language: pl              # optional, en, de, es, fr, pl or pt; default: the Home Assistant language
  *
  * The integration serves and loads this file. It keeps the picture (the lamp
  * cannot report it) and sends it to the light: see paint_api.py.
@@ -75,6 +75,90 @@ const STRINGS = {
       still: "Bez ruchu", flowing_water: "Płynąca woda", twinkling_stars_strobe: "Migoczące gwiazdy: stroboskop",
       twinkling_stars_flicker: "Migoczące gwiazdy: migotanie", twinkling_stars_breathe: "Migoczące gwiazdy: oddychanie",
       stars_appear: "Gwiazdy się pojawiają", stars_fade: "Gwiazdy gasną", accumulation: "Akumulacja",
+    },
+  },
+  de: {
+    brush: "Pinsel", eraser: "Radierer", picker: "Pipette", fill: "Füllen", clear: "Leeren",
+    send_all: "Alles senden", hue: "Farbton", saturation: "Sättigung", brightness: "Helligkeit",
+    presets: "Farben", used: "Im Bild", lit: "{lit} von {count} LEDs leuchten",
+    sending: "Wird gesendet…", send_failed: "Nicht gesendet: {error}", no_entity: "In den Kartenoptionen eine Entität festlegen.",
+    not_found: "{entity} ist keine LEDnetWF-BLE-Leuchte.",
+    not_ready: "Home Assistant hat die Leuchte noch nicht eingerichtet, weil es sie noch nicht über Bluetooth gesehen hat. Die Leuchte nimmt nur eine Verbindung gleichzeitig an: Andere Apps schließen, die mit der Leuchte verbunden sind. Die Karte versucht es selbst erneut.",
+    not_supported: "Diese Leuchte kann keine einzelnen LEDs einfärben (nur IOTBT-Segmentleuchten).",
+    waiting: "Warte auf die LED-Anzahl der Leuchte…", unavailable: "Die Leuchte ist nicht verfügbar.",
+    confirm_clear: "Alle LEDs ausschalten?",
+    help: "Zum Malen tippen oder ziehen. Tippen auf eine LED, die schon die Pinselfarbe hat, schaltet die LED aus. Rechte Maustaste: Radierer.",
+    colour: "Farbe", motion: "Bewegung", direction: "Richtung", density: "Dichte", speed: "Geschwindigkeit", shift: "Bild verschieben",
+    effects: "Effekte", effect: "Effekt", choose_effect: "Effekt wählen…", show_picture: "Bild anzeigen",
+    effect_on: "Effekt: {effect}", no_effects: "Diese Leuchte hat keine Effekte.",
+    effects_help: "Die Leuchte spielt einen Effekt statt des Bilds. Malen oder Bild anzeigen holt das Bild zurück.",
+    motions: {
+      still: "Keine Bewegung", flowing_water: "Fließendes Wasser", twinkling_stars_strobe: "Funkelnde Sterne: Stroboskop",
+      twinkling_stars_flicker: "Funkelnde Sterne: Flackern", twinkling_stars_breathe: "Funkelnde Sterne: Atmen",
+      stars_appear: "Sterne erscheinen", stars_fade: "Sterne verblassen", accumulation: "Ansammlung",
+    },
+  },
+  es: {
+    brush: "Pincel", eraser: "Borrador", picker: "Cuentagotas", fill: "Rellenar", clear: "Limpiar",
+    send_all: "Enviar todo", hue: "Tono", saturation: "Saturación", brightness: "Brillo",
+    presets: "Colores", used: "En el dibujo", lit: "{lit} de {count} LEDs encendidos",
+    sending: "Enviando…", send_failed: "No enviado: {error}", no_entity: "Elige una entidad en las opciones de la tarjeta.",
+    not_found: "{entity} no es una luz LEDnetWF BLE.",
+    not_ready: "Home Assistant aún no ha configurado la luz porque todavía no la ha visto por Bluetooth. La luz acepta una sola conexión a la vez: cierra otras apps conectadas a la luz. La tarjeta vuelve a intentarlo sola.",
+    not_supported: "Esta luz no puede pintar LEDs sueltos (solo luces de segmentos IOTBT).",
+    waiting: "Esperando el número de LEDs de la luz…", unavailable: "La luz no está disponible.",
+    confirm_clear: "¿Apagar todos los LEDs?",
+    help: "Toca o arrastra para pintar. Tocar un LED que ya tiene el color del pincel lo apaga. Botón derecho del ratón: borrador.",
+    colour: "Color", motion: "Movimiento", direction: "Dirección", density: "Densidad", speed: "Velocidad", shift: "Desplazar dibujo",
+    effects: "Efectos", effect: "Efecto", choose_effect: "Elige un efecto…", show_picture: "Mostrar el dibujo",
+    effect_on: "Efecto: {effect}", no_effects: "Esta luz no tiene efectos.",
+    effects_help: "La luz reproduce un efecto en lugar del dibujo. Pintar o Mostrar el dibujo recupera el dibujo.",
+    motions: {
+      still: "Sin movimiento", flowing_water: "Agua que fluye", twinkling_stars_strobe: "Estrellas centelleantes: estroboscopio",
+      twinkling_stars_flicker: "Estrellas centelleantes: parpadeo", twinkling_stars_breathe: "Estrellas centelleantes: respiración",
+      stars_appear: "Estrellas que aparecen", stars_fade: "Estrellas que se desvanecen", accumulation: "Acumulación",
+    },
+  },
+  fr: {
+    brush: "Pinceau", eraser: "Gomme", picker: "Pipette", fill: "Remplir", clear: "Tout effacer",
+    send_all: "Tout envoyer", hue: "Teinte", saturation: "Saturation", brightness: "Luminosité",
+    presets: "Couleurs", used: "Dans le dessin", lit: "{lit} LEDs allumées sur {count}",
+    sending: "Envoi…", send_failed: "Non envoyé : {error}", no_entity: "Choisissez une entité dans les options de la carte.",
+    not_found: "{entity} n'est pas une lumière LEDnetWF BLE.",
+    not_ready: "Home Assistant n'a pas encore configuré la lumière, car il ne l'a pas encore vue en Bluetooth. La lumière n'accepte qu'une connexion à la fois : fermez les autres applis connectées à la lumière. La carte réessaie d'elle-même.",
+    not_supported: "Cette lumière ne peut pas peindre les LEDs une à une (lumières à segments IOTBT uniquement).",
+    waiting: "En attente du nombre de LEDs de la lumière…", unavailable: "La lumière est indisponible.",
+    confirm_clear: "Éteindre toutes les LEDs ?",
+    help: "Touchez ou glissez pour peindre. Toucher une LED qui a déjà la couleur du pinceau l'éteint. Bouton droit de la souris : gomme.",
+    colour: "Couleur", motion: "Mouvement", direction: "Sens", density: "Densité", speed: "Vitesse", shift: "Décaler le dessin",
+    effects: "Effets", effect: "Effet", choose_effect: "Choisir un effet…", show_picture: "Afficher le dessin",
+    effect_on: "Effet : {effect}", no_effects: "Cette lumière n'a pas d'effets.",
+    effects_help: "La lumière joue un effet à la place du dessin. Peindre ou Afficher le dessin fait revenir le dessin.",
+    motions: {
+      still: "Aucun mouvement", flowing_water: "Eau qui coule", twinkling_stars_strobe: "Étoiles scintillantes : stroboscope",
+      twinkling_stars_flicker: "Étoiles scintillantes : vacillement", twinkling_stars_breathe: "Étoiles scintillantes : respiration",
+      stars_appear: "Étoiles qui apparaissent", stars_fade: "Étoiles qui s'estompent", accumulation: "Accumulation",
+    },
+  },
+  pt: {
+    brush: "Pincel", eraser: "Borracha", picker: "Conta-gotas", fill: "Preencher", clear: "Limpar",
+    send_all: "Enviar tudo", hue: "Tonalidade", saturation: "Saturação", brightness: "Brilho",
+    presets: "Cores", used: "No desenho", lit: "{lit} de {count} LEDs acesos",
+    sending: "A enviar…", send_failed: "Não enviado: {error}", no_entity: "Defina uma entidade nas opções do cartão.",
+    not_found: "{entity} não é uma luz LEDnetWF BLE.",
+    not_ready: "O Home Assistant ainda não configurou a luz, porque ainda não a viu por Bluetooth. A luz aceita uma ligação de cada vez: feche outras apps ligadas à luz. O cartão volta a tentar sozinho.",
+    not_supported: "Esta luz não consegue pintar LEDs individuais (apenas luzes de segmentos IOTBT).",
+    waiting: "A aguardar o número de LEDs da luz…", unavailable: "A luz está indisponível.",
+    confirm_clear: "Desligar todos os LEDs?",
+    help: "Toque ou arraste para pintar. Tocar num LED que já tem a cor do pincel desliga o LED. Botão direito do rato: borracha.",
+    colour: "Cor", motion: "Movimento", direction: "Sentido", density: "Densidade", speed: "Velocidade", shift: "Deslocar desenho",
+    effects: "Efeitos", effect: "Efeito", choose_effect: "Escolha um efeito…", show_picture: "Mostrar o desenho",
+    effect_on: "Efeito: {effect}", no_effects: "Esta luz não tem efeitos.",
+    effects_help: "A luz reproduz um efeito em vez do desenho. Pintar ou Mostrar o desenho repõe o desenho.",
+    motions: {
+      still: "Sem movimento", flowing_water: "Água corrente", twinkling_stars_strobe: "Estrelas cintilantes: estroboscópio",
+      twinkling_stars_flicker: "Estrelas cintilantes: tremeluzir", twinkling_stars_breathe: "Estrelas cintilantes: respiração",
+      stars_appear: "Estrelas a aparecer", stars_fade: "Estrelas a desvanecer", accumulation: "Acumulação",
     },
   },
 };
@@ -158,7 +242,7 @@ class LednetwfPaintCard extends HTMLElement {
         { name: "columns", selector: { number: { min: 1, max: 100, mode: "box" } } },
         { name: "serpentine", selector: { boolean: {} } },
         { name: "show_numbers", selector: { boolean: {} } },
-        { name: "language", selector: { select: { options: ["en", "pl"] } } },
+        { name: "language", selector: { select: { options: ["en", "de", "es", "fr", "pl", "pt"] } } },
       ],
       computeLabel: (schema) => ({
         columns: "LEDs per row", serpentine: "Every other row right to left", show_numbers: "Show LED numbers",
