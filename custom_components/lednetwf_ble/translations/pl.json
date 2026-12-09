@@ -33,6 +33,7 @@
         "title": "Opcje urządzenia",
         "data": {
           "disconnect_delay": "Opóźnienie rozłączenia (sekundy, 0 = stałe połączenie)",
+          "always_available": "Zawsze pokazuj jako dostępną",
           "led_count": "Liczba diod (na segment, w urządzeniach z segmentami)",
           "segments": "Liczba segmentów",
           "led_type": "Typ układu LED",
@@ -42,6 +43,7 @@
         },
         "data_description": {
           "disconnect_delay": "Jak długo połączenie Bluetooth pozostaje otwarte po ostatnim poleceniu. 0 utrzymuje stałe połączenie z lampą, co zajmuje jedno gniazdo połączenia i nie pozwala połączyć się aplikacji producenta.",
+          "always_available": "Utrzymuje lampę jako dostępną, nawet gdy Home Assistant nie słyszał jej od kilku minut, więc polecenia nadal próbują się połączyć. Włącz, jeśli lampa staje się niedostępna, choć działa, na przykład gdy dociera do niej niewiele przekaźników Bluetooth. Odłączona lampa będzie wtedy dalej pokazywać swój ostatni stan.",
           "led_count": "Ustawienia diod są zapisywane w lampie tylko wtedy, gdy zmieni się jedno z pól diod.",
           "iotbt_protocol": "Zostaw auto, chyba że kolory lub efekty nie działają. telink to zestaw poleceń producenta dla lamp kurtynowych (kolor jednej barwy, numerowane efekty). segment jest dla lamp i adresowalnych taśm (nazwane sceny). v3 jest dla żarówek i lamp nastrojowych.",
           "default_transition": "Używany, gdy polecenie nie podaje czasu przejścia. Zostaw puste, aby zachować domyślny czas lampy."

@@ -33,9 +33,13 @@
         "title": "Geräteoptionen",
         "data": {
           "disconnect_delay": "Trennverzögerung (Sekunden)",
+          "always_available": "Immer als verfügbar anzeigen",
           "led_count": "LED-Anzahl",
           "led_type": "LED-Chip-Typ",
           "color_order": "Farbreihenfolge"
+        },
+        "data_description": {
+          "always_available": "Hält die Leuchte verfügbar, auch wenn Home Assistant sie einige Minuten nicht gehört hat, sodass Befehle weiterhin eine Verbindung versuchen. Einschalten, wenn die Leuchte als nicht verfügbar erscheint, obwohl sie funktioniert, zum Beispiel wenn sie nur wenige Bluetooth-Relais erreichen. Eine ausgesteckte Leuchte zeigt dann weiter ihren letzten Zustand."
         }
       }
     }

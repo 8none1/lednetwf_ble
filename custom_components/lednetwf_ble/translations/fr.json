@@ -33,9 +33,13 @@
         "title": "Options de l'appareil",
         "data": {
           "disconnect_delay": "Délai de déconnexion (secondes)",
+          "always_available": "Toujours afficher comme disponible",
           "led_count": "Nombre de LEDs",
           "led_type": "Type de puce LED",
           "color_order": "Ordre des couleurs"
+        },
+        "data_description": {
+          "always_available": "Garde la lumière disponible même quand Home Assistant ne l'a pas entendue depuis quelques minutes, pour que les commandes essaient toujours de se connecter. À activer si la lumière devient indisponible alors qu'elle fonctionne, par exemple quand peu de relais Bluetooth l'atteignent. Une lumière débranchée continue alors d'afficher son dernier état."
         }
       }
     }

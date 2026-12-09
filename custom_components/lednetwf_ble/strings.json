@@ -34,6 +34,7 @@
         "description": "Total LEDs: {total_leds}",
         "data": {
           "disconnect_delay": "Disconnect delay (seconds, 0 = stay connected)",
+          "always_available": "Always show as available",
           "led_count": "Number of LEDs (per segment, on devices with segments)",
           "segments": "Number of segments",
           "led_type": "LED chip type",
@@ -43,6 +44,7 @@
         },
         "data_description": {
           "disconnect_delay": "How long the Bluetooth connection stays open after the last command. 0 keeps the light connected all the time, which uses one connection slot and stops the vendor app connecting.",
+          "always_available": "Keeps the light available even when Home Assistant has not heard it for a few minutes, so commands still try to connect. Turn on if the light goes unavailable while it still works, for example when few Bluetooth relays reach it. An unplugged light then keeps showing its last state.",
           "led_count": "LED settings are written to the light only when one of the LED fields is changed.",
           "iotbt_protocol": "Leave on auto unless colour or effects do not work. telink is the vendor's curtain-light command set (single-hue colour, numbered effects). segment is for lamps and addressable strips (named scenes). v3 is for bulbs and mood lights.",
           "default_transition": "Used when a command gives no transition. Leave blank to keep the light's own default."

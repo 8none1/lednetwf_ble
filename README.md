@@ -77,6 +77,13 @@ Open the device in **Settings** > **Devices & services** > **LEDnetWF BLE** and 
 - How long the Bluetooth connection is kept open after the last command. A shorter delay frees the connection slot sooner. A longer delay makes the next command faster.
 - **0 keeps the light connected all the time.** The integration connects at startup and holds one connection slot. After a dropped link the integration reconnects after 2 seconds. After a failed attempt the retry interval starts at 15 seconds and doubles up to 5 minutes, so a light that is out of range does not tie up the adapter. While Home Assistant holds the connection, the vendor app cannot connect. Use 0 for lights with a weak signal, where every new connection is slow.
 
+### Always show as available
+
+- **Default**: off.
+- A light shows as unavailable when no Bluetooth adapter or proxy that can connect has heard it for about 3 to 8 minutes, for example after it is unplugged. Home Assistant does not send commands to an unavailable light.
+- Turn this on if a light goes unavailable while it still works, for example when only one weak adapter or proxy reaches it and misses its adverts. The light then stays available, and every command tries to connect as usual.
+- The cost: an unplugged light keeps showing its last state.
+
 ### LED settings
 
 Shown for addressable devices. Many values are read from the light during setup. Set the values up in the vendor app first if you can, then make Home Assistant match.
