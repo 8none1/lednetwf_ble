@@ -169,6 +169,8 @@ class LEDNetWFDevice:
         # Default fade (seconds) for devices with native transitions; None keeps the
         # device's built-in behaviour (instant colour, 0.5 s soft on/off).
         self.default_transition: float | None = None
+        # Options: show as available whatever Home Assistant hears (CONF_ALWAYS_AVAILABLE)
+        self.always_available = False
         self._setup_mode = setup_mode
 
         # Connection state
@@ -363,7 +365,12 @@ class LEDNetWFDevice:
         and so does the first AVAILABLE_AFTER_DISCONNECT_SECONDS after the link
         ends. Otherwise Home Assistant's presence window decides. A known power state
         is no proof of reach: it only says the light answered once (issue #176).
+
+        The always available option skips all of this: for lights whose adverts
+        a sparse set of relays misses, so that commands still try to connect.
         """
+        if self.always_available:
+            return True
         if self._client is not None and self._client.is_connected:
             return True
         if time.monotonic() - self._last_disconnect_time < AVAILABLE_AFTER_DISCONNECT_SECONDS:

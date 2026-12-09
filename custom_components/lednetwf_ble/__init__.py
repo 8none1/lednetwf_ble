@@ -31,6 +31,7 @@ from .const import (
     CONF_COLOR_ORDER,
     CONF_IOTBT_PROTOCOL,
     CONF_DEFAULT_TRANSITION,
+    CONF_ALWAYS_AVAILABLE,
     IOTBT_PROTOCOL_AUTO,
     DEFAULT_DISCONNECT_DELAY,
     DEFAULT_LED_COUNT,
@@ -139,6 +140,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     # Default fade for native-transition devices (unset keeps the device default)
     device.default_transition = entry.options.get(CONF_DEFAULT_TRANSITION)
+    device.always_available = bool(entry.options.get(CONF_ALWAYS_AVAILABLE, False))
 
     # For devices that don't report power state in advertisements (like IOTBT),
     # query state on startup to ensure proper availability
@@ -347,6 +349,8 @@ async def async_options_updated(hass: HomeAssistant, entry: ConfigEntry) -> None
         return
 
     device.default_transition = entry.options.get(CONF_DEFAULT_TRANSITION)
+    device.always_available = bool(entry.options.get(CONF_ALWAYS_AVAILABLE, False))
+    device.update_availability()
 
     # Check if LED settings need to be applied
     product_id = entry.data.get(CONF_PRODUCT_ID)

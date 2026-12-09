@@ -94,3 +94,48 @@ def test_stop_cancels_the_availability_check(presence):
     asyncio.run(d.stop())
     timer.cancel.assert_called_once()
     assert d._availability_timer is None
+
+
+# ----- Always show as available option -----
+
+
+def test_always_available_option_ignores_presence(presence):
+    """Lights whose adverts a sparse set of relays misses: commands still try to connect."""
+    d = _light()
+    assert d.available is False  # nothing heard, nothing connected
+    d.always_available = True
+    assert d.available is True
+    d._on_disconnected(MagicMock())
+    d._last_disconnect_time -= device_module.AVAILABLE_AFTER_DISCONNECT_SECONDS
+    assert d.available is True  # unplugged or out of range: the option keeps it available
+
+
+def test_options_update_applies_always_available_and_re_renders(presence):
+    import asyncio
+
+    from lednetwf_ble.const import CONF_ALWAYS_AVAILABLE, CONF_DISCONNECT_DELAY, DOMAIN
+    from test_ring_led_options import integration
+
+    d = _light()
+    renders = MagicMock()
+    d.register_callback(renders)
+    d.update_availability()  # first look: unavailable
+    renders.reset_mock()
+
+    def update(options):
+        entry = MagicMock()
+        entry.entry_id = "e"
+        entry.options = options
+        entry.data = {"product_id": d.product_id}
+        hass = MagicMock()
+        hass.data = {DOMAIN: {"e": d}}
+        asyncio.run(integration.async_options_updated(hass, entry))
+
+    update({CONF_DISCONNECT_DELAY: 30, CONF_ALWAYS_AVAILABLE: True})
+    assert d.always_available is True
+    assert renders.called  # shown available straight away, without a reload
+
+    renders.reset_mock()
+    update({CONF_DISCONNECT_DELAY: 30})  # option turned off: the saved options drop the key
+    assert d.always_available is False
+    assert renders.called

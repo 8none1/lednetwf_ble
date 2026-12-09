@@ -17,6 +17,9 @@ CONF_LED_TYPE: Final = "led_type"
 CONF_COLOR_ORDER: Final = "color_order"
 CONF_IOTBT_PROTOCOL: Final = "iotbt_protocol"
 CONF_DEFAULT_TRANSITION: Final = "default_transition"
+# Show the light as available whatever Home Assistant hears from it (issue #176):
+# for lights whose adverts a sparse set of relays misses now and then.
+CONF_ALWAYS_AVAILABLE: Final = "always_available"
 
 # IOTBT protocol override choices (for the 0x5A00 family where Telink vs segment
 # cannot be auto-detected reliably across firmware versions).

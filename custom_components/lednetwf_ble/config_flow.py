@@ -37,6 +37,7 @@ from .const import (
     CONF_COLOR_ORDER,
     CONF_IOTBT_PROTOCOL,
     CONF_DEFAULT_TRANSITION,
+    CONF_ALWAYS_AVAILABLE,
     IOTBT_PROTOCOL_AUTO,
     IOTBT_PROTOCOL_CHOICES,
     DEFAULT_DISCONNECT_DELAY,
@@ -500,6 +501,10 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
                 CONF_DISCONNECT_DELAY,
                 default=options.get(CONF_DISCONNECT_DELAY, DEFAULT_DISCONNECT_DELAY),
             ): vol.All(vol.Coerce(int), vol.Range(min=0, max=300)),
+            vol.Optional(
+                CONF_ALWAYS_AVAILABLE,
+                default=bool(options.get(CONF_ALWAYS_AVAILABLE, False)),
+            ): bool,
         }
 
         if is_iotbt_segment:
@@ -711,5 +716,7 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
             new_options[CONF_IOTBT_PROTOCOL] = user_input[CONF_IOTBT_PROTOCOL]
         if user_input.get(CONF_DEFAULT_TRANSITION) is not None:
             new_options[CONF_DEFAULT_TRANSITION] = float(user_input[CONF_DEFAULT_TRANSITION])
+        if user_input.get(CONF_ALWAYS_AVAILABLE):
+            new_options[CONF_ALWAYS_AVAILABLE] = True
 
         return self.async_create_entry(title="", data=new_options)

@@ -33,9 +33,13 @@
         "title": "Opções do dispositivo",
         "data": {
           "disconnect_delay": "Atraso de desconexão (segundos)",
+          "always_available": "Mostrar sempre como disponível",
           "led_count": "Quantidade de LEDs",
           "led_type": "Tipo de chip LED",
           "color_order": "Ordem das cores"
+        },
+        "data_description": {
+          "always_available": "Mantém a luz disponível mesmo quando o Home Assistant não a ouve há alguns minutos, para que os comandos continuem a tentar ligar. Ative se a luz ficar indisponível embora funcione, por exemplo quando poucos repetidores Bluetooth a alcançam. Uma luz desligada da tomada continua então a mostrar o seu último estado."
         }
       }
     }
