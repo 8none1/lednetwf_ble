@@ -679,6 +679,33 @@ def parse_iotbt_e0_state2(data: bytes) -> dict | None:
     }
 
 
+def parse_iotbt_e0_tail(data: bytes) -> dict | None:
+    """Read the tail fields of an E0 01 family EA 81 reply.
+
+    Products 100, 134 and 197 are wifibleCarrierWaveSymphony in the vendor app's
+    database, and that parser reads two fields past the colour (Dazzle Bright
+    analysis C_state_parsing.md 3.2, 3.3):
+
+        [19:23] fixture shape, a u32 big-endian bitmask: 1 << the index of
+                SymphonyControlSceneType (1 = light strip, 2 = light pipe,
+                4 = light tree, and so on). The app picks which scene list to
+                show from it.
+        [25:27] point count (LED count), big-endian.
+
+    Confirmed on a product 197 string light (issue #126, gthrift's debug log):
+    EA 81 00 00 C5 08 23 25 14 32 00 18 01 64 00 00 00 00 19 00 00 00 01 3B 01
+    00 19, shape mask 1 (light strip) and 25 points, for a 25-bulb string.
+
+    Returns None if the frame is too short to carry them.
+    """
+    if len(data) < 27 or data[0] != 0xEA or data[1] != 0x81:
+        return None
+    return {
+        "shape_mask": int.from_bytes(data[19:23], "big"),
+        "point_count": (data[25] << 8) | data[26],
+    }
+
+
 # Scene payloads (E1 21 ...) for the same family. Keyed like const.IOTBT_E0_EFFECTS.
 #
 #   E1 21 <preview> <bright> <fx> <otherMode> <dir> <density> <speed> <rotate>

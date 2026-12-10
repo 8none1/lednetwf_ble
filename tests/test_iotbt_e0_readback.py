@@ -252,3 +252,33 @@ def test_no_query_is_sent_after_a_command(clock):
 
 def test_window_is_longer_than_settle():
     assert OWN_COMMAND_REPLY_IGNORE_SECONDS > STATE_SETTLE_SECONDS
+
+
+# ----- Tail fields: point count and fixture shape (issue #126) -----
+
+# gthrift's product 197 frame, a scene running on a 25-bulb string
+GTHRIFT_FRAME = bytes.fromhex("EA810000C50823251432001801640000000019000000013B010019")
+
+
+def test_point_count_and_shape_mask_parsed():
+    tail = protocol.parse_iotbt_e0_tail(GTHRIFT_FRAME)
+    assert tail["point_count"] == 25
+    assert tail["shape_mask"] == 1  # 1 << 0, light strip
+
+
+def test_tail_needs_a_full_frame():
+    assert protocol.parse_iotbt_e0_tail(GTHRIFT_FRAME[:26]) is None
+
+
+def test_point_count_fills_the_led_count():
+    d = make_device(197)
+    d._parse_device_state2_response(GTHRIFT_FRAME)
+    assert d.led_count == 25
+
+
+def test_absurd_point_count_left_alone():
+    frame = bytearray(GTHRIFT_FRAME)
+    frame[25], frame[26] = 0xFF, 0xFF
+    d = make_device(197)
+    d._parse_device_state2_response(bytes(frame))
+    assert d.led_count is None

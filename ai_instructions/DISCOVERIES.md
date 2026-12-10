@@ -4,6 +4,26 @@ This document tracks significant findings and corrections made during the revers
 
 ## Documentation Errors Found and Fixed
 
+### E0 01 family: point count and fixture shape in the state frame (issue #126)
+
+**Date**: 10 December 2026 (branch `feat/e0-point-count`)
+
+`C_state_parsing.md:188` listed bytes 19-22 (fixture shape bitmask) and 25-26 (point count) of the
+`wifibleCarrierWaveSymphony` tail as unverified for want of a full `EA 81` reply from a product 197. A debug log from
+issue #126 supplies one **[device]**: `EA 81 00 00 C5 08 23 25 14 32 00 18 01 64 00 00 00 00 19 00 00 00 01 3B 01 00 19`,
+shape mask 1 (`1 << 0`, light strip) and 25 points, on a 25-bulb Christmas string. `protocol.parse_iotbt_e0_tail` now
+reads both and the point count fills the LED count, which was empty on these lights. The shape mask is logged only.
+
+Also from that log: these lights do notify on an IR remote change, every few seconds, always with mode `0x25` (scene)
+and the animation engine in byte 8. The scene itself is not recoverable, and the vendor app does not try: its parser
+stores `mode` and `modeValue` raw and no page reads either byte (`C_state_parsing.md:188`). Colour and brightness are
+not in a scene frame at all, so a colour set from the remote cannot be read back. Power off produced no notification
+and the user's adverts carried identity only, so nothing tells HA the string went off.
+
+Known deviation, deliberate: the app applies colour from a state frame only when byte 10 is `0xF0` or `0x5A`, and that
+byte is `0x00` on this family, so following the app would mean never reading colour back. The integration applies it
+on the mode and fx bytes instead, confirmed working on product 197 by a user **[device]** (issue #126).
+
 ### Curtain-light state read-back (issue #181)
 
 **Date**: 10 December 2026 (branch `feat/curtain-state-readback`)
