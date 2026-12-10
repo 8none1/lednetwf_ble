@@ -4788,3 +4788,60 @@ def parse_iotbt_dual_color_state2(data: bytes) -> dict | None:
         "speed": data[9] & 0xFF,
         "brightness": data[10] & 0xFF,
     }
+
+
+# Byte 7 of the 0xEA 0x81 state frame of a curtain-light family IOTBT device
+# (the "telink" default: products 172, 194 and the rest of the vendor app's
+# curtain launcher). Same values as the old pre-BLE-v7 manufacturer data.
+IOTBT_CURTAIN_STATE_STATIC = 0x66  # showing a plain colour
+IOTBT_CURTAIN_STATE_EFFECT = 0x67  # an 0xE0 0x02 effect is running
+IOTBT_CURTAIN_STATE_MUSIC = 0x69   # a music mode is running
+
+
+def parse_iotbt_curtain_state2(data: bytes) -> dict | None:
+    """
+    Parse the state fields of a curtain-light family 0xEA 0x81 frame.
+
+    Layout:
+
+        [0:2]   EA 81
+        [3:5]   product ID (big-endian)
+        [5]     version
+        [6]     power: 0x23 on, 0x24 off
+        [7]     0x66 plain colour, 0x67 effect running, 0x69 music mode
+        [8]     running 0xE0 0x02 effect ID, or the music mode when [7] = 0x69
+        [9]     effect speed 1-100
+
+    Evidence: a product 194 capture (protocol_docs/19_iotbt_families_and_routing.md)
+    and a product 172 advert from issue #181, 80 23 67 02 32 ... with effect 2 at
+    speed 50 running, which became 80 23 66 01 32 ... on a plain colour.
+
+    The colour and brightness bytes that follow are zero on product 172 whatever
+    the light is showing, so this returns neither.
+
+    The music mode is shifted left by 8 bits to match the IDs the effect list
+    uses for music (const.get_iotbt_music_effects), as the pre-BLE-v7
+    manufacturer-data path does.
+
+    Returns None if the frame is too short or byte 7 is none of the three.
+    """
+    if len(data) < 10 or data[0] != 0xEA or data[1] != 0x81:
+        return None
+    mode = data[7] & 0xFF
+    if mode not in (
+        IOTBT_CURTAIN_STATE_STATIC,
+        IOTBT_CURTAIN_STATE_EFFECT,
+        IOTBT_CURTAIN_STATE_MUSIC,
+    ):
+        return None
+    effect_id = data[8] & 0xFF
+    is_music = mode == IOTBT_CURTAIN_STATE_MUSIC
+    return {
+        "is_on": data[6] == 0x23,
+        "mode": mode,
+        "is_static_colour": mode == IOTBT_CURTAIN_STATE_STATIC,
+        "is_effect": mode == IOTBT_CURTAIN_STATE_EFFECT,
+        "is_music": is_music,
+        "effect_id": (effect_id << 8) if is_music else effect_id,
+        "speed": data[9] & 0xFF,
+    }

@@ -4,6 +4,28 @@ This document tracks significant findings and corrections made during the revers
 
 ## Documentation Errors Found and Fixed
 
+### Curtain-light state read-back (issue #181)
+
+**Date**: 10 December 2026 (branch `feat/curtain-state-readback`)
+
+Product 172 (`0xAC`, 20x20 IOTBT curtain, BLE v7, LED v3, firmware 19) advertises its mode, running effect and
+speed, and the integration read only the power byte, so an effect started from the vendor app or a remote never
+reached Home Assistant **[device]** (issue #181). The curtain family's mode byte was already documented from a
+product 194 capture (doc 19): `0x66` plain colour, `0x67` effect running, `0x69` music, with the `E0 02` effect id
+in byte 8 and the speed in byte 9. `protocol.parse_iotbt_curtain_state2` now reads those and the device applies the
+effect name and speed. The colour and brightness bytes are zero on this product whatever colour it shows, so no
+colour is read **[device]**. The reply to our own command is dropped for 2 s, as on the E0 01 family, because
+whether this family replies with pre-command state has not been captured.
+
+Routing: flags2 is `0x02` on this curtain, so the segment bit is clear and the device was already in the right
+family. The earlier worry that the segment parser's paint mode (`0x66`) would claim these frames does not apply:
+that parser only runs for segment devices. An explicit curtain product set is still worth having one day, because
+the app's curtain launcher lists both 172 (curtain) and 173 (segment on hardware), so that list cannot route on its
+own (`A_products_routing.md:467, 779`).
+
+Advert delivery on this device: manufacturer data arrives only through an active-scanning ESPHome proxy, never from
+a local BlueZ adapter, so the state is in the scan response. Adverts follow the real state by 20 to 60 s **[device]**.
+
 ### Segment paint: `E1 0D`
 
 **Date**: 8 December 2026 (branch `feat/segment-paint`)

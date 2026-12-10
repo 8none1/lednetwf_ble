@@ -122,6 +122,7 @@ Notes:
 - The app has 36 named RGB modes (ids 1-36) and 8 CCT modes (37-44) for `E0 02` on ordinary bulbs **[asm]** (`magichome2_control_page/src/common/save_local_data.dart:7367`, `:5788`). The integration offers 12 unnamed effects. Whether a curtain-light device accepts ids above 17 is not known.
 - **[asm]** The app also has a full-RGB private-mesh colour command, `E2 <preview> 01 R G B <LE16> <LE16> 00`. Whether a curtain-light device accepts that form is untested.
 - The state reply has byte 7 = `0x67` while an effect runs and `0x66` for a static colour, with the effect id in byte 8 and the speed in byte 9 **[capture]**.
+- Confirmed on a second product, 172 **[device]** (issue #181): adverts read `80 23 67 02 32 ...` with effect 2 at speed 50 running and `80 23 66 01 32 ...` on a plain colour, and `0x69` is music. The integration reads the effect and speed from this frame (`protocol.parse_iotbt_curtain_state2`), but not the colour: bytes 11-13 are zero on 172 whatever colour it shows **[device]**.
 
 ### Dual-colour lights (product 73)
 
