@@ -97,6 +97,11 @@ STATE_SETTLE_SECONDS = 0.5
 # command.
 OWN_COMMAND_REPLY_IGNORE_SECONDS = 2.0
 
+# Largest believable point count in an E0 01 family state frame. The field is
+# two bytes and a frame that is not one of these lights could read anything, so
+# an absurd value is left alone rather than shown as the LED count.
+MAX_IOTBT_E0_POINT_COUNT = 4096
+
 # Advert state (power, colour, mode, effect, speed, brightness, LED count) is
 # applied only when HA has no live connection to the light: while connected the
 # vendor apps take state from notifications only and ignore adverts for that MAC
@@ -1840,6 +1845,20 @@ class LEDNetWFDevice:
         # _handle_state_frame and OWN_COMMAND_REPLY_IGNORE_SECONDS).
         if self.has_e0_readback:
             self._apply_iotbt_e0_state(data)
+
+        # The same family reports how many LEDs the string has, and the fixture
+        # shape the vendor app picks its scene list from (issue #126). Neither
+        # is settable from Home Assistant; the count fills in the LED count
+        # attribute, which was empty on these lights.
+        if self.is_iotbt_e0:
+            tail = protocol.parse_iotbt_e0_tail(data)
+            if tail and 1 <= tail["point_count"] <= MAX_IOTBT_E0_POINT_COUNT:
+                if tail["point_count"] != self._led_count:
+                    _LOGGER.debug(
+                        "[%s] E0 point count %d, fixture shape mask 0x%08X",
+                        self._name, tail["point_count"], tail["shape_mask"],
+                    )
+                self._led_count = tail["point_count"]
 
         # NOTE (apart from the E0 01 read-back above, which decodes H/S/V):
         # DeviceState2 format (IOTBT devices) does NOT use standard RGB encoding
