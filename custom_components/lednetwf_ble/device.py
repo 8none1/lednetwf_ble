@@ -511,6 +511,25 @@ class LEDNetWFDevice:
         )
 
     @property
+    def is_iotbt_curtain(self) -> bool:
+        """Return True for the curtain-light family, the IOTBT default.
+
+        Power 0x71, colour 0xE2 0x0B, effects 0xE0 0x02. Product 194 is the
+        confirmed member and product 172 behaves the same (issue #181). Product
+        73 is excluded: it is in this family but reports its state with mode
+        0x70 (parse_iotbt_dual_color_state2).
+        """
+        return (
+            self.is_iotbt
+            and not (
+                self.is_iotbt_segment
+                or self.is_iotbt_e0
+                or self.is_iotbt_v3
+                or self.is_iotbt_dual_color
+            )
+        )
+
+    @property
     def iotbt_e0_hidden_scenes(self) -> frozenset[int]:
         """Return the scene and music IDs this product is not offered (E0 01 family).
 
@@ -1789,6 +1808,33 @@ class LEDNetWFDevice:
                 dual_state["brightness"],
             )
 
+        # Curtain-light family (products 172, 194 and the rest of the vendor
+        # app's curtain launcher): byte 7 says what the light is showing, byte 8
+        # the running E0 02 effect or music mode and byte 9 its speed (issue
+        # #181). These lights broadcast all three, and until now only the power
+        # byte was read, so an effect started from the vendor app or a remote
+        # never reached Home Assistant. The colour and brightness bytes are zero
+        # on product 172 whatever colour it shows, so no colour is read here.
+        curtain_state = (
+            protocol.parse_iotbt_curtain_state2(data)
+            if self.is_iotbt_curtain else None
+        )
+        if curtain_state:
+            name = None
+            if curtain_state["is_static_colour"]:
+                self._effect = None
+            else:
+                name = self._effect_id_to_name(curtain_state["effect_id"])
+                if name:
+                    self._effect = name
+                if 1 <= curtain_state["speed"] <= 100:
+                    self._effect_speed = curtain_state["speed"]
+            _LOGGER.debug(
+                "[%s] Curtain read-back: mode=0x%02X effect_id=0x%02X (%s) speed=%d, effect now %s",
+                self._name, curtain_state["mode"], curtain_state["effect_id"],
+                name or "unknown", curtain_state["speed"], self._effect,
+            )
+
         # E0 01 family (products in IOTBT_E0_READBACK_MODES): colour, effect
         # and speed. Replies to our own commands never get here (see
         # _handle_state_frame and OWN_COMMAND_REPLY_IGNORE_SECONDS).
@@ -1947,11 +1993,14 @@ class LEDNetWFDevice:
         On the E0 01 read-back products, a frame within
         OWN_COMMAND_REPLY_IGNORE_SECONDS of our last command is the light's
         reply to that command, which carries the state from before it (issue
-        #114). HA keeps what it sent, so the frame is dropped whole.
+        #114). HA keeps what it sent, so the frame is dropped whole. The
+        curtain-light family is treated the same way now that its effect and
+        speed are read (issue #181): whether its reply is stale has not been
+        captured, and such a frame can only repeat what HA has just sent.
         """
         since = time.monotonic() - self._last_command_time
         if (
-            self.has_e0_readback
+            (self.has_e0_readback or self.is_iotbt_curtain)
             and self._pending_state_response is None
             and since < OWN_COMMAND_REPLY_IGNORE_SECONDS
         ):
