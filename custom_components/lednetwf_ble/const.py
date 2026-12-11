@@ -1435,6 +1435,26 @@ PRODUCT_CAPABILITIES: Final = {
     128: {"name": "RingLight_0x80", "has_rgb": True, "has_ww": False, "has_cw": False, "effect_type": EffectType.SYMPHONY, "has_segments": True, "has_bg_color": True},  # 0x80
 
     # Ceiling lights
+    # Product 61 (0x3D): Briturn / Zengge ceiling lamp, issue #184. A white
+    # centre panel (colour temperature) plus an addressable RGB ring, exclusive
+    # of each other as they are in the vendor app. Power, colour and colour
+    # temperature already worked through the unknown-product fallback, but that
+    # fallback assumes EffectType.SYMPHONY without has_ic_config or
+    # has_bg_color, so effects went out as the legacy 0x38 scene command, which
+    # the lamp ignores.
+    # The vendor database row is categoryCode hc3, protocol symphonyE1, state
+    # protocol wifibleSymphonyCeilingLamp, with custom_data_hc3,
+    # static_colorful_hc3, music_data_hc3 and smear_hc3. The Dazzle Bright app
+    # routes 61 to ceilingLampHomePage (analysis/A_products_routing.md:66) and
+    # that page's scenes component calls createSymphonyCustomCommandCommand,
+    # which writes `E1 01 <isPreview> ...`
+    # (app_common_command_lib/symphony_custom/builder.dart:6) with no channel
+    # prefix: the same wire format as the IOTBT segment family, so the scene
+    # table in protocol.IOTBT_SEGMENT_EFFECT_SCENES drives it as it stands.
+    # Only effect_type is set to the segment family. The colour, colour
+    # temperature and power paths key off has_rgb / has_ww / has_cw and are
+    # left as they are, because they are confirmed working on hardware.
+    61:  {"name": "CeilingLamp_Segment", "has_rgb": True, "has_ww": True, "has_cw": True, "effect_type": EffectType.IOTBT_SEGMENT},  # 0x3D
     225: {"name": "Ctrl_Ceiling", "has_rgb": False, "has_ww": True, "has_cw": True, "effect_type": EffectType.NONE},
     226: {"name": "Ctrl_Ceiling_Assist", "has_rgb": False, "has_ww": True, "has_cw": True, "effect_type": EffectType.NONE},
 

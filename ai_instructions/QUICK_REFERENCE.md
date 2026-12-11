@@ -1,6 +1,6 @@
 # Quick Reference: Product IDs and Commands
 
-**Updated**: 2 December 2026. Full detail and evidence: `protocol_docs/INDEX.md`.
+**Updated**: 11 December 2026. Full detail and evidence: `protocol_docs/INDEX.md`.
 
 ## Product ID Quick Lookup
 
@@ -47,6 +47,12 @@
 | 171 | 0xAB | Symphony_Line | `E1 03` in the app | No | As 170 |
 | 172 | 0xAC | Symphony_Curtain | curtain launcher | No | |
 | 173 | 0xAD | Symphony_Curtain | curtain launcher | No | Named `IOTBT`: segment family (issue #83) |
+
+### Ceiling lamps
+
+| ID | Hex | Name | Colour | Effects | Notes |
+|----|-----|------|--------|---------|-------|
+| 61 | 0x3D | CeilingLamp_Segment | `3B A1` ring, `3B B1` centre panel | `E1 01` scenes, `E1 05` music | Briturn lamp (issue #184). Database `hc3` / `symphonyE1` / `wifibleSymphonyCeilingLamp`; app page `ceilingLampHomePage`. Not an IOTBT device: the segment family is set through `effect_type` alone, so colour stays on `3B` |
 
 ### CCT Only
 

@@ -4,6 +4,33 @@ This document tracks significant findings and corrections made during the revers
 
 ## Documentation Errors Found and Fixed
 
+### Product 61 ceiling lamp: segment E1 01 scenes, not the 0x38 fallback (issue #184)
+
+**Date**: 11 December 2026 (branch `feat/product-61-ceiling-lamp-segment-effects`)
+
+Product 61 (`0x3D`, Briturn ceiling lamp, BLE names `IOTWF3C4` / `IOTWF4CE`, BLE v7, LED v1, firmware 23) was absent
+from `PRODUCT_CAPABILITIES`, so it took the unknown-product fallback: `EffectType.SYMPHONY` with neither
+`has_ic_config` nor `has_bg_color`, whose last branch is `build_effect_command_0x38`. Power, RGB and colour
+temperature worked, because those take the shared `3B` path, and only effects did nothing **[device]** (issue #184).
+
+The database row for 61 is categoryCode `hc3`, protocol `symphonyE1`, state protocol `wifibleSymphonyCeilingLamp`
+(the only product using it), with `custom_data_hc3`, `static_colorful_hc3`, `music_data_hc3` and `smear_hc3`: the same
+function set as 57, 69 and 186. The Dazzle Bright app routes 61 to `ceilingLampHomePage`
+(`A_products_routing.md:66`), and that page's scenes component calls `createSymphonyCustomCommandCommand`, whose asm
+opens `E1 01 <isPreview> ...` (`app_common_command_lib/symphony_custom/builder.dart:6`, constants 450/2 = `0xE1` then
+`0x01`) with no `EF 40` channel prefix **[asm]**. That is the wire format of the IOTBT segment family, so the existing
+`IOTBT_SEGMENT_EFFECT_SCENES` table drives the lamp unchanged.
+
+Only `effect_type` is set, to `EffectType.IOTBT_SEGMENT`. The lamp is not an IOTBT device: the 0x5A00 families force
+product `0x00` and reach segment commands through `is_iotbt_segment`, which also moves colour to `E1 03` and would
+lose the lamp's white centre panel. Typing the effects alone leaves colour on `3B A1`, colour temperature on `3B B1`
+and power on `3B 23`, all confirmed working on hardware.
+
+Not addressed: scene read-back. `parse_iotbt_segment_state2` is called only when `is_iotbt_segment`, so a scene
+started on the lamp is not reflected in Home Assistant. The preset list is also the strip list rather than the lamp's
+own `default_list.dart`, so some scenes will look odd on a ring. The app's own two-channel power command for this page
+is `createCeilingLampPowerCommand`, `E0 1A <on> 02 <main> <secondary>` **[asm]**, unused here because `3B 23` works.
+
 ### E0 01 family: point count and fixture shape in the state frame (issue #126)
 
 **Date**: 10 December 2026 (branch `feat/e0-point-count`)
