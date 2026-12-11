@@ -13,10 +13,10 @@
  * The integration serves and loads this file. It keeps the picture (the lamp
  * cannot report it) and sends it to the light: see paint_api.py.
  *
- * The Effects tab is the alternative to the picture: the light's own effect
- * list (the effect_list attribute, as in the more-info dialog), played with
- * light.turn_on, and the effect speed number entity of the same device.
- * Painting, or "Show the picture", brings the picture back.
+ * Effects are a whole-light mode rather than a per-LED one, so the card does
+ * not choose them: tapping the card title opens the more-info dialog, where
+ * Home Assistant's own effect list lives. While an effect runs the card says
+ * so and offers "Show the picture", which sends the picture again.
  *
  * The Pattern tab shows the picture as a pattern string (made by the
  * integration, pattern.py), copies it, and applies a pasted one. The same
@@ -52,6 +52,8 @@ const STRINGS = {
     help: "Tap or drag to paint. Tapping an LED that already has the brush colour turns it off. Right mouse button: eraser.",
     colour: "Colour", motion: "Motion", direction: "Direction", density: "Density", speed: "Speed", shift: "Shift picture",
     effects: "Effects", effect: "Effect", choose_effect: "Choose an effect…", show_picture: "Show the picture",
+    open_settings: "Light settings, effects and history",
+    open_help: "Tap the light's name for its settings, effects and history.",
     effect_on: "Effect: {effect}", no_effects: "This light has no effects.",
     effects_help: "The lamp plays an effect instead of the picture. Painting or Show the picture brings the picture back.",
     pattern: "Pattern", pattern_current: "This picture as a pattern", copy_pattern: "Copy pattern", copied: "Copied",
@@ -77,6 +79,8 @@ const STRINGS = {
     help: "Dotknij lub przeciągnij, aby malować. Dotknięcie diody w kolorze pędzla gasi ją. Prawy przycisk myszy: gumka.",
     colour: "Kolor", motion: "Ruch", direction: "Kierunek", density: "Gęstość", speed: "Prędkość", shift: "Przesuń rysunek",
     effects: "Efekty", effect: "Efekt", choose_effect: "Wybierz efekt…", show_picture: "Pokaż rysunek",
+    open_settings: "Ustawienia lampy, efekty i historia",
+    open_help: "Dotknij nazwy lampy, aby otworzyć jej ustawienia, efekty i historię.",
     effect_on: "Efekt: {effect}", no_effects: "Ta lampa nie ma efektów.",
     effects_help: "Lampa gra efekt zamiast rysunku. Malowanie albo Pokaż rysunek przywraca rysunek.",
     pattern: "Wzór", pattern_current: "Ten rysunek jako wzór", copy_pattern: "Kopiuj wzór", copied: "Skopiowano",
@@ -102,6 +106,8 @@ const STRINGS = {
     help: "Zum Malen tippen oder ziehen. Tippen auf eine LED, die schon die Pinselfarbe hat, schaltet die LED aus. Rechte Maustaste: Radierer.",
     colour: "Farbe", motion: "Bewegung", direction: "Richtung", density: "Dichte", speed: "Geschwindigkeit", shift: "Bild verschieben",
     effects: "Effekte", effect: "Effekt", choose_effect: "Effekt wählen…", show_picture: "Bild anzeigen",
+    open_settings: "Einstellungen, Effekte und Verlauf der Leuchte",
+    open_help: "Für Einstellungen, Effekte und Verlauf auf den Namen der Leuchte tippen.",
     effect_on: "Effekt: {effect}", no_effects: "Diese Leuchte hat keine Effekte.",
     effects_help: "Die Leuchte spielt einen Effekt statt des Bilds. Malen oder Bild anzeigen holt das Bild zurück.",
     pattern: "Muster", pattern_current: "Dieses Bild als Muster", copy_pattern: "Muster kopieren", copied: "Kopiert",
@@ -127,6 +133,8 @@ const STRINGS = {
     help: "Toca o arrastra para pintar. Tocar un LED que ya tiene el color del pincel lo apaga. Botón derecho del ratón: borrador.",
     colour: "Color", motion: "Movimiento", direction: "Dirección", density: "Densidad", speed: "Velocidad", shift: "Desplazar dibujo",
     effects: "Efectos", effect: "Efecto", choose_effect: "Elige un efecto…", show_picture: "Mostrar el dibujo",
+    open_settings: "Ajustes de la luz, efectos e historial",
+    open_help: "Toca el nombre de la luz para ver sus ajustes, efectos e historial.",
     effect_on: "Efecto: {effect}", no_effects: "Esta luz no tiene efectos.",
     effects_help: "La luz reproduce un efecto en lugar del dibujo. Pintar o Mostrar el dibujo recupera el dibujo.",
     pattern: "Patrón", pattern_current: "Este dibujo como patrón", copy_pattern: "Copiar patrón", copied: "Copiado",
@@ -152,6 +160,8 @@ const STRINGS = {
     help: "Touchez ou glissez pour peindre. Toucher une LED qui a déjà la couleur du pinceau l'éteint. Bouton droit de la souris : gomme.",
     colour: "Couleur", motion: "Mouvement", direction: "Sens", density: "Densité", speed: "Vitesse", shift: "Décaler le dessin",
     effects: "Effets", effect: "Effet", choose_effect: "Choisir un effet…", show_picture: "Afficher le dessin",
+    open_settings: "Réglages de la lampe, effets et historique",
+    open_help: "Touchez le nom de la lampe pour ses réglages, ses effets et son historique.",
     effect_on: "Effet : {effect}", no_effects: "Cette lumière n'a pas d'effets.",
     effects_help: "La lumière joue un effet à la place du dessin. Peindre ou Afficher le dessin fait revenir le dessin.",
     pattern: "Motif", pattern_current: "Ce dessin sous forme de motif", copy_pattern: "Copier le motif", copied: "Copié",
@@ -177,6 +187,8 @@ const STRINGS = {
     help: "Toque ou arraste para pintar. Tocar num LED que já tem a cor do pincel desliga o LED. Botão direito do rato: borracha.",
     colour: "Cor", motion: "Movimento", direction: "Sentido", density: "Densidade", speed: "Velocidade", shift: "Deslocar desenho",
     effects: "Efeitos", effect: "Efeito", choose_effect: "Escolha um efeito…", show_picture: "Mostrar o desenho",
+    open_settings: "Definições da luz, efeitos e histórico",
+    open_help: "Toque no nome da luz para ver as definições, os efeitos e o histórico.",
     effect_on: "Efeito: {effect}", no_effects: "Esta luz não tem efeitos.",
     effects_help: "A luz reproduz um efeito em vez do desenho. Pintar ou Mostrar o desenho repõe o desenho.",
     pattern: "Padrão", pattern_current: "Este desenho como padrão", copy_pattern: "Copiar padrão", copied: "Copiado",
@@ -461,27 +473,15 @@ class LednetwfPaintCard extends HTMLElement {
     this._send({ motion: changes }).finally(() => { this._motionSending -= 1; });
   }
 
-  _setEffect(effect) {
-    this._error = "";
-    this._hass.callService("light", "turn_on", { entity_id: this._config.entity, effect })
-      .catch((err) => { this._error = (err && err.message) || String(err); this._updateStatus(); });
-  }
-
-  _setEffectSpeed(value) {
-    const entity = this._speedEntity();
-    if (!entity) return;
-    this._hass.callService("number", "set_value", { entity_id: entity, value })
-      .catch((err) => { this._error = (err && err.message) || String(err); this._updateStatus(); });
-  }
-
-  // The effect speed number entity of the light's device (number.py).
-  _speedEntity() {
-    const entities = this._hass && this._hass.entities;
-    const light = entities && this._config && entities[this._config.entity];
-    if (!light || !light.device_id) return null;
-    const found = Object.values(entities).find((e) => e.device_id === light.device_id
-      && e.platform === "lednetwf_ble" && e.translation_key === "effect_speed");
-    return found && this._hass.states[found.entity_id] ? found.entity_id : null;
+  // Home Assistant's own more-info dialog, for the effect list and everything
+  // else about the light that is not painting.
+  _moreInfo() {
+    if (!this._config || !this._config.entity) return;
+    this.dispatchEvent(new CustomEvent("hass-more-info", {
+      detail: { entityId: this._config.entity },
+      bubbles: true,
+      composed: true,
+    }));
   }
 
   _shift(delta) {
@@ -607,7 +607,19 @@ class LednetwfPaintCard extends HTMLElement {
         [hidden] { display: none !important; }
         ha-card { padding: 12px 16px 16px; container-type: inline-size; }
         .header { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
-        .title { font-size: 1.25em; }
+        .title { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 2px 0;
+          font: inherit; font-size: 1.25em; text-align: left; background: none; border: none; border-radius: 4px;
+          color: var(--primary-text-color); cursor: pointer; }
+        .title .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+          border-bottom: 1px solid transparent; transition: border-color 140ms ease; }
+        .title ha-icon { --mdc-icon-size: 17px; flex: none; color: var(--secondary-text-color);
+          opacity: 0.45; transition: opacity 140ms ease, color 140ms ease, transform 140ms ease; }
+        .title:hover ha-icon, .title:focus-visible ha-icon { opacity: 1; color: var(--primary-color);
+          transform: translate(1px, -1px); }
+        .title:hover .name, .title:focus-visible .name { border-bottom-color: var(--primary-color); }
+        .title:focus { outline: none; }
+        .title:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+        @media (hover: none) { .title ha-icon { opacity: 0.75; } }
         .status { font-size: 0.85em; color: var(--secondary-text-color); text-align: right; }
         .status.error { color: var(--error-color, #db4437); }
         .message { padding: 16px 0; color: var(--secondary-text-color); }
@@ -637,13 +649,9 @@ class LednetwfPaintCard extends HTMLElement {
         .tabs button { flex: 1; justify-content: center; }
         .tabs .moving { color: var(--primary-color); font-size: 0.8em; }
         .tabs button.active .moving { color: inherit; }
-        .motion, .effects { display: grid; gap: 6px; margin-top: 12px; }
-        .effects label.choice { grid-template-columns: 6.5em 1fr; }
-        .effects select { width: 100%; min-width: 0; font: inherit; padding: 4px 6px; border-radius: 6px; border: 1px solid var(--divider-color);
-          background: var(--card-background-color); color: var(--primary-text-color); }
-        .effects input[type=range] { background: var(--divider-color); }
-        .effects .note { font-size: 0.85em; color: var(--secondary-text-color); }
-        .effects .picture { justify-self: start; }
+        .motion { display: grid; gap: 6px; margin-top: 12px; }
+        .effectbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+        .effectbar .note { flex: 1; min-width: 12em; font-size: 0.85em; color: var(--secondary-text-color); }
         .motion label.choice { grid-template-columns: 6.5em 1fr auto; }
         .motion select { width: 100%; min-width: 0; font: inherit; padding: 4px 6px; border-radius: 6px; border: 1px solid var(--divider-color);
           background: var(--card-background-color); color: var(--primary-text-color); }
@@ -660,6 +668,7 @@ class LednetwfPaintCard extends HTMLElement {
         .pattern .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
         .pattern .copied { font-size: 0.85em; color: var(--secondary-text-color); }
         .help { margin-top: 10px; font-size: 0.8em; color: var(--secondary-text-color); }
+        .help .hint { display: block; margin-top: 2px; }
         @container (max-width: 480px) {
           ha-card { padding: 10px 10px 12px; }
           .toolbar button { padding: 6px 10px; }
@@ -667,14 +676,15 @@ class LednetwfPaintCard extends HTMLElement {
           .tabs button { padding: 4px 6px; }
           .motion label.choice { grid-template-columns: 1fr auto; }
           .motion label.choice > span:first-child { display: none; }
-          .effects label.choice { grid-template-columns: 1fr; }
-          .effects label.choice > span:first-child { display: none; }
           label { grid-template-columns: 5.5em 1fr 3em; }
           .swatches .name { min-width: 100%; }
         }
       </style>
       <ha-card>
-        <div class="header"><span class="title"></span><span class="status"></span></div>
+        <div class="header">
+          <button class="title" type="button"><span class="name"></span><ha-icon icon="mdi:open-in-new"></ha-icon></button>
+          <span class="status"></span>
+        </div>
         <div class="message" hidden></div>
         <div class="body">
           <div class="toolbar">
@@ -687,11 +697,13 @@ class LednetwfPaintCard extends HTMLElement {
             <button data-action="send"><ha-icon icon="mdi:send"></ha-icon><span data-text="send_all"></span></button>
           </div>
           <canvas></canvas>
+          <div class="effectbar" hidden>
+            <span class="note" data-text="effects_help"></span>
+            <button class="picture"><ha-icon icon="mdi:draw"></ha-icon><span data-text="show_picture"></span></button>
+          </div>
           <div class="tabs">
             <button data-tab="colour"><ha-icon icon="mdi:palette"></ha-icon><span data-text="colour"></span></button>
             <button data-tab="motion"><ha-icon icon="mdi:motion-play-outline"></ha-icon><span data-text="motion"></span>
-              <span class="moving" hidden>●</span></button>
-            <button data-tab="effects"><ha-icon icon="mdi:auto-fix"></ha-icon><span data-text="effects"></span>
               <span class="moving" hidden>●</span></button>
             <button data-tab="pattern" hidden><ha-icon icon="mdi:clipboard-text-outline"></ha-icon><span data-text="pattern"></span></button>
           </div>
@@ -716,14 +728,6 @@ class LednetwfPaintCard extends HTMLElement {
               <button data-shift="-1"><ha-icon icon="mdi:chevron-left"></ha-icon></button>
               <button data-shift="1"><ha-icon icon="mdi:chevron-right"></ha-icon></button></div>
           </div>
-          <div class="panel effects" data-panel="effects">
-            <div class="note" data-show="no_effects" data-text="no_effects"></div>
-            <label class="choice" data-show="effect_list"><span data-text="effect"></span><select></select></label>
-            <label data-show="effect_speed"><span data-text="speed"></span>
-              <input type="range" min="0" max="100"><span></span></label>
-            <div class="note" data-show="effect_on" data-text="effects_help"></div>
-            <button class="picture" data-show="effect_on"><ha-icon icon="mdi:draw"></ha-icon><span data-text="show_picture"></span></button>
-          </div>
           <div class="panel pattern" data-panel="pattern">
             <div class="note" data-text="pattern_help"></div>
             <div class="field"><span data-text="pattern_current"></span><textarea class="current" rows="2" readonly></textarea></div>
@@ -736,7 +740,8 @@ class LednetwfPaintCard extends HTMLElement {
             <div class="row"><button data-pattern="copy_yaml"><ha-icon icon="mdi:content-copy"></ha-icon><span data-text="copy_automation"></span></button>
               <span class="copied" data-note="copy_yaml"></span></div>
           </div>
-          <div class="help" data-text="help"></div>
+          <div class="help"><span data-text="help"></span>
+            <span class="hint" data-text="open_help"></span></div>
         </div>
       </ha-card>`;
     this._root = this.shadowRoot;
@@ -772,12 +777,8 @@ class LednetwfPaintCard extends HTMLElement {
       input.addEventListener("input", () => { input.nextElementSibling.textContent = `${input.value}%`; });
       input.addEventListener("change", () => this._setMotion({ [key]: Number(input.value) }));
     }
-    const effectSelect = this._root.querySelector(".effects select");
-    effectSelect.addEventListener("change", () => { if (effectSelect.value) this._setEffect(effectSelect.value); });
-    const speedInput = this._root.querySelector(".effects input[type=range]");
-    speedInput.addEventListener("input", () => { speedInput.nextElementSibling.textContent = `${speedInput.value}%`; });
-    speedInput.addEventListener("change", () => this._setEffectSpeed(Number(speedInput.value)));
-    this._root.querySelector(".effects .picture").addEventListener("click", () => this._sendAll());
+    this._root.querySelector(".effectbar .picture").addEventListener("click", () => this._sendAll());
+    this._root.querySelector(".title").addEventListener("click", () => this._moreInfo());
     const patternPanel = this._root.querySelector(".pattern");
     patternPanel.querySelector('[data-pattern="copy"]').addEventListener("click", () => this._copy(
       patternPanel.querySelector(".current"), patternPanel.querySelector('[data-note="copy"]')));
@@ -899,50 +900,16 @@ class LednetwfPaintCard extends HTMLElement {
     this._root.querySelector('[data-show="speed"]').hidden = motion.name === "still";
   }
 
+  // Effects are a whole-light mode and belong to Home Assistant's own UI. The
+  // card only reports when an effect is running, because the lamp cannot
+  // report its picture and the grid would otherwise show something the lamp
+  // is not showing.
   _renderEffects() {
     if (!this._root || !this._hass) return;
     const state = this._config && this._hass.states[this._config.entity];
     const attrs = (state && state.attributes) || {};
-    const effects = Array.isArray(attrs.effect_list) ? attrs.effect_list : [];
     const current = state && state.state === "on" && attrs.effect ? attrs.effect : "";
-    const panel = this._root.querySelector(".effects");
-    const select = panel.querySelector("select");
-    const key = effects.join("\n") + this._lang();
-    if (select.dataset.key !== key) {
-      select.dataset.key = key;
-      const placeholder = document.createElement("option");
-      placeholder.value = "";
-      placeholder.disabled = true;
-      placeholder.textContent = this._t("choose_effect");
-      select.replaceChildren(placeholder, ...effects.map((name) => {
-        const option = document.createElement("option");
-        option.value = name;
-        option.textContent = name;
-        return option;
-      }));
-    }
-    select.value = effects.includes(current) ? current : "";
-    const speedEntity = this._speedEntity();
-    const input = panel.querySelector("input[type=range]");
-    // Not while the slider is being dragged: a state update would make it jump.
-    if (speedEntity && this.shadowRoot.activeElement !== input) {
-      const speed = this._hass.states[speedEntity];
-      const value = Math.round(Number(speed.state));
-      if (Number.isFinite(value)) {
-        input.min = speed.attributes.min !== undefined ? speed.attributes.min : 0;
-        input.max = speed.attributes.max !== undefined ? speed.attributes.max : 100;
-        input.value = value;
-        input.nextElementSibling.textContent = `${value}%`;
-      }
-    }
-    const show = {
-      no_effects: !effects.length,
-      effect_list: !!effects.length,
-      effect_speed: !!effects.length && !!speedEntity,
-      effect_on: !!current,
-    };
-    for (const el of panel.querySelectorAll("[data-show]")) el.hidden = !show[el.dataset.show];
-    this._root.querySelector('[data-tab="effects"] .moving').hidden = !current;
+    this._root.querySelector(".effectbar").hidden = !current;
     this._updateStatus();
   }
 
@@ -950,8 +917,11 @@ class LednetwfPaintCard extends HTMLElement {
     if (!this._root || !this._hass) return;
     const entity = this._config && this._config.entity;
     const state = entity && this._hass.states[entity];
-    this._root.querySelector(".title").textContent =
+    const title = this._root.querySelector(".title");
+    title.querySelector(".name").textContent =
       (this._config && this._config.title) || (state && state.attributes.friendly_name) || entity || "LEDnetWF";
+    title.title = this._t("open_settings");
+    title.setAttribute("aria-label", this._t("open_settings"));
     this._updateStatus();
   }
 
@@ -1062,6 +1032,6 @@ if (!customElements.get(CARD_TYPE)) {
   window.customCards.push({
     type: CARD_TYPE,
     name: "LEDnetWF paint",
-    description: "Paint the LEDs of a light one by one, or pick one of its effects.",
+    description: "Paint the LEDs of a light one by one.",
   });
 }
