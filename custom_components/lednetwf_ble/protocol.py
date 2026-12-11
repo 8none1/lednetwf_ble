@@ -36,6 +36,7 @@ from .const import (
     RGBCW_BULB_STATE_PRODUCT_IDS,
     RGBCW_BULB_WHITE_MODES,
     SYMPHONY_BG_COLOR_EFFECTS,
+    get_device_capabilities,
     SOUND_REACTIVE_MARKER,
     CANDLE_MODE_MARKER,
     convert_speed_to_inverted_31,
@@ -3475,6 +3476,24 @@ def parse_led_settings_response_a1(data: bytes) -> dict | None:
         "ic_type": data[3] & 0xFF,
         "color_order": data[10] & 0xFF,
     }
+
+
+def known_product_id_from_name(device_name: str | None) -> int | None:
+    """The product ID in a device name, when it names a device we know.
+
+    product_id_from_name reads the ID out of the name, which can be a
+    misparse. This returns it only when the capability table holds a real
+    entry for it, so a caller that gets None can probe instead of acting on a
+    wrong ID. IOTBT (0x00) is always valid: those devices resolve their
+    capabilities from the advertised product ID at runtime.
+    """
+    product_id = product_id_from_name(device_name)
+    if product_id in (None, 0x00):
+        return product_id
+    caps = get_device_capabilities(product_id)
+    if not caps or str(caps.get("name", "")).startswith("Unknown"):
+        return None
+    return product_id
 
 
 def product_id_from_name(device_name: str | None) -> int | None:

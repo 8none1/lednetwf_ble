@@ -97,6 +97,13 @@ def _parse_discovery(discovery: BluetoothServiceInfoBleak) -> dict | None:
         sd_parsed = protocol.parse_service_data(sd_bytes) if sd_bytes else None
         product_id = sd_parsed.get("advertised_product_id") if sd_parsed else None
         fw_version = sd_parsed.get("firmware_ver_str") if sd_parsed else None
+        if product_id is None:
+            # This advert carried no service data we could read, so there is no
+            # product ID in it at all. The long LEDnetWF name carries one too
+            # (issue #185): without this fallback the light is set up with no
+            # product ID and capability probing guesses, which cost a product
+            # 0x08 RGB controller its colour support.
+            product_id = protocol.known_product_id_from_name(name)
     elif manu_data:
         product_id = manu_data.get("product_id")
         fw_version = manu_data.get("fw_version")
@@ -105,30 +112,14 @@ def _parse_discovery(discovery: BluetoothServiceInfoBleak) -> dict | None:
             # product ID in it (often a v7 light whose service data was not in
             # this advert). Try the long LEDnetWF name, and probe if that gives
             # nothing known.
-            product_id = protocol.product_id_from_name(name)
-            if product_id not in (None, 0x00):
-                caps = get_device_capabilities(product_id)
-                if not caps or str(caps.get("name", "")).startswith("Unknown"):
-                    product_id = None
+            product_id = protocol.known_product_id_from_name(name)
     else:
         # No manufacturer data in this advertisement. This happens under passive
         # scanning (the manu data sits in a scan response we never see) and for
         # IOTBT devices that advertise via service data only. Fall back to the
         # device name, which is in the primary advert and carries the product_id.
-        product_id = protocol.product_id_from_name(name)
+        product_id = protocol.known_product_id_from_name(name)
         fw_version = None
-
-        # Only trust a *name-derived* LEDnetWF product_id if it maps to a known
-        # device; otherwise leave it as None so the flow probes capabilities
-        # rather than risk acting on a misparsed id. IOTBT (0x00) is always valid.
-        if product_id not in (None, 0x00):
-            caps = get_device_capabilities(product_id)
-            if not caps or str(caps.get("name", "")).startswith("Unknown"):
-                _LOGGER.debug(
-                    "Device %s: name-derived product 0x%02X is unknown, will probe",
-                    name, product_id,
-                )
-                product_id = None
 
         _LOGGER.debug(
             "Device %s has no manufacturer data; identified by name as product %s",
