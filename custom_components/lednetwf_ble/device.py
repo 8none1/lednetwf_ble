@@ -268,6 +268,23 @@ class LEDNetWFDevice:
         self._paint_active: bool = False
         self._paint_listeners: list[Callable[[], None]] = []
 
+        # An entry set up from an advert that carried no product ID probes for
+        # its capabilities instead, and probing cannot always tell a colour
+        # controller from a dimmer (issue #185: a product 0x08 RGB controller
+        # came up brightness-only). The long LEDnetWF name carries the product
+        # ID, so prefer it when it names a device we know. Entries already set
+        # up this way are corrected here, without being re-added.
+        if product_id is None:
+            named_product_id = protocol.known_product_id_from_name(name)
+            if named_product_id is not None:
+                _LOGGER.info(
+                    "[%s] No product ID in the config entry; using 0x%02X from the "
+                    "device name instead of probing",
+                    name, named_product_id,
+                )
+                product_id = named_product_id
+                self._product_id = named_product_id
+
         # Cache capabilities
         self._capabilities = get_device_capabilities(product_id)
 
