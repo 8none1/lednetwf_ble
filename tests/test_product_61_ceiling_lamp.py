@@ -109,3 +109,73 @@ def test_product_61_colour_is_unchanged_by_the_effect_family():
     asyncio.run(cct.set_color_temp(4000, 255))
     assert payloads(cct), "no colour temperature command sent"
     assert not payloads(cct)[-1].startswith("e1"), payloads(cct)[-1]
+
+
+# --- Two-channel power (E0 1A) -------------------------------------------
+#
+# The lamp's two halves have their own power bits, and the vendor app's
+# ceiling lamp page switches them with createCeilingLampPowerCommand:
+# `E0 1A 00 02 <main> <secondary>`, each channel byte 0x23 on, 0x24 off or
+# 0x00 to leave the channel alone. Offered as lednetwf_ble.set_channel_power.
+# Decoded from asm; not confirmed on hardware.
+
+
+def test_ceiling_power_command_bytes():
+    from lednetwf_ble.protocol import build_ceiling_lamp_power_command
+
+    assert build_ceiling_lamp_power_command("on", "off")[8:].hex() == "e01a00022324"
+    assert build_ceiling_lamp_power_command("off", "on")[8:].hex() == "e01a00022423"
+    # A channel left alone reads 0x00
+    assert build_ceiling_lamp_power_command("off")[8:].hex() == "e01a00022400"
+    assert build_ceiling_lamp_power_command(secondary="on")[8:].hex() == "e01a00020023"
+    # Default is no change at all, which the device method refuses to send
+    assert build_ceiling_lamp_power_command()[8:].hex() == "e01a00020000"
+
+
+def test_ceiling_power_header_asks_for_no_response():
+    from lednetwf_ble.protocol import build_ceiling_lamp_power_command
+
+    packet = build_ceiling_lamp_power_command("on", "on")
+    assert packet[7] == 0x0B
+    assert packet[5] == 6 and packet[6] == 7
+
+
+def test_set_channel_power_sends_the_command():
+    d = make_device()
+    assert d.has_ceiling_channels
+    assert asyncio.run(d.set_channel_power("on", "off"))
+    assert payloads(d) == ["e01a00022324"]
+    # Either channel on means the lamp is on
+    assert d.is_on
+
+
+def test_set_channel_power_both_off_turns_the_lamp_off():
+    d = make_device()
+    d._is_on = True
+    assert asyncio.run(d.set_channel_power("off", "off"))
+    assert payloads(d) == ["e01a00022424"]
+    assert not d.is_on
+
+
+def test_set_channel_power_refuses_a_no_op_and_bad_values():
+    d = make_device()
+    assert not asyncio.run(d.set_channel_power())
+    assert not asyncio.run(d.set_channel_power("sideways", "off"))
+    assert not asyncio.run(d.set_channel_power("on", "sideways"))
+    assert payloads(d) == []
+
+
+def test_set_channel_power_refuses_a_light_without_two_channels():
+    # Product 86 is a segment ring light with one channel
+    d = make_device(product_id=86)
+    assert not d.has_ceiling_channels
+    assert not asyncio.run(d.set_channel_power("on", "off"))
+    assert payloads(d) == []
+
+
+def test_ordinary_power_is_unchanged_on_the_ceiling_lamp():
+    # turn_on / turn_off keep sending 3B 23 / 3B 24, which work on the owner's
+    # lamps. E0 1A is offered as an action, not as a replacement.
+    d = make_device()
+    asyncio.run(d.turn_on())
+    assert payloads(d)[-1].startswith("3b23"), payloads(d)[-1]

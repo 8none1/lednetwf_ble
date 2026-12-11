@@ -905,6 +905,16 @@ class LEDNetWFDevice:
         return bool(self._capabilities.get("has_bg_color"))
 
     @property
+    def has_ceiling_channels(self) -> bool:
+        """Return True if the lamp has two separately switchable channels.
+
+        Product 61 ceiling lamps: a white centre panel (main) and an RGB ring
+        (secondary), the two tabs the vendor app shows. See
+        protocol.build_ceiling_lamp_power_command.
+        """
+        return bool(self._capabilities.get("has_ceiling_channels"))
+
+    @property
     def has_ic_config(self) -> bool:
         """Return True if device supports IC configuration.
 
@@ -2826,6 +2836,54 @@ class LEDNetWFDevice:
             self._notify_callbacks()
             return True
         return False
+
+    async def set_channel_power(
+        self, main: str = "unchanged", secondary: str = "unchanged"
+    ) -> bool:
+        """Switch the two halves of a ceiling lamp (lednetwf_ble.set_channel_power).
+
+        main is the white centre panel, secondary the RGB ring. Each is "on",
+        "off" or "unchanged". The lamp reports the two as separate power bits,
+        so turning one off leaves the other alone.
+
+        This does not change what the light entity's own on/off does, and the
+        lamp sends no state the integration reads back for the two channels,
+        so the entity's state still follows the lamp as a whole.
+        """
+        if not self.has_ceiling_channels:
+            _LOGGER.warning(
+                "%s: separate channel power is only supported on ceiling lamps "
+                "with a main and a secondary light",
+                self._name,
+            )
+            return False
+        if main not in protocol.CEILING_CHANNEL_BYTES:
+            _LOGGER.warning("%s: unknown channel state %r for main", self._name, main)
+            return False
+        if secondary not in protocol.CEILING_CHANNEL_BYTES:
+            _LOGGER.warning(
+                "%s: unknown channel state %r for secondary", self._name, secondary
+            )
+            return False
+        if main == "unchanged" and secondary == "unchanged":
+            _LOGGER.warning(
+                "%s: set_channel_power asked for no change to either channel",
+                self._name,
+            )
+            return False
+
+        packet = protocol.build_ceiling_lamp_power_command(main, secondary)
+        if not await self._send_command(packet):
+            return False
+        # The lamp is on while either channel is on. Nothing here can tell
+        # whether the channel left unchanged was already off, so only an "on"
+        # is certain, and turning both off is certain the other way.
+        if "on" in (main, secondary):
+            self._is_on = True
+        elif main == "off" and secondary == "off":
+            self._is_on = False
+        self._notify_callbacks()
+        return True
 
     async def set_zones(
         self,

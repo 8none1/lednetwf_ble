@@ -29,6 +29,7 @@ import voluptuous as vol
 from . import paint, pattern
 from .const import DOMAIN, IOTBT_E0_SMEAR_MAX_ZONES, IOTBT_E0_ZONE_EFFECTS
 from .device import LEDNetWFDevice
+from .protocol import CEILING_CHANNEL_BYTES
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -98,12 +99,23 @@ async def async_setup_entry(
     platform.async_register_entity_service(
         SERVICE_SET_PAINT_PATTERN, SET_PAINT_PATTERN_FIELDS, _async_set_paint_pattern
     )
+    # lednetwf_ble.set_channel_power: the two halves of a ceiling lamp, on or
+    # off on their own (E0 1A). Documented in README.md.
+    platform.async_register_entity_service(
+        SERVICE_SET_CHANNEL_POWER, SET_CHANNEL_POWER_FIELDS, _async_set_channel_power
+    )
 
 
 SERVICE_SET_ZONES = "set_zones"
 SERVICE_PAINT_LEDS = "paint_leds"
 SERVICE_SET_PAINT_MOTION = "set_paint_motion"
 SERVICE_SET_PAINT_PATTERN = "set_paint_pattern"
+SERVICE_SET_CHANNEL_POWER = "set_channel_power"
+
+SET_CHANNEL_POWER_FIELDS = {
+    vol.Optional("main", default="unchanged"): vol.In(CEILING_CHANNEL_BYTES),
+    vol.Optional("secondary", default="unchanged"): vol.In(CEILING_CHANNEL_BYTES),
+}
 
 PAINT_LEDS_FIELDS = {
     # Checked against the LED count in the handler (paint.parse_leds).
@@ -225,6 +237,32 @@ async def _async_set_paint_pattern(entity: LightEntity, call: ServiceCall) -> No
         ok = await device.paint_leds(changes, replace=True)
     if not ok:
         raise HomeAssistantError(f"Painting the pattern on {entity.entity_id} failed")
+    entity.async_write_ha_state()
+
+
+async def _async_set_channel_power(entity: LightEntity, call: ServiceCall) -> None:
+    """Handle lednetwf_ble.set_channel_power for one targeted light."""
+    device = getattr(entity, "_device", None)
+    if (
+        not isinstance(entity, LEDNetWFLight)
+        or device is None
+        or not device.has_ceiling_channels
+    ):
+        raise ServiceValidationError(
+            f"{entity.entity_id} has no separate channels: set_channel_power only "
+            "works on ceiling lamps with a main and a secondary light"
+        )
+    main = call.data["main"]
+    secondary = call.data["secondary"]
+    if main == "unchanged" and secondary == "unchanged":
+        raise ServiceValidationError(
+            "set_channel_power was given nothing to change: set main, secondary, "
+            "or both to on or off"
+        )
+    async with device.command_lock:
+        ok = await device.set_channel_power(main, secondary)
+    if not ok:
+        raise HomeAssistantError(f"Switching the channels of {entity.entity_id} failed")
     entity.async_write_ha_state()
 
 

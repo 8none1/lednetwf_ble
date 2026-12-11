@@ -1974,6 +1974,55 @@ def build_iotbt_segment_led_commit_command(
     return wrap_command(raw_cmd, cmd_family=0x0B)
 
 
+# =============================================================================
+# Ceiling lamp two-channel power (product 61, issue #184)
+# =============================================================================
+
+# Per-channel bytes of the 0xE0 0x1A command. The on and off values are the
+# same pair every Zengge power command uses.
+CEILING_CHANNEL_ON = 0x23
+CEILING_CHANNEL_OFF = 0x24
+CEILING_CHANNEL_UNCHANGED = 0x00
+
+CEILING_CHANNEL_BYTES = {
+    "on": CEILING_CHANNEL_ON,
+    "off": CEILING_CHANNEL_OFF,
+    "unchanged": CEILING_CHANNEL_UNCHANGED,
+}
+
+
+def build_ceiling_lamp_power_command(
+    main: str = "unchanged", secondary: str = "unchanged"
+) -> bytearray:
+    """Switch a ceiling lamp's two channels independently (0xE0 0x1A).
+
+        E0 1A <isPreview 00> 02 <main> <secondary>
+
+    Each channel byte is 0x23 on, 0x24 off, or 0x00 to leave the channel as
+    it is. "main" is the white centre panel, "secondary" the RGB ring, the
+    two tabs the vendor app shows for these lamps.
+
+    Source: createCeilingLampPowerCommand, Dazzle Bright
+    app_common_command_lib/power/builder.dart:6. The builder writes a
+    six-element list whose first two entries are the constants 448/2 = 0xE0
+    and 52/2 = 0x1A, a bool at index 2, the constant 4/2 = 0x02 at index 3,
+    and its two int arguments at 4 and 5. The call site
+    (magichome2_control_page/src/common/build_hex_command.dart:19036-19055)
+    computes each int argument from the scene's CeilingSceneType: a bool
+    chooses 0x23 or 0x24 for the channel that type names, and the other
+    channel gets 0. Not confirmed on hardware.
+
+    main and secondary are keys of CEILING_CHANNEL_BYTES.
+    """
+    raw_cmd = bytearray([
+        0xE0, 0x1A, 0x00, 0x02,
+        CEILING_CHANNEL_BYTES[main],
+        CEILING_CHANNEL_BYTES[secondary],
+    ])
+    # 0x0B (no response), as the other E1/E0 writes this product takes.
+    return wrap_command(raw_cmd, cmd_family=0x0B)
+
+
 # Fixed bytes of the 0xE1 0x0D paint command, as the vendor app sends them.
 IOTBT_SEGMENT_PAINT_COMMAND = bytes([0xE1, 0x0D])
 # Motion settings the app sends while the picture stands still

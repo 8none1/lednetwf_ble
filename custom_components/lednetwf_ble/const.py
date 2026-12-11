@@ -1454,7 +1454,11 @@ PRODUCT_CAPABILITIES: Final = {
     # Only effect_type is set to the segment family. The colour, colour
     # temperature and power paths key off has_rgb / has_ww / has_cw and are
     # left as they are, because they are confirmed working on hardware.
-    61:  {"name": "CeilingLamp_Segment", "has_rgb": True, "has_ww": True, "has_cw": True, "effect_type": EffectType.IOTBT_SEGMENT},  # 0x3D
+    # has_ceiling_channels: the lamp's two halves can be switched on and off
+    # separately with E0 1A, the command behind the app's "Main light" and
+    # "Secondary light" tabs, offered as the lednetwf_ble.set_channel_power
+    # action. Ordinary turn_on / turn_off still send 3B 23, which works.
+    61:  {"name": "CeilingLamp_Segment", "has_rgb": True, "has_ww": True, "has_cw": True, "effect_type": EffectType.IOTBT_SEGMENT, "has_ceiling_channels": True},  # 0x3D
     225: {"name": "Ctrl_Ceiling", "has_rgb": False, "has_ww": True, "has_cw": True, "effect_type": EffectType.NONE},
     226: {"name": "Ctrl_Ceiling_Assist", "has_rgb": False, "has_ww": True, "has_cw": True, "effect_type": EffectType.NONE},
 
