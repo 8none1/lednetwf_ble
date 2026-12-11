@@ -495,7 +495,13 @@ data:
   secondary: "on"
 ```
 
-Two things to know. The lamp does not tell Home Assistant which half is lit, so the light entity still shows the lamp as a whole: turning one half off while the other stays on leaves the entity on. And the ordinary on/off on the light card is unchanged, switching the lamp as the app's power button does.
+The lamp reports which half is lit, under the `main_light_on` and `secondary_light_on` attributes of the light, so an automation can read the two back:
+
+```yaml
+{{ state_attr('light.ceiling_lamp', 'secondary_light_on') }}
+```
+
+The light entity itself is on while either half is lit, so turning one half off while the other stays on leaves the entity on. The ordinary on/off on the light card is unchanged, switching the lamp as the app's power button does.
 
 ## Bluetooth scanning, connections and proxies
 

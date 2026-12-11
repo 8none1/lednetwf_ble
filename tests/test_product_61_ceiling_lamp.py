@@ -179,3 +179,128 @@ def test_ordinary_power_is_unchanged_on_the_ceiling_lamp():
     d = make_device()
     asyncio.run(d.turn_on())
     assert payloads(d)[-1].startswith("3b23"), payloads(d)[-1]
+
+
+# --- State read-back (EA 81) ---------------------------------------------
+#
+# Frames from the issue #184 owner's log of two lamps on 4.0.0-beta6, each
+# paired with the command that produced it. Layout in
+# protocol.parse_ceiling_lamp_state2.
+
+from lednetwf_ble.protocol import parse_ceiling_lamp_state2  # noqa: E402
+
+# 3B 24 (off), straight after connecting
+OFF = bytes.fromhex("ea8101003d01246171500fb46401640100002701000000")
+# 3B 23 (on): the ring was lit, so channels = 0x02 and colour type 0xF0
+ON_RING = bytes.fromhex("ea8101003d0123617150f0b46401640102002701000000")
+# E0 1A 00 02 23 23: both halves on, channels = 0x03, colour type 0x5A
+BOTH = bytes.fromhex("ea8101003d01236171505ab46401640103002701000000")
+# E0 1A 00 02 24 23: centre panel off, ring on
+MAIN_OFF = bytes.fromhex("ea8101003d0123617150f00000004f0102002701000000")
+# 3B B1 00 00 00 22 01: colour temperature 0x22, brightness 0x01, panel only
+PANEL_CCT = bytes.fromhex("ea8101003d012361615 00f0064642201 01002701000000".replace(" ", ""))
+# 3B A1 00 64 64: red at full value on the ring
+RING_RED = bytes.fromhex("ea8101003d0123616150f00064646401 02002701000000".replace(" ", ""))
+
+
+def test_state_reads_the_two_channels():
+    assert parse_ceiling_lamp_state2(OFF)["channels"] == 0x00
+    assert not parse_ceiling_lamp_state2(OFF)["is_on"]
+
+    on_ring = parse_ceiling_lamp_state2(ON_RING)
+    assert on_ring["is_on"]
+    assert on_ring["secondary_on"] and not on_ring["main_on"]
+
+    both = parse_ceiling_lamp_state2(BOTH)
+    assert both["main_on"] and both["secondary_on"]
+
+    main_off = parse_ceiling_lamp_state2(MAIN_OFF)
+    assert main_off["secondary_on"] and not main_off["main_on"]
+
+
+def test_colour_type_byte_agrees_with_the_channel_bits():
+    # Byte 10 tracks the same thing: 0x0F panel, 0xF0 ring, 0x5A both
+    for frame, colour_type in (
+        (ON_RING, 0xF0), (BOTH, 0x5A), (PANEL_CCT, 0x0F), (RING_RED, 0xF0)
+    ):
+        assert parse_ceiling_lamp_state2(frame)["colour_type"] == colour_type
+
+
+def test_state_reads_the_panel_and_the_ring():
+    panel = parse_ceiling_lamp_state2(PANEL_CCT)
+    assert panel["main_on"] and not panel["secondary_on"]
+    assert panel["cct_percent"] == 0x22 and panel["white_brightness"] == 0x01
+
+    ring = parse_ceiling_lamp_state2(RING_RED)
+    # 3B A1 00 64 64 is hue 0, saturation 100, value 100
+    assert (ring["hue"], ring["saturation"], ring["value"]) == (0, 100, 100)
+
+
+def test_state_needs_a_long_enough_frame():
+    assert parse_ceiling_lamp_state2(OFF[:16]) is None
+    assert parse_ceiling_lamp_state2(b"\xEA\x82" + OFF[2:]) is None
+
+
+def test_ring_frame_gives_the_light_a_colour():
+    d = make_device()
+    d._parse_device_state2_response(RING_RED)
+    assert d.ceiling_secondary_on and not d.ceiling_main_on
+    assert d.rgb_color == (255, 0, 0)
+    assert d.color_temp_kelvin is None
+
+
+def test_panel_frame_gives_the_light_a_colour_temperature():
+    d = make_device()
+    d._parse_device_state2_response(PANEL_CCT)
+    assert d.ceiling_main_on and not d.ceiling_secondary_on
+    # 0x22 of 100 across 2700-6500K
+    assert d.color_temp_kelvin == 3992  # 2700 + 3800 * 34/100
+    assert d.rgb_color is None
+    assert d.brightness == 3  # 1% of 255
+
+
+def test_both_on_reports_the_ring_colour():
+    d = make_device()
+    d._parse_device_state2_response(BOTH)
+    assert d.ceiling_main_on and d.ceiling_secondary_on
+    assert d.rgb_color is not None and d.color_temp_kelvin is None
+
+
+def test_set_channel_power_updates_the_cached_channels():
+    d = make_device()
+    asyncio.run(d.set_channel_power("off", "on"))
+    assert d.ceiling_main_on is False and d.ceiling_secondary_on is True
+    # A channel left alone keeps whatever was last known
+    asyncio.run(d.set_channel_power(main="on"))
+    assert d.ceiling_main_on is True and d.ceiling_secondary_on is True
+
+
+def test_other_products_do_not_get_ceiling_channels():
+    d = make_device(product_id=86)
+    d._parse_device_state2_response(BOTH)
+    assert d.ceiling_main_on is None and d.ceiling_secondary_on is None
+
+
+# 3B B1 00 00 00 22 64 settling: the lamp briefly reports both halves on with
+# the ring's value at 0, which must not drag the UI off the colour temperature
+# the user just picked.
+BOTH_RING_DARK = bytes.fromhex("ea8101003d01236161505ab464002264030027 01000000".replace(" ", ""))
+
+
+def test_off_frame_still_gives_the_light_something_to_dim():
+    # The reported bug: straight after connecting the lamp is off, so neither
+    # channel bit is set, and a brightness-only turn_on had no colour or
+    # colour temperature to apply itself to. Byte 10 carries the answer.
+    d = make_device()
+    d._parse_device_state2_response(OFF)
+    assert not d.is_on
+    assert d.ceiling_main_on is False and d.ceiling_secondary_on is False
+    assert d.color_temp_kelvin == 6500  # cct byte 0x64
+    assert d.rgb_color is None
+
+
+def test_both_on_with_a_dark_ring_keeps_the_colour_temperature():
+    d = make_device()
+    d._parse_device_state2_response(BOTH_RING_DARK)
+    assert d.ceiling_main_on and d.ceiling_secondary_on
+    assert d.color_temp_kelvin == 3992 and d.rgb_color is None

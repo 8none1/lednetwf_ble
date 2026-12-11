@@ -4850,6 +4850,64 @@ def parse_iotbt_segment_state2(data: bytes) -> dict | None:
     }
 
 
+# Byte 16 of a ceiling lamp's 0xEA 0x81 frame: one bit per channel.
+CEILING_STATE_MAIN_BIT = 0x01       # white centre panel
+CEILING_STATE_SECONDARY_BIT = 0x02  # RGB ring
+# Byte 10, the colour-type flag, which tracks the same thing. The app applies
+# colour from a frame only when this byte is 0xF0 or 0x5A.
+CEILING_STATE_COLOUR_MAIN = 0x0F
+CEILING_STATE_COLOUR_SECONDARY = 0xF0
+CEILING_STATE_COLOUR_BOTH = 0x5A
+
+
+def parse_ceiling_lamp_state2(data: bytes) -> dict | None:
+    """
+    Parse the state fields of a ceiling lamp's 0xEA 0x81 (DeviceState2) frame.
+
+    Only meaningful for products on the vendor app's wifibleSymphonyCeilingLamp
+    state protocol, which is product 61 alone. Layout, confirmed against a log
+    from two lamps covering power, both channels, colour and colour temperature
+    (issue #184):
+
+        [0:2]   EA 81
+        [3:5]   product ID (big-endian)
+        [6]     power: 0x23 on, 0x24 off
+        [10]    colour type: 0x0F centre panel, 0xF0 ring, 0x5A both
+        [11:13] the ring's packed hue + saturation, (hue << 7) | sat, the same
+                encoding the 0x3B 0xA1 colour command uses
+        [13]    the ring's colour value 0-100. Held while the ring is off, so
+                [16] is what says whether the ring is lit
+        [14]    the centre panel's colour temperature 0-100 (0 warm, 100 cool),
+                the byte the 0x3B 0xB1 command carries
+        [15]    the centre panel's brightness 0-100
+        [16]    channel bits: bit 0 the centre panel, bit 1 the ring. 0x00 when
+                the lamp is off
+
+    The two channels are exclusive in the vendor app and on the lamp when you
+    set a colour or a colour temperature, but E0 1A can light both at once,
+    and then this byte reads 0x03.
+
+    Returns None if the frame is too short to carry these fields.
+    """
+    if len(data) < 17 or data[0] != 0xEA or data[1] != 0x81:
+        return None
+
+    channels = data[16] & 0xFF
+    packed = (data[11] << 8) | data[12]
+    return {
+        "is_on": data[6] == 0x23,
+        "main_on": bool(channels & CEILING_STATE_MAIN_BIT),
+        "secondary_on": bool(channels & CEILING_STATE_SECONDARY_BIT),
+        "channels": channels,
+        "colour_type": data[10] & 0xFF,
+        "hue": packed >> 7,
+        "saturation": data[12] & 0x7F,
+        "value": data[13] & 0xFF,
+        "cct_percent": data[14] & 0xFF,
+        "white_brightness": data[15] & 0xFF,
+    }
+
+
 # Byte 7 of the 0xEA 0x81 state frame of a dual-colour IOTBT light (product 73)
 IOTBT_DUAL_COLOR_STATE_MODE = 0x70
 
