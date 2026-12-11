@@ -136,6 +136,20 @@
           "description": "HTML colour codes such as #FF0000, separated by commas or spaces. off, - or #000000 turns an LED off. #FF0000*10 repeats a colour 10 times. LEDs after the pattern are turned off."
         }
       }
+    },
+    "set_channel_power": {
+      "name": "Set channel power",
+      "description": "Switch the two halves of a ceiling lamp on or off separately: the white centre panel and the RGB ring. Only product 0x3D ceiling lamps have two channels.",
+      "fields": {
+        "main": {
+          "name": "Main light",
+          "description": "The white centre panel. Leave it unchanged to switch only the ring."
+        },
+        "secondary": {
+          "name": "Secondary light",
+          "description": "The RGB ring. Leave it unchanged to switch only the centre panel."
+        }
+      }
     }
   },
   "selector": {
@@ -166,6 +180,13 @@
         "jump": "Jump",
         "running": "Running",
         "twinkly": "Twinkle"
+      }
+    },
+    "ceiling_channel": {
+      "options": {
+        "unchanged": "Leave as it is",
+        "on": "On",
+        "off": "Off"
       }
     }
   },

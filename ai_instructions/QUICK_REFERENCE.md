@@ -54,6 +54,8 @@
 |----|-----|------|--------|---------|-------|
 | 61 | 0x3D | CeilingLamp_Segment | `3B A1` ring, `3B B1` centre panel | `E1 01` scenes, `E1 05` music | Briturn lamp (issue #184). Database `hc3` / `symphonyE1` / `wifibleSymphonyCeilingLamp`; app page `ceilingLampHomePage`. Not an IOTBT device: the segment family is set through `effect_type` alone, so colour stays on `3B` |
 
+Two channels: main (white centre panel) and secondary (RGB ring), switched by `E0 1A 00 02 <main> <secondary>`, each byte `23` on / `24` off / `00` leave alone (`lednetwf_ble.set_channel_power`). Ordinary power stays on `3B 23` / `3B 24`, which is confirmed on hardware. The two power bits in the state frame (byte 16, bit 0 main, bit 1 secondary) are not parsed.
+
 ### CCT Only
 
 All of these take `3B B1` for white, which is what the app's CCT pages send (`buildCCTHEXCommand`). Products 9 and 28 also have a `35 B1 <cct> <bright> 00 00 00 01 cks` template (`temp_value_v2`) that the pages do not use; beta35 alone sent it.

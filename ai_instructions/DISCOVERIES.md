@@ -4,6 +4,32 @@ This document tracks significant findings and corrections made during the revers
 
 ## Documentation Errors Found and Fixed
 
+### Ceiling lamp two-channel power: E0 1A (issue #184)
+
+**Date**: 11 December 2026 (branch `feat/ceiling-lamp-channel-power`)
+
+The product 61 ceiling lamp has two halves with their own power bits, which `C_state_parsing.md:110` already records
+for `wifibleSymphonyCeilingLamp`: byte 16, bit 0 main, bit 1 secondary. The command that drives them is
+`createCeilingLampPowerCommand`, `app_common_command_lib/power/builder.dart:6` **[asm]**:
+
+```
+E0 1A <isPreview 00> 02 <main> <secondary>
+```
+
+The builder writes a six-element list: constants 448/2 = `0xE0` and 52/2 = `0x1A` at 0 and 1, a bool at 2, the
+constant 4/2 = `0x02` at 3, and its two int arguments at 4 and 5. The call site
+(`magichome2_control_page/src/common/build_hex_command.dart:19036-19055`) derives each int from the scene's
+`CeilingSceneType`: for the channel that type names, `csetm` / `and ~1` / `add #0x48` / `asr 1` on a bool yields 35 or
+36, which is the usual `0x23` on / `0x24` off pair; the other channel gets 0, meaning leave it alone **[asm]**.
+
+Offered as the `lednetwf_ble.set_channel_power` action, not as the lamp's ordinary power. `3B 23` / `3B 24` is
+confirmed working on the owner's lamps **[device]** and nothing is gained by replacing a command known to work with
+one decoded from asm alone. Not confirmed on hardware.
+
+Not addressed: the two power bits are not read back. The integration has no parser for
+`wifibleSymphonyCeilingLamp`, so the light entity still reflects the lamp as a whole, and turning one half off while
+the other stays on leaves the entity on.
+
 ### Product 61 ceiling lamp: segment E1 01 scenes, not the 0x38 fallback (issue #184)
 
 **Date**: 11 December 2026 (branch `feat/product-61-ceiling-lamp-segment-effects`)

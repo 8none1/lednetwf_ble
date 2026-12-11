@@ -121,3 +121,28 @@ set_paint_pattern:
       selector:
         text:
           multiline: true
+
+set_channel_power:
+  target:
+    entity:
+      integration: lednetwf_ble
+      domain: light
+  fields:
+    main:
+      default: unchanged
+      selector:
+        select:
+          translation_key: ceiling_channel
+          options:
+            - unchanged
+            - "on"
+            - "off"
+    secondary:
+      default: unchanged
+      selector:
+        select:
+          translation_key: ceiling_channel
+          options:
+            - unchanged
+            - "on"
+            - "off"

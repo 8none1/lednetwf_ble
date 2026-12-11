@@ -34,6 +34,7 @@ New devices on this platform are released all the time. If your light is not sup
   - 82 named scenes and 9 music modes on IOTBT string lights, plus 9 warm-white scenes on strings with a warm-white LED (some products are shown a shorter list, matching what the vendor app offers)
   - the vendor app's 17 effects and 10 music modes on the IOTBT dual-colour string light (product 73, warm-white and fixed-colour LEDs), which has brightness but no colour picker
 - A different colour on each zone of a string light, held still or moving, with the `lednetwf_ble.set_zones` action. See [Zone colours](#zone-colours-string-lights).
+- The two halves of a ceiling lamp, the white centre panel and the RGB ring, switched separately with the `lednetwf_ble.set_channel_power` action. See [Ceiling lamps with two lights](#ceiling-lamps-with-two-lights).
 - Each LED painted in its own colour, still or animated by the light, on IOTBT segment lamps, FillLight ring lights (0x1D) and Symphony strip controllers (0xA3, 0xA4, 0xA7, 0xA9). Paint by hand on a dashboard card, or send a picture from an automation as one line of text with the `lednetwf_ble.set_paint_pattern` action. See [Painting LEDs](#painting-leds).
 - On IOTBT string lights and segment lamps the brightness slider dims a running scene. On string lights the Effect Speed slider also changes the speed of a running scene.
 - Sound reactive mode on lights with a built-in microphone. While sound reactive mode is running, the Effect Speed slider sets the microphone sensitivity.
@@ -467,6 +468,34 @@ data:
 - Most of these lights take one Bluetooth connection at a time. While the vendor app or another computer is connected to the light, Home Assistant shows it as unavailable and the card waits for it.
 - The motion applies to the whole picture and stays when you paint more LEDs. `motion: still` stops it.
 - Segment lamps with more than one segment cannot paint yet: no capture of one exists.
+
+## Ceiling lamps with two lights
+
+Product 0x3D ceiling lamps (sold as Briturn, among others) are two lights in one fitting: a white centre panel and an RGB ring around it. The vendor app shows them as **Main light** and **Secondary light** on two tabs, and the lamp keeps a separate on/off for each.
+
+Home Assistant controls the lamp as one light, as the app does. Picking a colour temperature lights the centre panel and picking a colour lights the ring, and each turns the other off, which is the lamp's own behaviour rather than a limit of the integration.
+
+The `lednetwf_ble.set_channel_power` action switches the two halves on their own, which the light card cannot do. Other lights reject the action with an error.
+
+| Field | Required | Values |
+|---|---|---|
+| `main` | no | The white centre panel: `on`, `off`, or `unchanged` (the default). |
+| `secondary` | no | The RGB ring: `on`, `off`, or `unchanged` (the default). |
+
+At least one of the two has to be `on` or `off`.
+
+Ring on, centre panel off:
+
+```yaml
+action: lednetwf_ble.set_channel_power
+target:
+  entity_id: light.ceiling_lamp
+data:
+  main: "off"
+  secondary: "on"
+```
+
+Two things to know. The lamp does not tell Home Assistant which half is lit, so the light entity still shows the lamp as a whole: turning one half off while the other stays on leaves the entity on. And the ordinary on/off on the light card is unchanged, switching the lamp as the app's power button does.
 
 ## Bluetooth scanning, connections and proxies
 
