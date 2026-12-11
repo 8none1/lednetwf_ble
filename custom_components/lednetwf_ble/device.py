@@ -201,6 +201,9 @@ class LEDNetWFDevice:
         self._is_on: bool | None = None
         self._brightness: int = 255  # 0-255
         self._rgb: tuple[int, int, int] | None = None
+        # Ceiling lamps: which half is lit, read from the state frame
+        self._ceiling_main_on: bool | None = None
+        self._ceiling_secondary_on: bool | None = None
         self._color_temp_kelvin: int | None = None
         self._white_mode: bool = False  # fixed warm-white output (segment 170)
         self._effect: str | None = None
@@ -913,6 +916,19 @@ class LEDNetWFDevice:
         protocol.build_ceiling_lamp_power_command.
         """
         return bool(self._capabilities.get("has_ceiling_channels"))
+
+    @property
+    def ceiling_main_on(self) -> bool | None:
+        """Return True if the ceiling lamp's white centre panel is lit.
+
+        None until a state frame has been read, and on every other light.
+        """
+        return self._ceiling_main_on
+
+    @property
+    def ceiling_secondary_on(self) -> bool | None:
+        """Return True if the ceiling lamp's RGB ring is lit."""
+        return self._ceiling_secondary_on
 
     @property
     def has_ic_config(self) -> bool:
@@ -1818,6 +1834,65 @@ class LEDNetWFDevice:
                 self._white_mode = False
             elif seg_state["is_scene_mode"] and 1 <= seg_state["speed"] <= 100:
                 self._effect_speed = seg_state["speed"]
+
+        # Ceiling lamps (product 61) report both halves: byte 16 says which is
+        # lit, bytes 11-13 the ring's colour and bytes 14-15 the centre panel's
+        # colour temperature and brightness (issue #184). Without this the lamp
+        # reported no colour at all, which also stopped a brightness-only
+        # turn_on from being sent: there was nothing to apply it to.
+        ceiling_state = (
+            protocol.parse_ceiling_lamp_state2(data)
+            if self.has_ceiling_channels else None
+        )
+        if ceiling_state:
+            self._ceiling_main_on = ceiling_state["main_on"]
+            self._ceiling_secondary_on = ceiling_state["secondary_on"]
+            # Home Assistant has one colour mode, so pick the half whose
+            # colour the lamp is showing. While the lamp is lit the channel
+            # bits say which that is, and with both lit the ring wins because
+            # it is the half carrying a colour, unless its value is 0 and so
+            # it is showing nothing. With the lamp off neither bit is set and
+            # byte 10 says which half it would light: the lamp keeps both
+            # halves' settings while it is off, which is what gives a
+            # brightness-only turn_on something to apply itself to.
+            if ceiling_state["main_on"] or ceiling_state["secondary_on"]:
+                show_ring = ceiling_state["secondary_on"] and (
+                    ceiling_state["value"] > 0 or not ceiling_state["main_on"]
+                )
+            else:
+                show_ring = (
+                    ceiling_state["colour_type"] != protocol.CEILING_STATE_COLOUR_MAIN
+                )
+            if show_ring:
+                self._rgb = protocol.hsv_to_rgb(
+                    ceiling_state["hue"], ceiling_state["saturation"], 100
+                )
+                self._color_temp_kelvin = None
+                self._white_mode = False
+                if ceiling_state["value"]:
+                    self._brightness = round(ceiling_state["value"] * 255 / 100)
+            else:
+                self._color_temp_kelvin = round(
+                    MIN_KELVIN
+                    + (MAX_KELVIN - MIN_KELVIN)
+                    * min(100, ceiling_state["cct_percent"]) / 100
+                )
+                self._rgb = None
+                if ceiling_state["white_brightness"]:
+                    self._brightness = round(
+                        min(100, ceiling_state["white_brightness"]) * 255 / 100
+                    )
+            _LOGGER.debug(
+                "[%s] Ceiling lamp read-back: channels=0x%02X (centre panel %s, "
+                "ring %s), colour_type=0x%02X, hue=%d, sat=%d, val=%d, cct=%d%%, "
+                "white_bri=%d%%",
+                self._name, ceiling_state["channels"],
+                "on" if ceiling_state["main_on"] else "off",
+                "on" if ceiling_state["secondary_on"] else "off",
+                ceiling_state["colour_type"], ceiling_state["hue"],
+                ceiling_state["saturation"], ceiling_state["value"],
+                ceiling_state["cct_percent"], ceiling_state["white_brightness"],
+            )
 
         # Dual-colour lights (product 73) report mode 0x70 with the running
         # effect, its speed and its brightness (layout in
@@ -2875,9 +2950,14 @@ class LEDNetWFDevice:
         packet = protocol.build_ceiling_lamp_power_command(main, secondary)
         if not await self._send_command(packet):
             return False
+        if main != "unchanged":
+            self._ceiling_main_on = main == "on"
+        if secondary != "unchanged":
+            self._ceiling_secondary_on = secondary == "on"
         # The lamp is on while either channel is on. Nothing here can tell
         # whether the channel left unchanged was already off, so only an "on"
-        # is certain, and turning both off is certain the other way.
+        # is certain, and turning both off is certain the other way. The lamp's
+        # next state frame settles it either way.
         if "on" in (main, secondary):
             self._is_on = True
         elif main == "off" and secondary == "off":

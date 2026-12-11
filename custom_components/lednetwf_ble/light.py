@@ -474,6 +474,13 @@ class LEDNetWFLight(LightEntity):
         if getattr(self._device, "_ic_type_id", None) is not None:
             attrs["ic_type_id"] = self._device._ic_type_id
 
+        # Ceiling lamps: which half is lit, so an automation can read it
+        # back. Both stay absent until a state frame has been read.
+        if self._device.ceiling_main_on is not None:
+            attrs["main_light_on"] = self._device.ceiling_main_on
+        if self._device.ceiling_secondary_on is not None:
+            attrs["secondary_light_on"] = self._device.ceiling_secondary_on
+
         # Capabilities (useful for debugging)
         attrs["has_rgb"] = self._device.has_rgb
         attrs["has_color_temp"] = self._device.has_color_temp

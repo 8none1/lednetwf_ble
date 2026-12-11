@@ -4,6 +4,37 @@ This document tracks significant findings and corrections made during the revers
 
 ## Documentation Errors Found and Fixed
 
+### Ceiling lamp state frame: both halves, colour and colour temperature (issue #184)
+
+**Date**: 11 December 2026 (branch `feat/ceiling-lamp-state-readback`)
+
+A log from the owner's two lamps on 4.0.0-beta6 **[device]** settles the `wifibleSymphonyCeilingLamp` frame, which no
+parser read. The frames are JSON-wrapped (`{"code":0,"payload":"EA81..."}`), 23 bytes of payload:
+
+| byte | meaning |
+|---|---|
+| 6 | power, `0x23` on / `0x24` off |
+| 10 | colour type: `0x0F` centre panel, `0xF0` ring, `0x5A` both |
+| 11-12 | the ring's packed hue + saturation, `(hue << 7) | sat`, as the `3B A1` command |
+| 13 | the ring's colour value 0-100, held while the ring is off |
+| 14 | the centre panel's colour temperature 0-100, as the `3B B1` command |
+| 15 | the centre panel's brightness 0-100 |
+| 16 | channel bits: bit 0 centre panel, bit 1 ring; `0x00` when the lamp is off |
+
+Byte 16 is what `C_state_parsing.md:110` records, and the log confirms it: `E0 1A 00 02 23 23` gives `16 = 0x03`
+and `E0 1A 00 02 24 23` gives `0x02` **[device]**. That also confirms the whole `E0 1A` decode, the main /
+secondary order included. Byte 10 tracks the same thing and is the only one of the two that still says anything
+while the lamp is off, where byte 16 is `0x00`.
+
+Two things came out of reading it. The channel bits now drive `main_light_on` and `secondary_light_on` on the
+entity. And a brightness-only `turn_on` right after connecting was dropped with "no colour, colour temperature or
+effect to apply it to", because nothing had ever set a colour: the lamp was off, so the first frame carries
+`16 = 0x00`, and byte 10 plus bytes 14-15 are what give the entity a colour temperature to scale.
+
+Colour mode: HA has one, the lamp has two halves. The ring wins while it is lit, except when its value is 0 and the
+panel is lit too, which is the transitional frame the lamp sends right after a `3B B1`: without that exception the
+UI jumped off the colour temperature the user had just picked.
+
 ### Ceiling lamp two-channel power: E0 1A (issue #184)
 
 **Date**: 11 December 2026 (branch `feat/ceiling-lamp-channel-power`)
