@@ -206,11 +206,27 @@ The picture has one entry per LED in the light's **LED count** setting (see [LED
 
 ### The paint card
 
-The integration loads the card once a light that can paint is set up. Reload the dashboard page in the browser after installing or upgrading. Then add a card of type `custom:lednetwf-paint-card`. The card picker lists it as **LEDnetWF paint**.
+<img src="docs/images/paint-demo.gif" width="340" alt="Painting a strip with the LEDnetWF paint card">
+
+**Adding the card**
+
+1. Open a dashboard, click the pencil (top right) to edit it, then click **Add card**.
+2. Pick the **By card** tab and search for **LEDnetWF paint**.
+3. Click the card and set `entity` to a light that can paint.
+4. Click **Save**.
+
+<img src="docs/images/paint-add-card.png" width="600" alt="The LEDnetWF paint card in the Add card dialog">
+
+Nothing else to install: the integration serves the card itself, once a light that can paint is set up. If the card is not in the list, refresh the browser page (Ctrl+F5, or Cmd+Shift+R on a Mac). On a YAML dashboard, add it by hand:
 
 ```yaml
 type: custom:lednetwf-paint-card
-entity: light.iotbtb6d
+entity: light.my_light
+title: Monitor strip   # optional, the light's name if left out
+columns: 10            # optional, LEDs per row
+serpentine: true       # optional, every other row right to left, as the vendor app draws
+show_numbers: false    # optional, LED numbers on the grid
+language: en           # optional, en, de, es, fr, pl or pt
 ```
 
 | Option | Required | Values |
@@ -222,28 +238,46 @@ entity: light.iotbtb6d
 | `show_numbers` | no | `true` writes the LED number on each LED. |
 | `language` | no | `en`, `de`, `es`, `fr`, `pl` or `pt`. The default is the language Home Assistant shows on that device, or English if the card does not have it. |
 
-The grid shows the LEDs in order, numbered from 1. Tap or drag to paint with the brush colour. Tapping an LED that already has the brush colour turns it off. The eraser turns LEDs off, and so does the right mouse button. The picker takes the colour of an LED. **Fill** paints every LED, **Clear** turns every LED off, and **Send all** sends the whole picture again. The row under the colour sliders lists the colours in the picture.
+**Painting**
 
-Changes go to the light as you paint. Segment lamps take one command per colour, so a picture with many colours takes longer to send. The other lights take the whole picture in one command.
+<img src="docs/images/paint-card.png" width="331" alt="The paint card with a striped picture">
 
-Under the grid, **Colour**, **Motion**, **Effects** and **Pattern** switch the panel below.
+Pick a colour on the **Colour** tab, from the presets, from the colours already in the picture, or with the hue, saturation and brightness sliders. Then click or drag across the LEDs. Every stroke goes to the light as you make it. The grid numbers the LEDs from 1, in wiring order. The buttons along the top, from the left:
 
-- **Motion** picks how the light animates the picture, with the motions the light's own app offers (see the table above). The arrow button reverses the motions that have a direction: flowing water and accumulation on segment lamps, stream on FillLight lights. **Density** shows for the star motions, **Speed** for every motion. The arrows next to **Shift picture** move the whole picture one LED along.
-- **Effects** is the alternative to the picture: it lists the light's own effects, the same list as the light's dialog in Home Assistant, and plays the one you pick. **Speed** there is the light's effect speed entity. While an effect plays, the card's status line names it. Painting, or **Show the picture**, sends the whole picture again and stops the effect.
-- **Pattern** shows the picture as a [pattern](#patterns). **Copy pattern** puts the pattern on the clipboard. Paste a pattern into the box below and press **Apply** to paint it: the pattern replaces the whole picture. The panel also shows a ready `set_paint_pattern` action for the light, with **Copy automation** to copy the action. Browsers only allow the clipboard on HTTPS pages. On a plain HTTP page the card tries the older copy command, and if that fails too, it selects the text so you can copy it yourself.
+| Button | What it does |
+|---|---|
+| Brush | Paints with the brush colour. Clicking an LED that already has the brush colour turns it off. |
+| Eraser | Turns LEDs off. The right mouse button erases with any tool. |
+| Picker | Click an LED to take its colour for the brush. |
+| Fill | Paints every LED with the brush colour. |
+| Clear | Turns every LED off (it asks first). |
+| Send all | Sends the whole picture again, for when the light and Home Assistant disagree, for example after the light lost power. |
 
-For on/off, brightness and colour, put a tile card for the same light above the paint card, for example in a vertical stack. Tapping the tile card opens the light's normal dialog.
+The header counts the LEDs that are lit, and the row under the sliders lists the colours already in the picture, so a repainted stripe matches the one beside it.
 
-```yaml
-type: vertical-stack
-cards:
-  - type: tile
-    entity: light.iotbtb6d
-    features:
-      - type: light-brightness
-  - type: custom:lednetwf-paint-card
-    entity: light.iotbtb6d
-```
+Click the light's name in the header, the one with the small arrow, to open Home Assistant's own dialog for the light: on, off, brightness, colour, effects and history, with a link on to the device page. The card only paints. Everything else stays where Home Assistant already puts it.
+
+**While an effect plays**
+
+<img src="docs/images/paint-effect-bar.png" width="331" alt="The card while the light plays an effect, with the Show the picture button">
+
+An effect replaces the picture on the light, and the light cannot report which LEDs are lit, so the grid would otherwise show a picture the light is not showing. While an effect plays, the header names it and a line under the grid says so. Painting, or **Show the picture**, sends the whole picture again and ends the effect.
+
+**Motion tab**
+
+<img src="docs/images/paint-motion-tab.png" width="331" alt="The Motion tab with the motion list, speed slider and shift buttons">
+
+**Motion** animates the picture with the motions the light's own app offers (see the table above). The arrow button reverses the motions that have a direction: flowing water and accumulation on segment lamps, stream on FillLight lights. **Density** shows for the star motions, **Speed** for every motion. The arrows next to **Shift picture** move the whole picture one LED along.
+
+**Pattern tab**
+
+<img src="docs/images/paint-pattern-tab.png" width="331" alt="The Pattern tab with the picture as text and a ready-made automation">
+
+The picture as one line of text, which you can copy, keep, paste back later or share. See [patterns](#patterns) for the format. Paste a pattern into the box and press **Apply** to paint it: a pattern always replaces the whole picture. **Copy automation** gives a ready-made `set_paint_pattern` action for this picture, to drop into an automation or a script.
+
+Browsers only allow the clipboard on HTTPS pages. On a plain HTTP page the card tries the older copy command, and if that fails too, it selects the text so you can copy it yourself.
+
+**Sending speed.** Changes go to the light as you paint. Segment lamps take one command per colour, so a picture with many colours takes longer to send. The other lights take the whole picture in one command.
 
 ### Patterns
 
