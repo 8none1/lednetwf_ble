@@ -244,6 +244,18 @@ function css(colour) {
 
 const sameColour = (a, b) => !!a && !!b && a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
 
+// Only touch screens ever had the scrolling problem: a mouse is unaffected by
+// touch-action. So the card starts locked on a touch device, where the page
+// then scrolls without anyone having to find the button first, and unlocked
+// with a mouse, where painting has always worked straight away.
+function touchFirst() {
+  try {
+    return !!(window.matchMedia && window.matchMedia("(hover: none) and (pointer: coarse)").matches);
+  } catch (err) {
+    return false;   // no matchMedia: assume a mouse, which is the old behaviour
+  }
+}
+
 class LednetwfPaintCard extends HTMLElement {
   constructor() {
     super();
@@ -252,7 +264,7 @@ class LednetwfPaintCard extends HTMLElement {
     this._inflight = new Map(); // changes being sent
     this._ledCount = 0;
     this._supported = true;
-    this._locked = false;   // locked: swipes scroll the page, nothing is painted
+    this._locked = touchFirst();   // locked: swipes scroll the page, nothing is painted
     this._groupsOn = true;  // group headings, when the config has any groups
     this._brush = [0, 100, 100];
     this._motion = { ...DEFAULT_MOTION };
@@ -688,7 +700,7 @@ class LednetwfPaintCard extends HTMLElement {
     }
     let erase = this._tool === "eraser" || event.button === 2;
     if (!erase && sameColour(this._colourOf(led), this._brush)) erase = true;
-    this._drag = { erase, led, x: event.clientX, y: event.clientY };
+    this._drag = { erase, led, x: event.clientX, y: event.clientY, painted: new Set([led]) };
     try {
       this._canvas.setPointerCapture(event.pointerId);
     } catch (err) {
@@ -708,6 +720,7 @@ class LednetwfPaintCard extends HTMLElement {
       const led = this._ledAt(point);
       if (led !== null && led !== this._drag.led) {
         this._drag.led = led;
+        this._drag.painted.add(led);
         this._set(led, this._drag.erase ? null : [...this._brush]);
       }
     }
@@ -717,6 +730,26 @@ class LednetwfPaintCard extends HTMLElement {
 
   _onPointerUp() {
     this._drag = null;
+  }
+
+  // The browser can begin a pointer stroke and then decide the gesture was a
+  // scroll, which cancels it. Whatever that stroke queued has not gone to the
+  // light yet (_set only schedules, see SEND_DELAY_MS), so drop it instead of
+  // letting a swipe leave an LED behind it.
+  _onPointerCancel() {
+    const drag = this._drag;
+    this._drag = null;
+    if (!drag || !drag.painted) return;
+    let undone = false;
+    for (const led of drag.painted) {
+      if (this._pending.delete(led)) undone = true;
+    }
+    if (!undone) return;
+    if (!this._pending.size && this._timer) {
+      clearTimeout(this._timer);
+      this._timer = null;
+    }
+    this._draw();
   }
 
   _setTool(tool) {
@@ -909,7 +942,7 @@ class LednetwfPaintCard extends HTMLElement {
     this._canvas.addEventListener("pointerdown", (e) => this._onPointerDown(e));
     this._canvas.addEventListener("pointermove", (e) => this._onPointerMove(e));
     this._canvas.addEventListener("pointerup", () => this._onPointerUp());
-    this._canvas.addEventListener("pointercancel", () => this._onPointerUp());
+    this._canvas.addEventListener("pointercancel", () => this._onPointerCancel());
     this._canvas.addEventListener("contextmenu", (e) => e.preventDefault());
     for (const button of this._root.querySelectorAll("[data-tool]")) {
       button.addEventListener("click", () => this._setTool(button.dataset.tool));
