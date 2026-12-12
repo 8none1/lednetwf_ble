@@ -128,3 +128,85 @@ hassfest and HACS validation. Nothing loads an entry or checks the registries.
 `state_parsing-no-checksum`, `state_parsing-dimmer-mode-test`, `state_parsing-unknown-product-default`, M24 `adverts_routing-02`,
 `adverts_routing-05`, `adverts_routing-06`, `adverts_routing-09`, `adverts_routing-10`.
 See the report for the one-line fix proposed for each.
+
+## Open after 4.0.0-beta8 (12 December 2026, issues #184, #190, #191)
+
+Three issues were fixed and shipped in 4.0.0-beta8. What follows is what is **not** settled, so a later session does
+not have to rediscover it.
+
+### 1. Ceiling lamp (product 61): one light entity or two? **Decided: keep one.**
+
+The lamp has a white centre panel and an RGB ring. The question raised was whether to expose them as two light
+entities instead of one.
+
+Facts, all from the issue #184 owner's log and confirmed by them on hardware **[device]**:
+
+- The two halves **can be lit at once**. `E0 1A 00 02 23 23` gives a white panel and a coloured ring together, and the
+  frame then reads byte 10 `0x5A` ("colorWithcct") with byte 16 `0x03`. This lamp is **not** a normal
+  white-or-colour light, whatever the colour commands suggest.
+- The two **colour commands are** mutually exclusive: `3B A1` lights the ring and drops the panel, `3B B1` lights the
+  panel and drops the ring. So nothing a user does through ordinary light controls reaches the both-on state.
+  `E0 1A`, i.e. `lednetwf_ble.set_channel_power`, is the only route to it.
+- `E0 1A` relights a half at its stored colour, because the lamp keeps both halves' settings while they are off.
+
+What two entities would fix: the two "which half owns the colour mode" rules in `_parse_device_state2_response`,
+both of which only run when both halves are lit.
+
+What two entities would **not** fix: the transitional frame. A `3B B1` is followed by about 2.6 s of frames claiming
+both halves are on, so a separate ring entity would still briefly report itself lit when it is not.
+
+Why one entity won, 12 December 2026:
+
+- The both-on state is only reachable by deliberately calling an action. Nobody lands in it by accident, and the
+  user who wants it has `set_channel_power` plus the `main_light_on` and `secondary_light_on` attributes.
+- Splitting changes entity IDs and breaks the owner's dashboards, automations and scenes.
+- Every colour change while both are lit would become two writes: the colour, then `E0 1A 00 02 23 00` to put the
+  other half back.
+- It is a structural change to a lamp nobody on the project owns, on the evidence of one reporter.
+
+**What would reopen it:** the owner saying they keep both halves lit as their normal setting rather than as a test.
+Then the awkward state is their everyday state and the balance changes. Worth asking whatever is decided.
+
+If it is ever reopened, `LEDNetWFBackgroundLight` in `light.py` is the working precedent for a second light entity
+on one device, and the open protocol question is what the whole-lamp power byte does when both channels go off: the
+log never shows `pwr=23` with `ch=00`, so whether both-off reports the lamp as off is unknown.
+
+### 2. Issue #191: the point count is **not confirmed on the reporter's hardware**
+
+4.0.0-beta8 makes `set_zones` fill `e0_zone_count`, the LED count the controller reports in `EA 81` bytes 25-26.
+The vendor app's own behaviour is confirmed in the asm (see DISCOVERIES.md), but the reporter's own numbers do not
+obviously fit: a 150-bulb C9 string and a 500-LED string **both** got 50 entries from the Aurelux app. If 50 were a
+per-LED count that would be a coincidence; more likely both controllers divide the string into 50 addressable zones.
+
+They have been asked to look for `E0 point count 50` in their debug log.
+
+- Both lights report 50: beta8 is right, close the issue.
+- They report 150 and 500: the app's entry count comes from something other than this field, and the change needs
+  rework. The static path, the 255 cap and the segmented send are each separable.
+
+Write-with-response, the reporter's third change, was deliberately left out: `buildBleCommand` hard-codes
+`waitGattResponse = false` (libapp `0x250fb64`). `_send_command_segmented` already takes `with_response`, so it is a
+one-line A/B if the entry count turns out not to be the whole story.
+
+### 3. Paint card screenshots are stale
+
+`docs/images/paint-card.png`, `paint-effect-bar.png`, `paint-motion-tab.png`, `paint-pattern-tab.png` and
+`paint-demo.gif` all show the six-button toolbar. 4.0.0-beta8 adds a seventh button, **Lock**, which is always
+shown, and an eighth, **Groups**, when the card config has any. The screenshots need retaking against a real light;
+they cannot be generated from this repo.
+
+### 4. Paint card groups are configuration only, with no UI
+
+Groups are set in the card's YAML, as issue #190 asked for. There is no way to select LEDs on the grid and name
+them: the card editor's `groups` field is an `object` selector, which Home Assistant renders as a YAML box. The
+**Groups** button only appears once the config has groups, so a card without them looks unchanged. **Lock** is
+shown on every paint card, which makes it the quick test for whether a browser is still serving the cached old
+JS. If a group-building UI is ever wanted, it is a separate piece of work and nobody has asked for it.
+
+### 5. Issue #190: saved patterns were declined, with reasons
+
+Groups and the scroll lock shipped. "Save patterns as custom effects" was answered on the issue rather than built:
+the card's **Copy automation** button already exports a whole picture, and a named script is where it goes. The
+reasons given were that a picture only makes sense at the LED count it was painted at while an effect name is just a
+string, that an automation naming a saved pattern would break silently where a missing script is reported, and that
+`.storage` is not editable, comparable or shareable. Do not reopen this without a new argument.
