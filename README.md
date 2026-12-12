@@ -134,7 +134,9 @@ The action has no control on the light card. Call it from **Developer Tools > Ac
 | `speed` | no | 1-100, default 75. Animations only. |
 | `brightness` | no | 0-255, default 255. Scales the colours and the white. |
 
-`static` paints every LED the light reports and repeats a shorter list along the string, so two colours give an alternating pattern. A light that has not reported its LED count yet gets 16. The animations take one colour per entry, up to 255, and the light spreads them along the string.
+Every effect, held still or animated, paints all the zones the light reports. A list shorter than that repeats along the string, so two colours give an alternating pattern, and a longer one is cut to the number of zones. A light that has not reported its zone count yet gets 16.
+
+The zone count comes from the light itself and is not the number of bulbs: a 150-bulb string that reports 50 zones lights three bulbs per zone. The light entity shows the count as its LED count.
 
 Red and green alternating, held still:
 

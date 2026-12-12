@@ -182,7 +182,15 @@ def test_static_zone_colours_use_fixed():
     assert _zoned(d)[0] == FIXED_RED_GREEN
     assert d._send_command_segmented.call_args_list[0].kwargs["cmd_family"] == 0x0A
     assert asyncio.run(d.set_zones([(255, 0, 0)], effect="breath", speed=11))
-    assert _zoned(d)[1].startswith("ec1301190000000000000000" + "0b01")
+    # An animation fills every zone too: the app has one EC 13 builder for all
+    # eight effects and never sends a short list (issue #191). This controller
+    # reports 16 points, so one red becomes 16 red entries, speed 0x0b.
+    frame = _zoned(d)[1]
+    assert frame.startswith("ec1301190000000000000000" + "0b10")
+    assert len(bytes.fromhex(frame)) == 14 + 16 * 7
+    entries = [bytes.fromhex(frame)[14 + i * 7:14 + (i + 1) * 7] for i in range(16)]
+    assert [e[0] for e in entries] == list(range(1, 17))
+    assert len({e[1:] for e in entries}) == 1
 
 
 def test_white_mode_on_134_is_fixed_white():
