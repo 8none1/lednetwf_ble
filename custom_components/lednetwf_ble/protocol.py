@@ -4858,6 +4858,12 @@ CEILING_STATE_SECONDARY_BIT = 0x02  # RGB ring
 CEILING_STATE_COLOUR_MAIN = 0x0F
 CEILING_STATE_COLOUR_SECONDARY = 0xF0
 CEILING_STATE_COLOUR_BOTH = 0x5A
+# Byte 8, modeValue in the vendor app's shared V2 prefix, which the app stores
+# raw without decoding it. On a ceiling lamp it tracks what the ring is doing:
+# 0x61 after a 0x3B 0xA1 static colour, 0x71 after an 0xE1 0x01 scene, and
+# unchanged by the panel's own 0x3B 0xB1 and by E0 1A (issue #184).
+CEILING_RING_MODE_COLOUR = 0x61
+CEILING_RING_MODE_SCENE = 0x71
 
 
 def parse_ceiling_lamp_state2(data: bytes) -> dict | None:
@@ -4872,6 +4878,7 @@ def parse_ceiling_lamp_state2(data: bytes) -> dict | None:
         [0:2]   EA 81
         [3:5]   product ID (big-endian)
         [6]     power: 0x23 on, 0x24 off
+        [8]     the ring's mode: 0x61 static colour, 0x71 scene
         [10]    colour type: 0x0F centre panel, 0xF0 ring, 0x5A both
         [11:13] the ring's packed hue + saturation, (hue << 7) | sat, the same
                 encoding the 0x3B 0xA1 colour command uses
@@ -4887,6 +4894,12 @@ def parse_ceiling_lamp_state2(data: bytes) -> dict | None:
     set a colour or a colour temperature, but E0 1A can light both at once,
     and then this byte reads 0x03.
 
+    ring_scene matters because a scene puts no colour of its own in the frame:
+    [11:13] and [13] all read 0 while one runs, so a lamp with both halves lit
+    looks like a panel-only lamp and reported the panel's brightness over the
+    scene's (issue #184). The byte is read as a mode rather than decoded by the
+    app, so the two values here are what the log showed, not an app enum.
+
     Returns None if the frame is too short to carry these fields.
     """
     if len(data) < 17 or data[0] != 0xEA or data[1] != 0x81:
@@ -4899,6 +4912,8 @@ def parse_ceiling_lamp_state2(data: bytes) -> dict | None:
         "main_on": bool(channels & CEILING_STATE_MAIN_BIT),
         "secondary_on": bool(channels & CEILING_STATE_SECONDARY_BIT),
         "channels": channels,
+        "ring_mode": data[8] & 0xFF,
+        "ring_scene": (data[8] & 0xFF) == CEILING_RING_MODE_SCENE,
         "colour_type": data[10] & 0xFF,
         "hue": packed >> 7,
         "saturation": data[12] & 0x7F,
