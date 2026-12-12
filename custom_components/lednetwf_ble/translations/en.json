@@ -58,7 +58,7 @@
       "fields": {
         "colors": {
           "name": "Colours",
-          "description": "One [R, G, B] or [R, G, B, W] per zone, each 0-255. W is the warm-white LED. Static uses up to 16 colours and repeats a shorter list along the string; the animations take up to 30."
+          "description": "One [R, G, B] or [R, G, B, W] per zone, each 0-255. W is the warm-white LED. Static fills every LED the light reports and repeats a shorter list along the string, so two colours give an alternating pattern. The animations take one colour per entry, up to 255."
         },
         "effect": {
           "name": "Effect",

@@ -542,7 +542,7 @@ def build_iotbt_e0_smear_command(
               n * [zone hs_hi hs_lo V cct cctV 00]
 
     From an Ollny app capture against an IOTBT226 (product 134, firmware 0x31,
-    16 repeating zones), and confirmed by direct writes:
+    which reports 16 LEDs), and confirmed by direct writes:
     - animation (byte 3): 0x13-0x19, see const.IOTBT_E0_ZONE_EFFECTS (the
       vendor app's CmdSmearSingleEffectType enum, which also has fixed 0x1A).
     - speed (byte 12): 1-100, the page's slider (default 75 = 0x4B). Writes at
@@ -551,13 +551,41 @@ def build_iotbt_e0_smear_command(
       cct/cctV the white channel. cctV 100 with cct 0 and V 0 lit the zones pure
       warm white; cct 100 with cctV 0 left them off. Byte 6 of each entry is 0
       in every capture.
-    - n: the app always sends 16 entries (unused zones all zero). Fewer entries
-      were accepted; the controller spreads the listed colours along the string.
+    - n: one entry per LED the controller reports, not a constant. The app
+      builds its colour list with exactly pointCount entries, the palette
+      repeated across all of them (_generateList, edit_smear_page/effect.dart
+      :3631), and writes len(list) into this byte (buildSmearBgDataHEXCommand,
+      voice_control/builder.dart:1069). pointCount comes from the device's own
+      EA 81 reply, bytes 25-26, which parse_iotbt_e0_tail already reads. The
+      16 in the Ollny capture was that controller's point count. Fewer entries
+      are accepted; the controller spreads the listed colours along the string,
+      and leaves the LEDs past the last entry showing whatever they held, which
+      is what lit a 50-point string white on 16 entries (issue #191).
     - byte 2 is 01 in every capture.
 
     colors: (r, g, b) or (r, g, b, w), each 0-255. brightness 0-100 scales both
     the colour value and the white level. cmd_family 0x0A, as every write in
     the capture.
+    """
+    return wrap_command(
+        build_iotbt_e0_smear_payload(colors, animation, speed, brightness),
+        cmd_family=0x0A,
+    )
+
+
+def build_iotbt_e0_smear_payload(
+    colors: list[tuple[int, ...]],
+    animation: int = 0x13,
+    speed: int = 75,
+    brightness: int = 100,
+) -> bytearray:
+    """build_iotbt_e0_smear_command's packet without the transport header.
+
+    For device._send_command_segmented, which splits a frame that does not fit
+    one write and writes it exactly as the app's createGattSendPackages would.
+    One entry per LED is 7 bytes, so a 50-LED string is 364 bytes: past what a
+    single v0 packet can carry, and past what its one-byte payload-length field
+    can even describe (issue #191).
     """
     raw_cmd = bytearray([0xEC, 0x13, 0x01, animation & 0xFF]) + bytearray(8)
     raw_cmd += bytearray([max(1, min(100, speed)), len(colors) & 0xFF])
@@ -570,7 +598,7 @@ def build_iotbt_e0_smear_command(
         val = round(bright * v / 100)
         white = round(bright * max(0, min(255, w)) / 255)
         raw_cmd += bytearray([zone & 0xFF, hs_hi, hs_lo, val, 0x00, white, 0x00])
-    return wrap_command(raw_cmd, cmd_family=0x0A)
+    return raw_cmd
 
 
 def build_iotbt_e0_fixed_command(
@@ -585,11 +613,24 @@ def build_iotbt_e0_fixed_command(
     and through E0 01 power off/on, with pure warm white from cctV (issue #155).
 
     A shorter colour list is repeated to fill the zones, like the pattern
-    repeating along the string. Speed is the app's default 75 (0x4B), which the
+    repeating along the string, which is what the app's _generateList does at
+    its default repeat of 1. Speed is the app's default 75 (0x4B), which the
     state reply echoes; it has no visible effect on a fixed pattern.
+
+    zones should be the LED count the controller reports, not a constant: the
+    LEDs past the last entry keep whatever they were showing (issue #191).
     """
+    return wrap_command(
+        build_iotbt_e0_fixed_payload(colors, brightness, zones), cmd_family=0x0A
+    )
+
+
+def build_iotbt_e0_fixed_payload(
+    colors: list[tuple[int, ...]], brightness: int = 100, zones: int = 16
+) -> bytearray:
+    """build_iotbt_e0_fixed_command's packet without the transport header."""
     filled = [colors[idx % len(colors)] for idx in range(zones)]
-    return build_iotbt_e0_smear_command(filled, 0x1A, 75, brightness)
+    return build_iotbt_e0_smear_payload(filled, 0x1A, 75, brightness)
 
 
 def build_iotbt_e0_paint_command(
@@ -603,7 +644,7 @@ def build_iotbt_e0_paint_command(
         E1 23 01 1A 00 00 64 00 <n> n * [00 hs_hi hs_lo V cct cctV 00]
 
     The Ollny app sends this while its multi-frame "smear" page is being edited:
-    every colour tap resends all 16 entries, and the zones hold still. Captured
+    every colour tap resends all 16 entries (that controller's LED count), and the zones hold still. Captured
     against an IOTBT226 (product 134, fw 0x31) and replayed byte-identically;
     the zones stayed as set for minutes and through E0 01 power off/on. Byte 2
     00 also worked (the app sends 01). Entries with cctV 100 and the colour at 0

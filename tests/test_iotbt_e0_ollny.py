@@ -164,18 +164,25 @@ def _sent(d) -> list[str]:
     return [body(call.args[0]) for call in d._send_command.call_args_list]
 
 
+def _zoned(d) -> list[str]:
+    # set_zones sends the payload without a transport header, so that a frame
+    # too long for one write is split the way the app splits it (issue #191).
+    return [bytes(call.args[0]).hex() for call in d._send_command_segmented.call_args_list]
+
+
 def test_static_zone_colours_use_fixed():
     import asyncio
     from unittest.mock import AsyncMock
 
     d = make_device()
-    d._send_command = AsyncMock(return_value=True)
+    d._send_command_segmented = AsyncMock(return_value=True)
     assert asyncio.run(d.set_zones([(255, 0, 0), (0, 255, 0)]))
     # Two colours repeat along 16 zones: packet A of issue #155 (red/green
     # alternating, fixed), which held still on the string.
-    assert _sent(d)[0] == FIXED_RED_GREEN
+    assert _zoned(d)[0] == FIXED_RED_GREEN
+    assert d._send_command_segmented.call_args_list[0].kwargs["cmd_family"] == 0x0A
     assert asyncio.run(d.set_zones([(255, 0, 0)], effect="breath", speed=11))
-    assert _sent(d)[1].startswith("ec1301190000000000000000" + "0b01")
+    assert _zoned(d)[1].startswith("ec1301190000000000000000" + "0b01")
 
 
 def test_white_mode_on_134_is_fixed_white():

@@ -134,7 +134,7 @@ The action has no control on the light card. Call it from **Developer Tools > Ac
 | `speed` | no | 1-100, default 75. Animations only. |
 | `brightness` | no | 0-255, default 255. Scales the colours and the white. |
 
-`static` paints 16 zones and repeats a shorter list along the string, so two colours give an alternating pattern. The animations take up to 30 colours. The light spreads them along the string.
+`static` paints every LED the light reports and repeats a shorter list along the string, so two colours give an alternating pattern. A light that has not reported its LED count yet gets 16. The animations take one colour per entry, up to 255, and the light spreads them along the string.
 
 Red and green alternating, held still:
 

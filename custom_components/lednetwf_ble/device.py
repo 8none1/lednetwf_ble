@@ -908,6 +908,26 @@ class LEDNetWFDevice:
         return bool(self._capabilities.get("has_bg_color"))
 
     @property
+    def e0_zone_count(self) -> int:
+        """LEDs to fill in an EC 13 static zone frame on an E0 01 string light.
+
+        The vendor app sends one entry per LED the controller reports, with the
+        palette repeated across all of them, and the LEDs past the last entry
+        keep whatever they were showing: a 50-LED string sent 16 entries lit
+        the other 34 white (issue #191). The count comes from the controller's
+        own EA 81 reply, bytes 25-26, which _parse_device_state2_response
+        stores in _led_count. IOTBT_E0_PAINT_ZONES is the fallback for a light
+        that has not answered one yet.
+        """
+        from .const import IOTBT_E0_PAINT_ZONES, IOTBT_E0_SMEAR_MAX_ZONES
+
+        count = self._led_count
+        if isinstance(count, int) and count >= 1:
+            # The entry count is one byte on the wire.
+            return min(count, IOTBT_E0_SMEAR_MAX_ZONES)
+        return IOTBT_E0_PAINT_ZONES
+
+    @property
     def has_ceiling_channels(self) -> bool:
         """Return True if the lamp has two separately switchable channels.
 
@@ -3005,12 +3025,17 @@ class LEDNetWFDevice:
         brightness_pct = round(max(0, min(255, brightness)) * 100 / 255)
         mode = IOTBT_E0_ZONE_EFFECTS[effect]
         if mode is None:
-            packet = protocol.build_iotbt_e0_fixed_command(colors, brightness_pct)
+            payload = protocol.build_iotbt_e0_fixed_payload(
+                colors, brightness_pct, self.e0_zone_count
+            )
         else:
-            packet = protocol.build_iotbt_e0_smear_command(
+            payload = protocol.build_iotbt_e0_smear_payload(
                 colors, mode, speed, brightness_pct
             )
-        if await self._send_command(packet):
+        # One packet when it fits (byte for byte what wrap_command would send),
+        # split the app's way otherwise: a string with many LEDs needs more than
+        # one write (issue #191).
+        if await self._send_command_segmented(payload, cmd_family=0x0A):
             self._is_on = True
             self._effect = None
             self._notify_callbacks()
@@ -3370,7 +3395,9 @@ class LEDNetWFDevice:
         if self.has_e0_white and self._advertised_product_id in IOTBT_E0_PAINT_WHITE_PRODUCT_IDS:
             # Every zone on the warm-white channel via the static zone command
             # (EC 13 fixed): pure warm white, where the colour command mixes in blue.
-            packet = protocol.build_iotbt_e0_fixed_command([(0, 0, 0, 255)], brightness_pct)
+            packet = protocol.build_iotbt_e0_fixed_command(
+                [(0, 0, 0, 255)], brightness_pct, self.e0_zone_count
+            )
         elif self.has_e0_white:
             # E0 01 string lights with a warm-white channel: the colour command
             # with V 0 and the level in cctV.
