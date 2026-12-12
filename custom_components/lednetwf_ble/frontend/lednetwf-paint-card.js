@@ -9,6 +9,19 @@
  *   serpentine: true          # optional, every other row right to left, as the app draws
  *   show_numbers: false       # optional, LED numbers on the grid
  *   language: pl              # optional, en, de, es, fr, pl or pt; default: the Home Assistant language
+ *   groups:                   # optional, name the stretches the LEDs run along
+ *     - name: Front eave
+ *       from: 36
+ *       to: 45
+ *
+ * A group's LEDs start a new row under its name, so the grid follows the
+ * building rather than one long run of numbers. The Groups button turns the
+ * headings off again. LEDs outside every group keep their place, in a block of
+ * their own. Overlapping ranges are trimmed to the group that starts first.
+ *
+ * The canvas has to claim every touch to paint, which stops the page scrolling
+ * past the card on a phone. The Lock button hands vertical swipes back to the
+ * page and paints nothing until it is pressed again.
  *
  * The integration serves and loads this file. It keeps the picture (the lamp
  * cannot report it) and sends it to the light: see paint_api.py.
@@ -59,6 +72,8 @@ const STRINGS = {
     pattern: "Pattern", pattern_current: "This picture as a pattern", copy_pattern: "Copy pattern", copied: "Copied",
     copy_failed: "Could not copy: select the text and copy it by hand.", pattern_paste: "Paste a pattern", apply_pattern: "Apply",
     pattern_help: "One colour per LED from LED 1, such as #FF0000*15, #0000FF*45. off or - turns an LED off. Apply replaces the whole picture.", automation: "For an automation", copy_automation: "Copy automation",
+    lock: "Lock", locked: "Locked", groups: "Groups",
+    lock_help: "Locked: swipe to scroll the page. Nothing is painted.",
     motions: {
       still: "No motion", flowing_water: "Flowing water", twinkling_stars_strobe: "Twinkling stars: strobe",
       twinkling_stars_flicker: "Twinkling stars: flicker", twinkling_stars_breathe: "Twinkling stars: breathe",
@@ -86,6 +101,8 @@ const STRINGS = {
     pattern: "Wzór", pattern_current: "Ten rysunek jako wzór", copy_pattern: "Kopiuj wzór", copied: "Skopiowano",
     copy_failed: "Nie udało się skopiować: zaznacz tekst i skopiuj go ręcznie.", pattern_paste: "Wklej wzór", apply_pattern: "Zastosuj",
     pattern_help: "Jeden kolor na diodę od diody 1, np. #FF0000*15, #0000FF*45. off lub - gasi diodę. Zastosuj zastępuje cały rysunek.", automation: "Do automatyzacji", copy_automation: "Kopiuj automatyzację",
+    lock: "Blokada", locked: "Zablokowane", groups: "Grupy",
+    lock_help: "Zablokowane: przesuń, aby przewinąć stronę. Nic nie jest malowane.",
     motions: {
       still: "Bez ruchu", flowing_water: "Płynąca woda", twinkling_stars_strobe: "Migoczące gwiazdy: stroboskop",
       twinkling_stars_flicker: "Migoczące gwiazdy: migotanie", twinkling_stars_breathe: "Migoczące gwiazdy: oddychanie",
@@ -113,6 +130,8 @@ const STRINGS = {
     pattern: "Muster", pattern_current: "Dieses Bild als Muster", copy_pattern: "Muster kopieren", copied: "Kopiert",
     copy_failed: "Kopieren fehlgeschlagen: Den Text markieren und von Hand kopieren.", pattern_paste: "Muster einfügen", apply_pattern: "Anwenden",
     pattern_help: "Eine Farbe pro LED ab LED 1, etwa #FF0000*15, #0000FF*45. off oder - schaltet eine LED aus. Anwenden ersetzt das ganze Bild.", automation: "Für eine Automatisierung", copy_automation: "Automatisierung kopieren",
+    lock: "Sperren", locked: "Gesperrt", groups: "Gruppen",
+    lock_help: "Gesperrt: Wischen scrollt die Seite. Es wird nichts gemalt.",
     motions: {
       still: "Keine Bewegung", flowing_water: "Fließendes Wasser", twinkling_stars_strobe: "Funkelnde Sterne: Stroboskop",
       twinkling_stars_flicker: "Funkelnde Sterne: Flackern", twinkling_stars_breathe: "Funkelnde Sterne: Atmen",
@@ -140,6 +159,8 @@ const STRINGS = {
     pattern: "Patrón", pattern_current: "Este dibujo como patrón", copy_pattern: "Copiar patrón", copied: "Copiado",
     copy_failed: "No se pudo copiar: selecciona el texto y cópialo a mano.", pattern_paste: "Pega un patrón", apply_pattern: "Aplicar",
     pattern_help: "Un color por LED desde el LED 1, por ejemplo #FF0000*15, #0000FF*45. off o - apaga un LED. Aplicar reemplaza todo el dibujo.", automation: "Para una automatización", copy_automation: "Copiar automatización",
+    lock: "Bloquear", locked: "Bloqueado", groups: "Grupos",
+    lock_help: "Bloqueado: desliza para desplazar la página. No se pinta nada.",
     motions: {
       still: "Sin movimiento", flowing_water: "Agua que fluye", twinkling_stars_strobe: "Estrellas centelleantes: estroboscopio",
       twinkling_stars_flicker: "Estrellas centelleantes: parpadeo", twinkling_stars_breathe: "Estrellas centelleantes: respiración",
@@ -167,6 +188,8 @@ const STRINGS = {
     pattern: "Motif", pattern_current: "Ce dessin sous forme de motif", copy_pattern: "Copier le motif", copied: "Copié",
     copy_failed: "Copie impossible : sélectionnez le texte et copiez-le à la main.", pattern_paste: "Collez un motif", apply_pattern: "Appliquer",
     pattern_help: "Une couleur par LED à partir de la LED 1, par exemple #FF0000*15, #0000FF*45. off ou - éteint une LED. Appliquer remplace tout le dessin.", automation: "Pour une automatisation", copy_automation: "Copier l'automatisation",
+    lock: "Verrouiller", locked: "Verrouillé", groups: "Groupes",
+    lock_help: "Verrouillé : faites glisser pour faire défiler la page. Rien n'est peint.",
     motions: {
       still: "Aucun mouvement", flowing_water: "Eau qui coule", twinkling_stars_strobe: "Étoiles scintillantes : stroboscope",
       twinkling_stars_flicker: "Étoiles scintillantes : vacillement", twinkling_stars_breathe: "Étoiles scintillantes : respiration",
@@ -194,6 +217,8 @@ const STRINGS = {
     pattern: "Padrão", pattern_current: "Este desenho como padrão", copy_pattern: "Copiar padrão", copied: "Copiado",
     copy_failed: "Não foi possível copiar: selecione o texto e copie-o à mão.", pattern_paste: "Cole um padrão", apply_pattern: "Aplicar",
     pattern_help: "Uma cor por LED a partir do LED 1, por exemplo #FF0000*15, #0000FF*45. off ou - desliga um LED. Aplicar substitui todo o desenho.", automation: "Para uma automação", copy_automation: "Copiar automação",
+    lock: "Bloquear", locked: "Bloqueado", groups: "Grupos",
+    lock_help: "Bloqueado: deslize para percorrer a página. Nada é pintado.",
     motions: {
       still: "Sem movimento", flowing_water: "Água corrente", twinkling_stars_strobe: "Estrelas cintilantes: estroboscópio",
       twinkling_stars_flicker: "Estrelas cintilantes: tremeluzir", twinkling_stars_breathe: "Estrelas cintilantes: respiração",
@@ -227,6 +252,8 @@ class LednetwfPaintCard extends HTMLElement {
     this._inflight = new Map(); // changes being sent
     this._ledCount = 0;
     this._supported = true;
+    this._locked = false;   // locked: swipes scroll the page, nothing is painted
+    this._groupsOn = true;  // group headings, when the config has any groups
     this._brush = [0, 100, 100];
     this._motion = { ...DEFAULT_MOTION };
     this._motions = Object.keys(STRINGS.en.motions);
@@ -251,6 +278,7 @@ class LednetwfPaintCard extends HTMLElement {
   setConfig(config) {
     if (!config || typeof config !== "object") throw new Error("Invalid configuration");
     this._config = { ...config };
+    this._layoutKey = null;   // columns, serpentine and groups all come from here
     if (this._root) this._render();
   }
 
@@ -272,7 +300,9 @@ class LednetwfPaintCard extends HTMLElement {
   }
 
   getCardSize() {
-    const rows = Math.ceil((this._ledCount || 40) / this._columns());
+    const rows = this._ledCount
+      ? this._layout().rows.length
+      : Math.ceil(40 / this._columns());
     return 4 + Math.ceil(rows / 2);
   }
 
@@ -285,10 +315,12 @@ class LednetwfPaintCard extends HTMLElement {
         { name: "serpentine", selector: { boolean: {} } },
         { name: "show_numbers", selector: { boolean: {} } },
         { name: "language", selector: { select: { options: ["en", "de", "es", "fr", "pl", "pt"] } } },
+        { name: "groups", selector: { object: {} } },
       ],
       computeLabel: (schema) => ({
         columns: "LEDs per row", serpentine: "Every other row right to left", show_numbers: "Show LED numbers",
         language: "Card language (empty: Home Assistant's)",
+        groups: "Groups: a list of name, from and to",
       })[schema.name],
     };
   }
@@ -358,6 +390,7 @@ class LednetwfPaintCard extends HTMLElement {
 
   _onPicture(msg) {
     this._supported = msg.supported !== false;
+    if (this._ledCount !== (msg.led_count || 0)) this._layoutKey = null;
     this._ledCount = msg.led_count || 0;
     this._pixels = new Map((msg.pixels || []).map(([led, h, s, v]) => [led, [h, s, v]]));
     if (Array.isArray(msg.motions)) this._motions = msg.motions;
@@ -504,27 +537,146 @@ class LednetwfPaintCard extends HTMLElement {
     const columns = this._columns();
     const cell = rect.width / columns;
     const col = Math.floor((event.clientX - rect.left) / cell);
-    const row = Math.floor((event.clientY - rect.top) / cell);
-    if (col < 0 || col >= columns || row < 0) return null;
-    const flipped = this._serpentine() && row % 2 === 1;
-    const led = row * columns + (flipped ? columns - col : col + 1);
-    return led <= this._ledCount ? led : null;
+    if (col < 0 || col >= columns) return null;
+    const { rows } = this._layout();
+    const { tops, headingHeight } = this._rowGeometry(cell);
+    const y = event.clientY - rect.top;
+    if (y < 0) return null;
+    for (let index = 0; index < rows.length; index++) {
+      const height = rows[index].type === "heading" ? headingHeight : cell;
+      if (y >= tops[index] + height) continue;
+      const row = rows[index];
+      if (row.type !== "leds") return null;   // a heading paints nothing
+      const position = row.flip ? columns - 1 - col : col;
+      const led = row.leds[position];
+      return led === undefined ? null : led;
+    }
+    return null;
   }
 
   _cellOf(led) {
-    const columns = this._columns();
-    const row = Math.floor((led - 1) / columns);
-    const index = (led - 1) % columns;
-    const col = this._serpentine() && row % 2 === 1 ? columns - 1 - index : index;
-    return [row, col];
+    const cell = this._layout().cells.get(led);
+    return cell ? [cell.row, cell.col] : null;
   }
 
   _serpentine() {
     return !this._config || this._config.serpentine !== false;
   }
 
+  _setLocked(locked) {
+    this._locked = !!locked;
+    this._drag = null;
+    this._updateModes();
+  }
+
+  // The toolbar state both toggles share.
+  _updateModes() {
+    const lock = this._root && this._root.querySelector('[data-action="lock"]');
+    if (lock) {
+      lock.classList.toggle("active", this._locked);
+      lock.querySelector("ha-icon").setAttribute(
+        "icon", this._locked ? "mdi:lock-outline" : "mdi:lock-open-variant-outline",
+      );
+      lock.querySelector("[data-text]").textContent = this._t(this._locked ? "locked" : "lock");
+    }
+    const hint = this._root && this._root.querySelector(".lockhint");
+    if (hint) {
+      hint.textContent = this._t("lock_help");
+      hint.hidden = !this._locked;
+    }
+    if (this._canvas) this._canvas.classList.toggle("locked", this._locked);
+    const groups = this._root && this._root.querySelector('[data-action="groups"]');
+    if (groups) {
+      groups.hidden = !this._configuredGroups().length;
+      groups.classList.toggle("active", this._groupsOn);
+    }
+  }
+
+  // The groups from the card config, cleaned up: inside the strip, in order,
+  // and trimmed so two ranges never claim the same LED.
+  _configuredGroups() {
+    const raw = this._config && this._config.groups;
+    if (!Array.isArray(raw) || !this._ledCount) return [];
+    const wanted = [];
+    for (const item of raw) {
+      if (!item || typeof item !== "object") continue;
+      const from = Math.floor(Number(item.from));
+      const to = Math.floor(Number(item.to));
+      if (!Number.isFinite(from) || !Number.isFinite(to)) continue;
+      const start = Math.max(1, Math.min(from, to));
+      const end = Math.min(this._ledCount, Math.max(from, to));
+      if (end < start) continue;
+      wanted.push({ name: item.name == null ? "" : String(item.name), from: start, to: end });
+    }
+    wanted.sort((a, b) => a.from - b.from || a.to - b.to);
+    const groups = [];
+    let claimed = 0;
+    for (const group of wanted) {
+      const from = Math.max(group.from, claimed + 1);
+      if (from > group.to) continue;   // wholly inside an earlier group
+      groups.push({ name: group.name, from, to: group.to });
+      claimed = group.to;
+    }
+    return groups;
+  }
+
+  // Rows of the grid, top to bottom. A row is either a group heading or a run
+  // of LEDs; _ledAt and _cellOf both read this, so the hit test and the drawing
+  // can never disagree. Without groups it is the plain count/columns grid.
+  _layout() {
+    const columns = this._columns();
+    const groups = this._groupsOn ? this._configuredGroups() : [];
+    const key = [this._ledCount, columns, this._serpentine(), JSON.stringify(groups)].join("|");
+    if (this._layoutKey === key) return this._layoutCache;
+    const rows = [];
+    const cells = new Map();
+    const addRun = (from, to) => {
+      let index = 0;
+      for (let start = from; start <= to; start += columns) {
+        const leds = [];
+        for (let led = start; led < start + columns && led <= to; led++) leds.push(led);
+        // Serpentine counts rows within the run, so a group always starts on
+        // the left whatever came before it.
+        const flip = this._serpentine() && index % 2 === 1;
+        for (let i = 0; i < leds.length; i++) {
+          cells.set(leds[i], { row: rows.length, col: flip ? columns - 1 - i : i });
+        }
+        rows.push({ type: "leds", leds, flip, columns });
+        index++;
+      }
+    };
+    if (groups.length) {
+      let next = 1;
+      for (const group of groups) {
+        if (group.from > next) addRun(next, group.from - 1);   // LEDs before this group
+        rows.push({ type: "heading", text: group.name, from: group.from, to: group.to });
+        addRun(group.from, group.to);
+        next = group.to + 1;
+      }
+      if (next <= this._ledCount) addRun(next, this._ledCount);
+    } else {
+      addRun(1, this._ledCount);
+    }
+    this._layoutKey = key;
+    this._layoutCache = { rows, cells, columns };
+    return this._layoutCache;
+  }
+
+  // Row tops and heights for a cell size, in CSS pixels.
+  _rowGeometry(cell) {
+    const { rows } = this._layout();
+    const headingHeight = Math.max(16, Math.round(cell * 0.6));
+    const tops = [];
+    let y = 0;
+    for (const row of rows) {
+      tops.push(y);
+      y += row.type === "heading" ? headingHeight : cell;
+    }
+    return { tops, headingHeight, height: y };
+  }
+
   _onPointerDown(event) {
-    if (!this._ledCount || !this._supported) return;
+    if (this._locked || !this._ledCount || !this._supported) return;
     const led = this._ledAt(event);
     if (led === null) return;
     event.preventDefault();
@@ -546,7 +698,7 @@ class LednetwfPaintCard extends HTMLElement {
   }
 
   _onPointerMove(event) {
-    if (!this._drag) return;
+    if (this._locked || !this._drag) return;
     // Fill the gap a fast drag leaves between two events.
     const { x, y } = this._drag;
     const cell = this._canvas.getBoundingClientRect().width / this._columns();
@@ -623,8 +775,11 @@ class LednetwfPaintCard extends HTMLElement {
         .status { font-size: 0.85em; color: var(--secondary-text-color); text-align: right; }
         .status.error { color: var(--error-color, #db4437); }
         .message { padding: 16px 0; color: var(--secondary-text-color); }
-        .toolbar { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+        /* Sticky so the lock stays reachable while the grid fills the screen. */
+        .toolbar { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 6px;
+          margin: 10px 0; padding: 4px 0; background: var(--ha-card-background, var(--card-background-color)); }
         .toolbar .spacer { flex: 1; }
+        .lockhint { margin: -4px 0 6px; font-size: 0.8em; color: var(--secondary-text-color); }
         button { display: inline-flex; align-items: center; gap: 4px; padding: 4px 12px; font: inherit;
           border: 1px solid var(--divider-color); border-radius: 18px; cursor: pointer;
           background: var(--card-background-color); color: var(--primary-text-color); }
@@ -632,6 +787,8 @@ class LednetwfPaintCard extends HTMLElement {
           color: var(--text-primary-color, #fff); }
         button ha-icon { --mdc-icon-size: 18px; }
         canvas { display: block; width: 100%; touch-action: none; border-radius: 8px; background: #111; cursor: crosshair; }
+        /* Locked: give vertical swipes back to the page so the dashboard scrolls. */
+        canvas.locked { touch-action: pan-y; cursor: default; }
         .colour { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; align-items: center; margin-top: 12px; }
         .brush { width: 44px; height: 44px; border-radius: 50%; grid-row: span 3; border: 2px solid var(--divider-color); }
         label { display: grid; grid-template-columns: 6.5em 1fr 3.5em; align-items: center; gap: 8px; font-size: 0.9em; }
@@ -695,7 +852,10 @@ class LednetwfPaintCard extends HTMLElement {
             <button data-action="fill"><ha-icon icon="mdi:format-color-fill"></ha-icon><span data-text="fill"></span></button>
             <button data-action="clear"><ha-icon icon="mdi:delete-outline"></ha-icon><span data-text="clear"></span></button>
             <button data-action="send"><ha-icon icon="mdi:send"></ha-icon><span data-text="send_all"></span></button>
+            <button data-action="groups" hidden><ha-icon icon="mdi:format-list-group"></ha-icon><span data-text="groups"></span></button>
+            <button data-action="lock"><ha-icon icon="mdi:lock-open-variant-outline"></ha-icon><span data-text="lock"></span></button>
           </div>
+          <div class="lockhint" hidden></div>
           <canvas></canvas>
           <div class="effectbar" hidden>
             <span class="note" data-text="effects_help"></span>
@@ -754,7 +914,11 @@ class LednetwfPaintCard extends HTMLElement {
     for (const button of this._root.querySelectorAll("[data-tool]")) {
       button.addEventListener("click", () => this._setTool(button.dataset.tool));
     }
-    const actions = { fill: () => this._fill(), clear: () => this._clear(), send: () => this._sendAll() };
+    const actions = {
+      fill: () => this._fill(), clear: () => this._clear(), send: () => this._sendAll(),
+      lock: () => this._setLocked(!this._locked),
+      groups: () => { this._groupsOn = !this._groupsOn; this._layoutKey = null; this._updateModes(); this._draw(); },
+    };
     for (const button of this._root.querySelectorAll("[data-action]")) {
       button.addEventListener("click", () => actions[button.dataset.action]());
     }
@@ -813,9 +977,13 @@ class LednetwfPaintCard extends HTMLElement {
       el.parentElement.setAttribute("aria-label", el.textContent);
     }
     this._renderTabs();
+    this._updateModes();
     const entity = this._config && this._config.entity;
     const state = entity && this._hass.states[entity];
-    if (!this._ledCount && state && state.attributes.led_count) this._ledCount = state.attributes.led_count;
+    if (!this._ledCount && state && state.attributes.led_count) {
+      this._ledCount = state.attributes.led_count;
+      this._layoutKey = null;
+    }
     let message = "";
     if (!entity) message = this._t("no_entity");
     else if (this._loadError) message = this._loadError;
@@ -975,26 +1143,37 @@ class LednetwfPaintCard extends HTMLElement {
     const canvas = this._canvas;
     if (!canvas || !this._ledCount) return;
     const columns = this._columns();
-    const rows = Math.ceil(this._ledCount / columns);
     const width = canvas.clientWidth;
     if (!width) return;
     const cell = width / columns;
+    const { rows } = this._layout();
+    const { tops, headingHeight, height } = this._rowGeometry(cell);
     const ratio = window.devicePixelRatio || 1;
-    canvas.style.height = `${rows * cell}px`;
+    canvas.style.height = `${height}px`;
     canvas.width = Math.round(width * ratio);
-    canvas.height = Math.round(rows * cell * ratio);
+    canvas.height = Math.round(height * ratio);
     const ctx = canvas.getContext("2d");
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-    ctx.clearRect(0, 0, width, rows * cell);
+    ctx.clearRect(0, 0, width, height);
     const radius = cell * 0.38;
     const numbers = this._config.show_numbers && cell >= 22;
-    ctx.font = `${Math.max(8, Math.floor(cell * 0.3))}px sans-serif`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
+    // Group names, centred over the rows of LEDs they belong to.
+    ctx.font = `${Math.max(10, Math.floor(headingHeight * 0.62))}px sans-serif`;
+    ctx.fillStyle = "#9b9b9b";
+    for (let index = 0; index < rows.length; index++) {
+      if (rows[index].type !== "heading") continue;
+      const text = rows[index].text;
+      if (text) ctx.fillText(text, width / 2, tops[index] + headingHeight / 2);
+    }
+    ctx.font = `${Math.max(8, Math.floor(cell * 0.3))}px sans-serif`;
     for (let led = 1; led <= this._ledCount; led++) {
-      const [row, col] = this._cellOf(led);
+      const cellAt = this._cellOf(led);
+      if (!cellAt) continue;
+      const [row, col] = cellAt;
       const x = col * cell + cell / 2;
-      const y = row * cell + cell / 2;
+      const y = tops[row] + cell / 2;
       const colour = this._colourOf(led);
       ctx.beginPath();
       ctx.arc(x, y, radius, 0, Math.PI * 2);
