@@ -4,6 +4,40 @@ This document tracks significant findings and corrections made during the revers
 
 ## Documentation Errors Found and Fixed
 
+### EC 13 fills the reported LED count, not 16 (issue #191)
+
+**Date**: 12 December 2026 (branch `fix/e0-smear-point-count`)
+
+`build_iotbt_e0_smear_command` said "the app always sends 16 entries (unused zones all zero)". Wrong, and the
+cause of issue #191. The app builds its colour list with exactly `pointCount` entries, the palette repeated
+across all of them (`_generateList`, `voice_control_ii_smear_biz_component/page/edit_smear_page/effect.dart:3631`,
+libapp 0x2f79d2c), and writes `len(list)` into the entry-count byte (`buildSmearBgDataHEXCommand`,
+`magichome2_send_command/src/voice_control/builder.dart:1069`, the store at libapp 0x3a8aea8). There is no clamp
+and no pad in either builder.
+
+`pointCount` is the device's own: `parseWifiBleV2CarrierWaveSymphonyFrameSupportStatePointCount` (libapp
+0x248ae00) reads it big-endian from EA 81 bytes 25-26, which `parse_iotbt_e0_tail` already parses into
+`_led_count`. The 16 in the Ollny capture was that IOTBT226's LED count, not a constant. Neither 197 nor 134
+carries any LED, segment or point count in the vendor database, so the state reply is the only source.
+
+The symptom follows: a 50-LED string sent 16 entries keeps whatever the other 34 LEDs were showing, which is
+why even an all-black pattern left bulbs lit white **[device]**.
+
+Two things fall out of the entry count being the LED count:
+
+- `IOTBT_E0_SMEAR_MAX_ZONES` was 30, the most that fits one write. The format's own limit is 255, the entry
+  count being one byte.
+- A 50-entry frame is 14 + 350 = 364 bytes, which no v0 packet can carry, and `wrap_command` would write its
+  length byte as `365 & 0xFF` = 109. `set_zones` now goes through `_send_command_segmented`, which is the
+  app's `createGattSendPackages` (`zg_ble_protocol/src/transport_protocol.dart:6`, libapp 0x2472b80) and is
+  byte for byte `wrap_command` for a frame that fits one write.
+
+**Not changed: write-with-response.** The reporter also saw the iOS app asking for acknowledgements.
+`buildBleCommand` is the only `BleCommand` allocation in the binary and hard-codes `waitGattResponse = false`
+(libapp 0x250fb64), which `HBConnectionImpl.java:207-212` turns into `WRITE_TYPE_NO_RESPONSE`. An iOS BLE
+plugin choosing a write request on its own is the likelier reading. `_send_command_segmented` already takes
+`with_response`, so it stays a one-line A/B if the entry count turns out not to be the whole story.
+
 ### Ceiling lamp state frame: both halves, colour and colour temperature (issue #184)
 
 **Date**: 11 December 2026 (branch `feat/ceiling-lamp-state-readback`)

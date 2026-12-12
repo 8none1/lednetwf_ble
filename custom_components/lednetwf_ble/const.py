@@ -218,13 +218,16 @@ IOTBT_E0_ZONE_EFFECTS: Final = {
     "blink": 0x18,
     "breath": 0x19,
 }
-# More zones than this would not fit one write at the 247-byte MTU these
-# controllers negotiate (8-byte header + 14 + 7 per zone).
-IOTBT_E0_SMEAR_MAX_ZONES: Final = 30
+# The EC 13 entry count is one byte, so 255 is the format's own limit. Longer
+# frames than one write are split the way the app splits them (issue #191);
+# the old cap of 30 was the most that fit a single write.
+IOTBT_E0_SMEAR_MAX_ZONES: Final = 255
 # EC 13 byte 3 for "static": fixed in the app's CmdSmearSingleEffectType.
 IOTBT_E0_ZONE_FIXED: Final = 0x1A
-# Entries in a static (fixed) zone command and in the E1 23 paint command; the
-# app always sends 16, the zone count these controllers report.
+# Entries in a static (fixed) zone command and in the E1 23 paint command when
+# the controller has not said how many LEDs it has. The app uses the reported
+# point count and falls back to 20; 16 is what the one captured controller
+# reported, and is kept as the fallback the integration has always sent.
 IOTBT_E0_PAINT_ZONES: Final = 16
 # Products whose white mode uses the static zone command (EC 13 fixed) with
 # every zone on the warm-white channel. On product 134 (Ollny IOTBT226) that
