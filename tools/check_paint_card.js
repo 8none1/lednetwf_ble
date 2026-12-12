@@ -9,6 +9,12 @@
  * The property that matters most is the round trip. Every LED must come back
  * from the hit test at the position it was drawn, in every grid arrangement,
  * or painting lands on the wrong LED.
+ *
+ * Mind what that proves, though: consistency, not correctness. The hit test and
+ * the drawing both read the same _layout(), so breaking the layout itself keeps
+ * them agreeing and every round trip still passes. Checked by hand: forcing the
+ * serpentine flag off leaves all five round trips green and is caught only by
+ * the explicit _cellOf expectations. Keep adding those for new arrangements.
  */
 const fs = require("fs");
 const vm = require("vm");
