@@ -54,7 +54,7 @@
 |----|-----|------|--------|---------|-------|
 | 61 | 0x3D | CeilingLamp_Segment | `3B A1` ring, `3B B1` centre panel | `E1 01` scenes, `E1 05` music | Briturn lamp (issue #184). Database `hc3` / `symphonyE1` / `wifibleSymphonyCeilingLamp`; app page `ceilingLampHomePage`. Not an IOTBT device: the segment family is set through `effect_type` alone, so colour stays on `3B` |
 
-Two channels: main (white centre panel) and secondary (RGB ring), switched by `E0 1A 00 02 <main> <secondary>`, each byte `23` on / `24` off / `00` leave alone (`lednetwf_ble.set_channel_power`). Ordinary power stays on `3B 23` / `3B 24`. State frame (`parse_ceiling_lamp_state2`): byte 6 power, byte 10 colour type (`0F` panel, `F0` ring, `5A` both), bytes 11-13 the ring's hue/sat/value, byte 14 the panel's colour temperature, byte 15 its brightness, byte 16 the channel bits (bit 0 panel, bit 1 ring, `00` when off). All confirmed on hardware, issue #184.
+Two channels: main (white centre panel) and secondary (RGB ring), switched by `E0 1A 00 02 <main> <secondary>`, each byte `23` on / `24` off / `00` leave alone (`lednetwf_ble.set_channel_power`). Ordinary power stays on `3B 23` / `3B 24`. State frame (`parse_ceiling_lamp_state2`): byte 6 power, byte 10 colour type (`0F` panel, `F0` ring, `5A` both), bytes 11-13 the ring's hue/sat/value, byte 14 the panel's colour temperature, byte 15 its brightness, byte 16 the channel bits (bit 0 panel, bit 1 ring, `00` when off) and byte 8 the ring's mode (`61` static colour, `71` scene). A scene zeroes bytes 11-13, so byte 8 is what says the ring is lit by one, and then the frame's brightness bytes describe the other half and are ignored. All confirmed on hardware, issue #184.
 
 ### CCT Only
 

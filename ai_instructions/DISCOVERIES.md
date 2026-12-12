@@ -37,6 +37,35 @@ Two things fall out of the entry count being the LED count:
 (libapp 0x250fb64), which `HBConnectionImpl.java:207-212` turns into `WRITE_TYPE_NO_RESPONSE`. An iOS BLE
 plugin choosing a write request on its own is the likelier reading. `_send_command_segmented` already takes
 `with_response`, so it stays a one-line A/B if the entry count turns out not to be the whole story.
+### Ceiling lamp byte 8: the ring's mode, and why a scene hides its brightness (issue #184)
+
+**Date**: 12 December 2026 (branch `fix/ceiling-lamp-scene-brightness`)
+
+The owner's beta7 report **[device]**: with both halves lit and a scene running on the ring, a brightness-only
+`turn_on` changed the lamp but left Home Assistant's `brightness` attribute at 3. A scene writes nothing of its
+own into the colour fields, so bytes 11-13 all read `00` while one runs, and the "ring value 0, panel lit" rule
+handed the entity the panel's brightness (`15 = 0x01`, 1%, so 3 of 255) instead of the brightness the scene was
+running at.
+
+Byte 8 tells the two cases apart. `C_state_parsing.md:76` has it as `modeValue` in the shared V2 prefix, which
+every V2 parser stores raw without decoding, so the app says nothing about its values. The log does **[device]**:
+
+| byte 8 | after |
+|---|---|
+| `0x61` | `3B A1`, a static colour on the ring |
+| `0x71` | `E1 01`, a scene on the ring |
+
+It survives the panel's own commands untouched: `3B B1` and `E0 1A` never change it, which is what makes it the
+ring's mode rather than the lamp's. Twenty-odd frames in the log, no counterexample, one lamp.
+
+So the integration now skips the frame's brightness whenever the ring is lit and byte 8 says `0x71`, and keeps
+whatever the effect command carried. Everything else is unchanged, the transitional frame after a `3B B1`
+included: that one reads `0x61`, so the panel's brightness still wins there.
+
+The same report explains the one-off where a brightness-only call switched the ring off. `light.py` resends the
+running effect for a brightness change, but only when it knows one; straight after a reconnect it does not, and
+the next branch down resends the colour temperature, which is a `3B B1` and turns the ring off. The frame carries
+no scene index (byte 8 is `0x71` for every scene), so nothing in it can name the effect.
 
 ### Ceiling lamp state frame: both halves, colour and colour temperature (issue #184)
 
