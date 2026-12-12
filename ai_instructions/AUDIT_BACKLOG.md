@@ -164,8 +164,24 @@ Why one entity won, 12 December 2026:
   other half back.
 - It is a structural change to a lamp nobody on the project owns, on the evidence of one reporter.
 
-**What would reopen it:** the owner saying they keep both halves lit as their normal setting rather than as a test.
-Then the awkward state is their everyday state and the balance changes. Worth asking whatever is decided.
+**Asked and answered, 12 December 2026.** The owner was asked whether both halves lit is their normal setting.
+It is not: "mostly the ring alone, as mood lighting during movies... The disc alone is used occasionally... Both at
+the same time is rare, so it was mainly to test the mechanism." So the state the colour-mode rules exist for is
+the rare one, and the decision to keep a single entity is on firmer ground than when it was taken.
+
+They also built a template select (Off / Disc / Ring / Both) on `set_channel_power` plus the two attributes, and
+report it works on both lamps, which says the current API is sufficient from inside Home Assistant.
+
+**One argument did survive, and it is new.** They want to turn the ring on by voice through Alexa, and a single
+light entity cannot express "the ring only" to a voice assistant; a template select does not help there either.
+That is a functional gap rather than tidiness.
+
+Splitting the light is not the cheapest way to close it. Two `switch` entities for the halves, alongside the
+existing light, would give a voice assistant something to name without changing any entity ID or touching the
+colour-mode rules. Worth considering after 4.0.0; nobody has asked for it twice yet.
+
+The owner says two lights would be a nice-to-have, that they would not mind updating their entity IDs, and that
+they are happy to test it, but that it is not a priority for them.
 
 If it is ever reopened, `LEDNetWFBackgroundLight` in `light.py` is the working precedent for a second light entity
 on one device, and the open protocol question is what the whole-lamp power byte does when both channels go off: the
