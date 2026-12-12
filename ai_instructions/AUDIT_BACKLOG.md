@@ -187,18 +187,31 @@ If it is ever reopened, `LEDNetWFBackgroundLight` in `light.py` is the working p
 on one device, and the open protocol question is what the whole-lamp power byte does when both channels go off: the
 log never shows `pwr=23` with `ch=00`, so whether both-off reports the lamp as off is unknown.
 
-### 2. Issue #191: the point count is **not confirmed on the reporter's hardware**
+### 2. Issue #191: the point count is **settled**. Confirmed on the reporter's hardware
 
-4.0.0-beta8 makes `set_zones` fill `e0_zone_count`, the LED count the controller reports in `EA 81` bytes 25-26.
-The vendor app's own behaviour is confirmed in the asm (see DISCOVERIES.md), but the reporter's own numbers do not
-obviously fit: a 150-bulb C9 string and a 500-LED string **both** got 50 entries from the Aurelux app. If 50 were a
-per-LED count that would be a coincidence; more likely both controllers divide the string into 50 addressable zones.
+4.0.0-beta8 made `set_zones` fill `e0_zone_count`, the count the controller reports in `EA 81` bytes 25-26. The
+open doubt was that the reporter's 150-bulb C9 string and his 500-LED string appeared to have **both** received 50
+entries from the Aurelux app, which would be a coincidence if 50 were a per-LED count.
 
-They have been asked to look for `E0 point count 50` in their debug log.
+On 12 December he confirmed on beta9 that the two controllers report **different** counts: the C9 string (IOTBTDC2)
+50, the 500-LED string (IOTBT55B) 25. The apparent 50/50 was his own misreading of the original capture. So the
+count is read from the controller and is a **zone** count, not a bulb count: 3 bulbs per zone on one string, 20
+LEDs per zone on the other. All six of his test patterns pass on both strings and an all-black pattern now
+extinguishes both, which it never did before.
 
-- Both lights report 50: beta8 is right, close the issue.
-- They report 150 and 500: the app's entry count comes from something other than this field, and the change needs
-  rework. The static path, the 255 cap and the segmented send are each separable.
+Two things that follow:
+
+- **Write acknowledgements are not needed.** They were one of his three original changes. beta9 fixes the fault
+  without them, so the `waitGattResponse = false` reading stands.
+- **Segmentation is confirmed on the worst case available**, MTU 23: a 364-byte frame in 3 packets.
+
+Still open: `led_count` is a misleading name on this family now, since a 500-LED string shows 25. Renaming it to a
+zone count is a breaking change for anyone templating on the attribute, so it is for after 4.0.0, not before.
+
+4.0.0-beta10 extends the same fill to the seven animated effects, which beta8 left sending the raw palette. See
+DISCOVERIES.md for the asm chain. Unlike the static fault, no animated symptom has been observed: the change is
+there because the app makes no distinction between the eight effects, and the reporter's dark-conditions retest is
+the only thing that could show a symptom.
 
 Write-with-response, the reporter's third change, was deliberately left out: `buildBleCommand` hard-codes
 `waitGattResponse = false` (libapp `0x250fb64`). `_send_command_segmented` already takes `with_response`, so it is a

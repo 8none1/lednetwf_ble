@@ -573,6 +573,31 @@ def build_iotbt_e0_smear_command(
     )
 
 
+def fill_zone_colours(
+    colors: list[tuple[int, ...]], zones: int
+) -> list[tuple[int, ...]]:
+    """Repeat a palette across every zone an EC 13 frame addresses.
+
+    The vendor app never sends a short list. Its _generateList
+    (edit_smear_page/effect.dart:3631) loops exactly `total` times and takes
+    entry i from src[(i % (len * repeat)) // repeat], so at the page's default
+    repeat of 1 the palette tiles along the whole string. The one EC 13 builder
+    in the app, buildSmearBgDataHEXCommand (voice_control/builder.dart:1069),
+    then writes len(list) into the entry-count byte and walks the whole list.
+    The same builder serves the fixed effect and the seven animations: the
+    effect is an argument, so the list is built the same way for all eight.
+
+    A palette longer than `zones` is truncated, as _generateList's bound does.
+
+    zones is the controller's own point count (EA 81 bytes 25-26), which
+    device.e0_zone_count resolves. Zones past the last entry keep whatever they
+    were showing, which is what lit a 50-point string white (issue #191).
+    """
+    if zones < 1 or not colors:
+        return list(colors)
+    return [colors[idx % len(colors)] for idx in range(zones)]
+
+
 def build_iotbt_e0_smear_payload(
     colors: list[tuple[int, ...]],
     animation: int = 0x13,
@@ -629,7 +654,7 @@ def build_iotbt_e0_fixed_payload(
     colors: list[tuple[int, ...]], brightness: int = 100, zones: int = 16
 ) -> bytearray:
     """build_iotbt_e0_fixed_command's packet without the transport header."""
-    filled = [colors[idx % len(colors)] for idx in range(zones)]
+    filled = fill_zone_colours(colors, zones)
     return build_iotbt_e0_smear_payload(filled, 0x1A, 75, brightness)
 
 

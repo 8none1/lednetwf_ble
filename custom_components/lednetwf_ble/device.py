@@ -3024,6 +3024,10 @@ class LEDNetWFDevice:
             return False
         brightness_pct = round(max(0, min(255, brightness)) * 100 / 255)
         mode = IOTBT_E0_ZONE_EFFECTS[effect]
+        # The app fills every zone for all eight effects, animations included:
+        # one EC 13 builder serves them all and takes the effect as an argument
+        # (issue #191). Zones past the last entry keep what they were showing.
+        colors = protocol.fill_zone_colours(colors, self.e0_zone_count)
         if mode is None:
             payload = protocol.build_iotbt_e0_fixed_payload(
                 colors, brightness_pct, self.e0_zone_count

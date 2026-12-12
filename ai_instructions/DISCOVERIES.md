@@ -4,6 +4,41 @@ This document tracks significant findings and corrections made during the revers
 
 ## Documentation Errors Found and Fixed
 
+### Animated EC 13 effects fill every zone too (issue #191)
+
+**Date**: 12 December 2026 (branch `fix/191-animation-zone-fill`)
+
+4.0.0-beta8 made the **static** zone path fill the controller's reported point count, and left the seven
+animations sending the raw palette. The app makes no such distinction. The chain, re-read in the asm:
+
+1. The app has exactly **one** `EC 13` builder, `buildSmearBgDataHEXCommand`
+   (`magichome2_send_command/src/voice_control/builder.dart:1069`, libapp 0x3a8aa20). It takes the effect as an
+   argument, so the fixed effect (0x1A) and the seven animations (0x13-0x19) are the same code path. The other
+   smear builder in that file, `buildSmearDataHEXV2Command` at :789 (libapp 0x3a8a6e8), writes `E1 23` and is
+   the paint command, not a second `EC 13`.
+2. That builder writes `len(colorList)` into the entry-count byte (libapp 0x3a8ae3c) and uses the same
+   `get:length` selector as the loop bound (0x3a8aef4), so it walks the whole list.
+3. The list comes from `_generateList`
+   (`voice_control_ii_smear_biz_component/page/edit_smear_page/effect.dart:3631`, libapp 0x2f79d2c), whose
+   signature is `(repeat, colors, total)`. The loop bound is `total` (0x2f79d98) and entry `i` is
+   `src[(i % (len * repeat)) // repeat]`, so at the page's default repeat of 1 the palette tiles across the
+   whole length. It cannot return a short list, and it truncates a palette longer than `total`.
+4. The animated path calls it: `_onSetPresetEffect` at libapp 0x2f792b4.
+5. `total` is the controller's own point count. Hardware confirms this better than the asm does: the issue #191
+   reporter's two strings report 50 and 25, and the app's capture sent 50 entries to the one that reports 50.
+
+Also settled while reading: the 8 zero bytes between the effect byte and the speed byte are the app's
+**background colour** (`mergeHS` of a `SymphonySmearColorTypeMixWithModel`, 2 bytes, then its three level
+fields, then 3 reserved). The app allocates an all-zero model when none is set, so the integration's 8 zeros
+are the app's default, not a gap.
+
+The 5 December command audit missed all of this because it compared builder to builder. The entry count is
+decided by the caller, not the builder, which is also why the audit sized these frames at "134-232 bytes": it
+was measuring the integration's frames, not the app's. A 50-entry frame is 364 bytes.
+
+Fix: `protocol.fill_zone_colours(colors, zones)` holds the `_generateList` rule in one place, and
+`device.set_zones` applies it before the static/animated branch.
+
 ### EC 13 fills the reported LED count, not 16 (issue #191)
 
 **Date**: 12 December 2026 (branch `fix/e0-smear-point-count`)

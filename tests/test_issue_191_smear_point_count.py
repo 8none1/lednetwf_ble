@@ -143,3 +143,80 @@ def test_white_mode_also_fills_every_reported_led():
     if not d.has_e0_white:
         return  # product 197 has no warm-white channel; nothing to check
     assert asyncio.run(d.set_white(255))
+
+
+# --- Animated effects fill every zone too -------------------------------
+#
+# The app has one EC 13 builder, buildSmearBgDataHEXCommand, and it takes the
+# effect as an argument, so the fixed effect and the seven animations are built
+# the same way. The other smear builder in that file, buildSmearDataHEXV2Command
+# (voice_control/builder.dart:789), writes E1 23, a different command.
+# _onSetPresetEffect, the animated path, calls _generateList at 0x2f792b4, and
+# _generateList loops exactly `total` times (bound at 0x2f79d98, entry index
+# src[(i % (len * repeat)) // repeat]). So an animation gets a full list too.
+
+
+def test_an_animation_fills_every_reported_led():
+    d = make_device()
+    d._parse_device_state2_response(FRAME_50)
+    assert asyncio.run(d.set_zones([(255, 0, 0), (0, 255, 0)], effect="loop_right"))
+    payload = payloads(d)[0]
+    assert payload[:2] == b"\xEC\x13"
+    assert payload[3] == 0x13               # loop_right, not the fixed 0x1A
+    assert payload[13] == 50
+    assert len(payload) == 14 + 50 * 7
+    zones = [payload[14 + i * 7] for i in range(50)]
+    assert zones == list(range(1, 51))
+    # The palette tiles, as _generateList does at repeat 1
+    first = payload[15:18]
+    assert payload[15 + 2 * 7:18 + 2 * 7] == first
+    assert payload[15 + 7:18 + 7] != first
+
+
+def test_an_animation_on_a_light_that_never_reported_uses_the_fallback():
+    d = make_device()
+    assert asyncio.run(d.set_zones([(255, 0, 0), (0, 255, 0)], effect="breath"))
+    payload = payloads(d)[0]
+    assert payload[3] == 0x19
+    assert payload[13] == IOTBT_E0_PAINT_ZONES
+    assert len(payload) == 14 + 16 * 7
+
+
+def test_an_animation_goes_out_on_the_segmented_path():
+    d = make_device()
+    d._parse_device_state2_response(FRAME_50)
+    assert asyncio.run(d.set_zones([(255, 0, 0)], effect="marquee_left"))
+    d._send_command.assert_not_called()
+    assert d._send_command_segmented.call_args_list[0].kwargs["cmd_family"] == 0x0A
+
+
+def test_a_palette_longer_than_the_zone_count_is_truncated():
+    # _generateList's loop bound is the zone count, so the app truncates too,
+    # and the static path has done the same since 4.0.0-beta8.
+    d = make_device()
+    d._parse_device_state2_response(FRAME_50)
+    palette = [(i, 0, 0) for i in range(60)]
+    assert asyncio.run(d.set_zones(palette, effect="loop_left"))
+    payload = payloads(d)[0]
+    assert payload[13] == 50
+    assert len(payload) == 14 + 50 * 7
+
+
+def test_fill_zone_colours_tiles_and_truncates():
+    palette = [(255, 0, 0), (0, 255, 0), (0, 0, 255)]
+    assert protocol.fill_zone_colours(palette, 7) == [
+        palette[0], palette[1], palette[2],
+        palette[0], palette[1], palette[2],
+        palette[0],
+    ]
+    assert protocol.fill_zone_colours(palette, 2) == palette[:2]
+    assert protocol.fill_zone_colours(palette, 3) == palette
+
+
+def test_the_static_path_is_unchanged_by_the_shared_fill():
+    # build_iotbt_e0_fixed_payload now calls the shared helper; the bytes it
+    # produces must not move.
+    payload = protocol.build_iotbt_e0_fixed_payload([(255, 0, 0), (0, 255, 0)], 100, 16)
+    assert payload[13] == 16
+    assert len(payload) == 14 + 16 * 7
+    assert payload[3] == 0x1A
