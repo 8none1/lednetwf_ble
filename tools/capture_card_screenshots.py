@@ -22,9 +22,8 @@ stored dashboard is never written to and there is nothing to undo afterwards.
 The script reloads the page at the end and prints a line confirming the card is
 back to the dashboard's own config.
 
-Not retaken here, because both need the light driven rather than just read:
-paint-effect-bar.png (an effect has to be playing) and paint-demo.gif (a
-recording of painting, made with ffmpeg from a Playwright video).
+paint-demo.gif and paint-effect-bar.png are not taken here: both need the
+light driven rather than only read. tools/record_card_demo.py does those.
 """
 from __future__ import annotations
 
@@ -109,6 +108,7 @@ async def capture(args: argparse.Namespace) -> None:
         )
         print("dashboard unchanged:", clean)
         await browser.close()
+
 
 
 def main() -> None:

@@ -188,18 +188,22 @@ Write-with-response, the reporter's third change, was deliberately left out: `bu
 `waitGattResponse = false` (libapp `0x250fb64`). `_send_command_segmented` already takes `with_response`, so it is a
 one-line A/B if the entry count turns out not to be the whole story.
 
-### 3. Paint card screenshots: two still stale
+### 3. Paint card screenshots: all retaken
 
-Retaken for beta8 with `tools/capture_card_screenshots.py`: `paint-card.png`, `paint-motion-tab.png`,
-`paint-pattern-tab.png`, and `paint-card-groups.png`, which is new.
+Every image that showed the toolbar was retaken for the beta8/beta9 card. `paint-add-card.png` is the Add card
+dialog and never showed the toolbar, so it was left alone.
 
-Still showing the six-button toolbar, because both need the light driven rather than only read:
-`paint-effect-bar.png` needs an effect playing, and `paint-demo.gif` is a recording of someone painting.
-`paint-add-card.png` is the Add card dialog and does not show the toolbar at all, so it is still correct.
+Two scripts, in the repo this time, because the first version of the capture script lived only in a session
+scratchpad and was lost, then written again from scratch:
 
-The capture script is in the repo this time. It was written from scratch twice because the first version lived
-only in a session scratchpad: see the script's own docstring for how to run it. It applies group headings with the
-card's `setConfig` in the browser, so the dashboard it points at is never written to.
+- `tools/capture_card_screenshots.py` only reads. It applies the group headings with the card's own `setConfig`
+  in the browser, so the dashboard it points at is never written to, and it prints a line confirming that.
+- `tools/record_card_demo.py` **drives the light**: it repaints to record the GIF and plays an effect for
+  `paint-effect-bar.png`, then restores the picture and switches the light off in a finally block. Set its
+  `RESTORE_PATTERN` to the light's current picture before running it.
+
+Worth knowing for next time: the old `paint-demo.gif` had the light's friendly name in it, which was a child's
+name, in a public README. Both scripts now override the card title for that reason.
 
 ### 4. Paint card groups are configuration only, with no UI
 
