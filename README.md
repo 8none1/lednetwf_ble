@@ -291,6 +291,8 @@ groups:
     to: 60
 ```
 
+<img src="docs/images/paint-card-groups.png" width="331" alt="The paint card with three named groups of LEDs">
+
 Each group's LEDs start on a new row under its name, so the grid follows the building instead of one long run. The **Groups** button turns the headings off and back on.
 
 LEDs outside every group keep their place and appear in a block of their own, without a heading, so a partial list of groups is fine. Ranges are counted from 1 and are inclusive at both ends. If two ranges claim the same LED, the one that starts first keeps it and the other is trimmed, so no LED is in two groups and no group name disappears.

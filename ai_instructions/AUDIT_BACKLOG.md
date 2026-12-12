@@ -188,12 +188,18 @@ Write-with-response, the reporter's third change, was deliberately left out: `bu
 `waitGattResponse = false` (libapp `0x250fb64`). `_send_command_segmented` already takes `with_response`, so it is a
 one-line A/B if the entry count turns out not to be the whole story.
 
-### 3. Paint card screenshots are stale
+### 3. Paint card screenshots: two still stale
 
-`docs/images/paint-card.png`, `paint-effect-bar.png`, `paint-motion-tab.png`, `paint-pattern-tab.png` and
-`paint-demo.gif` all show the six-button toolbar. 4.0.0-beta8 adds a seventh button, **Lock**, which is always
-shown, and an eighth, **Groups**, when the card config has any. The screenshots need retaking against a real light;
-they cannot be generated from this repo.
+Retaken for beta8 with `tools/capture_card_screenshots.py`: `paint-card.png`, `paint-motion-tab.png`,
+`paint-pattern-tab.png`, and `paint-card-groups.png`, which is new.
+
+Still showing the six-button toolbar, because both need the light driven rather than only read:
+`paint-effect-bar.png` needs an effect playing, and `paint-demo.gif` is a recording of someone painting.
+`paint-add-card.png` is the Add card dialog and does not show the toolbar at all, so it is still correct.
+
+The capture script is in the repo this time. It was written from scratch twice because the first version lived
+only in a session scratchpad: see the script's own docstring for how to run it. It applies group headings with the
+card's `setConfig` in the browser, so the dashboard it points at is never written to.
 
 ### 4. Paint card groups are configuration only, with no UI
 
