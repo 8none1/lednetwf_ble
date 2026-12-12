@@ -228,6 +228,10 @@ columns: 10            # optional, LEDs per row
 serpentine: true       # optional, every other row right to left, as the vendor app draws
 show_numbers: false    # optional, LED numbers on the grid
 language: en           # optional, en, de, es, fr, pl or pt
+groups:                # optional, name the stretches the LEDs run along
+  - name: Front eave
+    from: 36
+    to: 45
 ```
 
 | Option | Required | Values |
@@ -238,6 +242,7 @@ language: en           # optional, en, de, es, fr, pl or pt
 | `serpentine` | no | `true` (the default) runs every other row right to left, as the vendor app draws the grid. `false` runs every row left to right. |
 | `show_numbers` | no | `true` writes the LED number on each LED. |
 | `language` | no | `en`, `de`, `es`, `fr`, `pl` or `pt`. The default is the language Home Assistant shows on that device, or English if the card does not have it. |
+| `groups` | no | A list of stretches of LEDs, each with a `name`, a `from` and a `to`, to name the stretches the LEDs run along. See **Groups** below. |
 
 **Painting**
 
@@ -253,10 +258,42 @@ Pick a colour on the **Colour** tab, from the presets, from the colours already 
 | Fill | Paints every LED with the brush colour. |
 | Clear | Turns every LED off (it asks first). |
 | Send all | Sends the whole picture again, for when the light and Home Assistant disagree, for example after the light lost power. |
+| Groups | Turns the group headings on and off. Only shown when the card has `groups`. See **Groups** below. |
+| Lock | Stops the card painting so the page scrolls instead. See **Scrolling past the card** below. |
 
 The header counts the LEDs that are lit, and the row under the sliders lists the colours already in the picture, so a repainted stripe matches the one beside it.
 
 Click the light's name in the header, the one with the small arrow, to open Home Assistant's own dialog for the light: on, off, brightness, colour, effects and history, with a link on to the device page. The card only paints. Everything else stays where Home Assistant already puts it.
+
+**Scrolling past the card**
+
+To paint, the grid has to take every touch, including the empty space between the LEDs. On a phone that leaves no way to scroll the dashboard past a tall card: a swipe paints a stripe instead of moving the page.
+
+Press **Lock** to stop the card painting. Swipes then scroll the page as they do anywhere else, and nothing is painted until you press the button again. The buttons stay at the top of the card as you scroll, so **Lock** is always in reach. Nothing in the picture is lost while the card is locked, and the lock is per browser tab, not a setting: it is off again next time the dashboard loads.
+
+**Groups**
+
+A long run of numbered LEDs tells you nothing about where each one is. If the LEDs run along an eave, down a wall and over some steps, `groups` names each stretch:
+
+```yaml
+type: custom:lednetwf-paint-card
+entity: light.outside
+columns: 10
+groups:
+  - name: Front eave
+    from: 1
+    to: 35
+  - name: Wall
+    from: 36
+    to: 47
+  - name: Steps
+    from: 48
+    to: 60
+```
+
+Each group's LEDs start on a new row under its name, so the grid follows the building instead of one long run. The **Groups** button turns the headings off and back on.
+
+LEDs outside every group keep their place and appear in a block of their own, without a heading, so a partial list of groups is fine. Ranges are counted from 1 and are inclusive at both ends. If two ranges claim the same LED, the one that starts first keeps it and the other is trimmed, so no LED is in two groups and no group name disappears.
 
 **While an effect plays**
 
