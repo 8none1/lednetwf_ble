@@ -1863,13 +1863,22 @@ class LEDNetWFDevice:
                 show_ring = (
                     ceiling_state["colour_type"] != protocol.CEILING_STATE_COLOUR_MAIN
                 )
+            # A scene running on the ring puts no brightness of its own in
+            # the frame, so the frame's two brightness bytes both describe a
+            # half that is not the one the scene is lighting. Leaving
+            # _brightness alone keeps the brightness the effect command
+            # carried, which is the brightness the lamp is actually running
+            # the scene at (issue #184).
+            ring_running_scene = (
+                ceiling_state["secondary_on"] and ceiling_state["ring_scene"]
+            )
             if show_ring:
                 self._rgb = protocol.hsv_to_rgb(
                     ceiling_state["hue"], ceiling_state["saturation"], 100
                 )
                 self._color_temp_kelvin = None
                 self._white_mode = False
-                if ceiling_state["value"]:
+                if ceiling_state["value"] and not ring_running_scene:
                     self._brightness = round(ceiling_state["value"] * 255 / 100)
             else:
                 self._color_temp_kelvin = round(
@@ -1878,17 +1887,18 @@ class LEDNetWFDevice:
                     * min(100, ceiling_state["cct_percent"]) / 100
                 )
                 self._rgb = None
-                if ceiling_state["white_brightness"]:
+                if ceiling_state["white_brightness"] and not ring_running_scene:
                     self._brightness = round(
                         min(100, ceiling_state["white_brightness"]) * 255 / 100
                     )
             _LOGGER.debug(
                 "[%s] Ceiling lamp read-back: channels=0x%02X (centre panel %s, "
-                "ring %s), colour_type=0x%02X, hue=%d, sat=%d, val=%d, cct=%d%%, "
-                "white_bri=%d%%",
+                "ring %s), ring_mode=0x%02X, colour_type=0x%02X, hue=%d, sat=%d, "
+                "val=%d, cct=%d%%, white_bri=%d%%",
                 self._name, ceiling_state["channels"],
                 "on" if ceiling_state["main_on"] else "off",
                 "on" if ceiling_state["secondary_on"] else "off",
+                ceiling_state["ring_mode"],
                 ceiling_state["colour_type"], ceiling_state["hue"],
                 ceiling_state["saturation"], ceiling_state["value"],
                 ceiling_state["cct_percent"], ceiling_state["white_brightness"],

@@ -304,3 +304,54 @@ def test_both_on_with_a_dark_ring_keeps_the_colour_temperature():
     d._parse_device_state2_response(BOTH_RING_DARK)
     assert d.ceiling_main_on and d.ceiling_secondary_on
     assert d.color_temp_kelvin == 3992 and d.rgb_color is None
+
+
+# A scene running on the ring with the centre panel lit too: the second beta7
+# report on issue #184. The scene zeroes the ring's own colour bytes, so the
+# frame looks like a panel-only lamp and used to hand Home Assistant the
+# panel's brightness (1%, so 3 of 255) over the brightness the scene is
+# running at. Byte 8 is what tells the two apart: 0x71 scene, 0x61 colour.
+#
+# E1 01 00 01 06 ... then E0 1A: ring in scene mode, both halves lit,
+# ring value 0, panel cct 0x22 at 1%.
+SCENE_BOTH = bytes.fromhex("ea8101003d01236171505a000000220103002701000000")
+# The same lamp with the ring showing a static colour instead (byte 8 0x61)
+SCENE_RING_ONLY = bytes.fromhex("ea8101003d0123617150f00000004f0102002701000000")
+
+
+def test_state_reads_the_ring_mode():
+    assert parse_ceiling_lamp_state2(SCENE_BOTH)["ring_mode"] == 0x71
+    assert parse_ceiling_lamp_state2(SCENE_BOTH)["ring_scene"] is True
+    # 3B A1 and 3B B1 leave the ring in colour mode
+    assert parse_ceiling_lamp_state2(RING_RED)["ring_mode"] == 0x61
+    assert parse_ceiling_lamp_state2(RING_RED)["ring_scene"] is False
+    assert parse_ceiling_lamp_state2(BOTH_RING_DARK)["ring_scene"] is False
+
+
+def test_a_running_scene_keeps_the_brightness_it_was_sent():
+    d = make_device()
+    d._brightness = 77  # light.turn_on brightness_pct: 30, resent with the scene
+    d._parse_device_state2_response(SCENE_BOTH)
+    assert d.ceiling_main_on and d.ceiling_secondary_on
+    assert d.brightness == 77  # not the panel's 1%, which used to win
+
+
+def test_a_running_scene_on_the_ring_alone_keeps_its_brightness():
+    d = make_device()
+    d._brightness = 128
+    d._parse_device_state2_response(SCENE_RING_ONLY)
+    assert d.ceiling_secondary_on and not d.ceiling_main_on
+    assert d.brightness == 128
+
+
+def test_a_static_colour_still_reports_the_frames_brightness():
+    # Only a scene hides the brightness: with the ring in colour mode the
+    # frame's own bytes are still what the lamp is showing.
+    d = make_device()
+    d._brightness = 77
+    d._parse_device_state2_response(BOTH_RING_DARK)
+    assert d.brightness == 255  # the panel's 0x64, as before
+    d._parse_device_state2_response(RING_RED)
+    assert d.brightness == 255  # the ring's value 0x64
+    d._parse_device_state2_response(PANEL_CCT)
+    assert d.brightness == 3  # the panel's 0x01, set by the user
