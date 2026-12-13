@@ -187,6 +187,41 @@ If it is ever reopened, `LEDNetWFBackgroundLight` in `light.py` is the working p
 on one device, and the open protocol question is what the whole-lamp power byte does when both channels go off: the
 log never shows `pwr=23` with `ch=00`, so whether both-off reports the lamp as off is unknown.
 
+### 1b. Issue #190: touch arbitration on the paint card, and what is not proven
+
+4.0.0-beta11 replaces the paint card's all-or-nothing `touch-action` with arbitration. Two things were wrong in
+beta9 and both are fixed:
+
+- The sticky toolbar was **working**, and pinning the toolbar to viewport y=0, which is where Home Assistant's own
+  `position: fixed` app header already sits. Measured on a real dashboard at 390x844: toolbar top 0, header bottom
+  56, so the toolbar was completely hidden from the moment the card's top scrolled off. Fixed with
+  `top: calc(var(--header-height, 56px) + var(--safe-area-inset-top, 0px))`, verified in the browser to pin at 56.
+  `--header-height: 56px` is defined in the built frontend, so the fallback is only a safety net.
+  Two theories were raised and both are **wrong**: `container-type: inline-size` on `ha-card` does not confine
+  sticky or fixed (checked in Blink and WebKit), and the containing block is `div.body`, which is tall enough.
+- The canvas is now always `touch-action: pan-y`, and `_onTouchMove` claims the gesture on the first move when the
+  finger held still (250 ms) or is travelling sideways (5 px and twice the vertical).
+
+Why the first move is the only chance: iOS commits a touch to the scroller when it handles the **first**
+`touchmove`, not at touchdown, and WebKit PR #2785 (July 2022) added layout tests showing a non-passive listener
+that spends 100 ms before calling `preventDefault()` on move one still stops the scroll. After a scroll starts it
+cannot be taken back: `touchmove` goes `cancelable: false` (WebKit bug 141456), Pointer Events 3 S4.1.3.1 says
+pointer events cannot suppress panning, and a `touch-action` change is ignored from touchdown onwards. So the
+listener must be non-passive, registered once at build time, and must veto move one.
+
+**Not proven, and only a device can settle it:** whether `preventDefault()` on the first `touchmove` beats an
+explicit `touch-action: pan-y` on the same element. WebKit's deferring gesture recogniser defers all pans under
+the web view without mentioning `touch-action`, which suggests the veto wins, but the WebKit tests do not set
+`touch-action`. If it loses, sideways and held strokes will scroll instead of painting, which is beta9's locked
+behaviour, so the failure is not a regression. The issue #190 reporter is on iOS and has been asked.
+
+The Lock button is **kept**, now meaning "paint nothing at all", and still defaults on for touch. If the reporter
+confirms arbitration works, the default could move to unlocked and the button could go, which is the end state
+worth aiming at. Do not remove it before that confirmation.
+
+Also fixed: `_columns()` ignored group headings when sizing the grid to 55% of screen height, so a card with
+groups came out taller than intended, which is what made the toolbar scroll out of reach in the first place.
+
 ### 2. Issue #191: the point count is **settled**. Confirmed on the reporter's hardware
 
 4.0.0-beta8 made `set_zones` fill `e0_zone_count`, the count the controller reports in `EA 81` bytes 25-26. The
