@@ -608,13 +608,15 @@ class LednetwfPaintCard extends HTMLElement {
         "icon", this._locked ? "mdi:lock-outline" : "mdi:lock-open-variant-outline",
       );
       lock.querySelector("[data-text]").textContent = this._t(this._locked ? "locked" : "lock");
+      lock.title = this._t(this._locked ? "lock_help" : "paint_help");
     }
     // Locked says what the lock does; unlocked on a touch screen says how to
     // paint, because hold-to-paint is not discoverable on its own (issue #190).
     const hint = this._root && this._root.querySelector(".lockhint");
     if (hint) {
-      hint.textContent = this._t(this._locked ? "lock_help" : "paint_help");
-      hint.hidden = !this._locked && !touchFirst();
+      hint.querySelector("[data-text]").textContent = this._t(this._locked ? "lock_help" : "paint_help");
+      // Only on a touch screen: a two-finger tap means nothing with a mouse.
+      hint.hidden = !touchFirst();
     }
     if (this._canvas) this._canvas.classList.toggle("locked", this._locked);
     this._twoFinger = null;
@@ -874,7 +876,9 @@ class LednetwfPaintCard extends HTMLElement {
           top: calc(var(--header-height, 56px) + var(--safe-area-inset-top, 0px));
           margin: 10px 0; padding: 4px 0; background: var(--ha-card-background, var(--card-background-color)); }
         .toolbar .spacer { flex: 1; }
-        .lockhint { margin: -4px 0 6px; font-size: 0.8em; color: var(--secondary-text-color); }
+        .lockhint { display: flex; align-items: center; gap: 5px; margin: -4px 0 6px;
+          font-size: 0.8em; color: var(--secondary-text-color); }
+        .lockhint ha-icon { --mdc-icon-size: 16px; flex: none; }
         button { display: inline-flex; align-items: center; gap: 4px; padding: 4px 12px; font: inherit;
           border: 1px solid var(--divider-color); border-radius: 18px; cursor: pointer;
           background: var(--card-background-color); color: var(--primary-text-color); }
@@ -950,9 +954,9 @@ class LednetwfPaintCard extends HTMLElement {
             <button data-action="clear"><ha-icon icon="mdi:delete-outline"></ha-icon><span data-text="clear"></span></button>
             <button data-action="send"><ha-icon icon="mdi:send"></ha-icon><span data-text="send_all"></span></button>
             <button data-action="groups" hidden><ha-icon icon="mdi:format-list-group"></ha-icon><span data-text="groups"></span></button>
-            <button data-action="lock"><ha-icon icon="mdi:lock-open-variant-outline"></ha-icon><span data-text="lock"></span></button>
+            <button data-action="lock" title=""><ha-icon icon="mdi:lock-open-variant-outline"></ha-icon><span data-text="lock"></span></button>
           </div>
-          <div class="lockhint" hidden></div>
+          <div class="lockhint" hidden><ha-icon icon="mdi:gesture-two-double-tap"></ha-icon><span data-text="hint"></span></div>
           <canvas></canvas>
           <div class="effectbar" hidden>
             <span class="note" data-text="effects_help"></span>
