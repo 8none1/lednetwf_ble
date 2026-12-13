@@ -276,7 +276,7 @@ To paint, the grid has to take every touch, including the empty space between th
 
 **Tap the grid with two fingers to swap between them.** The switch is under your finger wherever you are on a long card, which matters because the grid can be taller than the screen. The **Lock** button in the toolbar does the same thing, and the toolbar stays in view below Home Assistant's own header as you scroll.
 
-Two fingers never paint, so the swap leaves the picture alone, and a pinch is not mistaken for one. With a mouse the card starts in painting mode, because a mouse never had the problem. The mode is per browser tab rather than a setting, so the card goes back to its starting state next time the dashboard loads, and nothing in the picture is lost either way.
+The swap leaves the picture alone: the second finger undoes whatever the first one painted, and a pinch is not mistaken for a tap. With a mouse the card starts in painting mode, because a mouse never had the problem. The mode is per browser tab rather than a setting, so the card goes back to its starting state next time the dashboard loads, and nothing in the picture is lost either way.
 
 A stroke the browser decides was a scroll after it had begun leaves the picture alone, so a swipe never sprinkles stray LEDs down the page.
 

@@ -712,6 +712,14 @@ class LednetwfPaintCard extends HTMLElement {
 
   _onPointerDown(event) {
     if (this._locked || !this._ledCount || !this._supported) return;
+    // A second finger while a stroke is running means a two-finger gesture, and
+    // a browser fires pointerdown before touchstart, so touchstart learns of the
+    // second finger too late to stop either one painting. Undo the first finger's
+    // stroke here and paint nothing for the second (issue #190).
+    if (event.pointerType === "touch" && this._drag) {
+      this._abortStroke();
+      return;
+    }
     const led = this._ledAt(event);
     if (led === null) return;
     event.preventDefault();
@@ -756,8 +764,8 @@ class LednetwfPaintCard extends HTMLElement {
   }
 
   // A two-finger tap swaps painting and scrolling, so the switch is under your
-  // finger wherever you are on a long card. Two fingers never paint, so there is
-  // nothing to undo and no race with a stroke.
+  // finger wherever you are on a long card. The second finger's pointerdown
+  // undoes whatever the first one painted, so a tap leaves the picture alone.
   _onTouchStart(event) {
     if (event.touches.length === 2) {
       this._twoFinger = { at: Date.now(), moved: false };

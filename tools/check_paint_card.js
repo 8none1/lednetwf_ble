@@ -203,7 +203,9 @@ function painter(ledCount) {
 // touch to its scroller at the first touchmove, and deciding by holding still
 // only wins if no touchmove fires at all while the finger rests. Now the canvas
 // is touch-action: none when painting and pan-y when scrolling, and two fingers
-// swap between them. Two fingers never paint, so nothing has to be undone.
+// swap between them. A tap on an unlocked grid would paint, because pointerdown
+// fires before touchstart, so the second finger's pointerdown undoes the first
+// finger's stroke instead of starting one of its own (issue #190).
 
 function touchPainter() {
   const c = painter(30);
@@ -270,6 +272,32 @@ function twoFingers() { return { touches: [{}, {}] }; }
   const c = touchPainter();
   c._onTouchStart({ touches: [{}, {}, {}] });
   check("three fingers start no gesture", c._twoFinger, null);
+}
+
+// A two-finger tap on an unlocked grid must not leave paint behind. The browser
+// order is pointerdown(finger 1), touchstart, pointerdown(finger 2), so the
+// first finger has already painted by the time the gesture is recognised.
+{
+  const c = touchPainter();
+  c._locked = false;
+  const touch = (id, x) => ({ clientX: x, clientY: 18, button: 0, pointerId: id, pointerType: "touch", preventDefault() {} });
+  c._onPointerDown(touch(1, 18));
+  check("one finger down paints", c._pending.size, 1);
+  c._onTouchStart(twoFingers());
+  c._onPointerDown(touch(2, 54));
+  check("the second finger undoes the first finger's paint", c._pending.size, 0);
+  check("the second finger paints nothing of its own", c._drag, null);
+  c._onTouchEnd({ touches: [] });
+  check("the tap still swaps mode", c._locked, true);
+}
+
+// A mouse is never a second finger: pointerType decides, not the live stroke.
+{
+  const c = touchPainter();
+  c._locked = false;
+  c._onPointerDown({ clientX: 18, clientY: 18, button: 0, pointerId: 1, pointerType: "mouse", preventDefault() {} });
+  c._onPointerDown({ clientX: 54, clientY: 18, button: 0, pointerId: 1, pointerType: "mouse", preventDefault() {} });
+  check("a mouse keeps painting", c._pending.size, 2);
 }
 
 // Heading rows count towards the automatic column choice, so a card with
