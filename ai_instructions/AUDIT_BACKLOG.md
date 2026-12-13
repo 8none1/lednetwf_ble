@@ -199,8 +199,7 @@ beta9 and both are fixed:
   `--header-height: 56px` is defined in the built frontend, so the fallback is only a safety net.
   Two theories were raised and both are **wrong**: `container-type: inline-size` on `ha-card` does not confine
   sticky or fixed (checked in Blink and WebKit), and the containing block is `div.body`, which is tall enough.
-- The canvas is now always `touch-action: pan-y`, and `_onTouchMove` claims the gesture on the first move when the
-  finger held still (250 ms) or is travelling sideways (5 px and twice the vertical).
+- Sharing one surface between painting and scrolling was tried in beta11 and **dropped in beta12**. See below.
 
 Why the first move is the only chance: iOS commits a touch to the scroller when it handles the **first**
 `touchmove`, not at touchdown, and WebKit PR #2785 (July 2022) added layout tests showing a non-passive listener
@@ -209,15 +208,28 @@ cannot be taken back: `touchmove` goes `cancelable: false` (WebKit bug 141456), 
 pointer events cannot suppress panning, and a `touch-action` change is ignored from touchdown onwards. So the
 listener must be non-passive, registered once at build time, and must veto move one.
 
-**Not proven, and only a device can settle it:** whether `preventDefault()` on the first `touchmove` beats an
-explicit `touch-action: pan-y` on the same element. WebKit's deferring gesture recogniser defers all pans under
-the web view without mentioning `touch-action`, which suggests the veto wins, but the WebKit tests do not set
-`touch-action`. If it loses, sideways and held strokes will scroll instead of painting, which is beta9's locked
-behaviour, so the failure is not a regression. The issue #190 reporter is on iOS and has been asked.
+**Measured in Chromium with synthetic touch** (`Input.dispatchTouchEvent` over CDP; Playwright cannot drive touch
+through WebKit, so this is Blink only):
 
-The Lock button is **kept**, now meaning "paint nothing at all", and still defaults on for touch. If the reporter
-confirms arbitration works, the default could move to unlocked and the button could go, which is the end state
-worth aiming at. Do not remove it before that confirmation.
+| first `touchmove` | result |
+|---|---|
+| `preventDefault()` immediately | nothing scrolls |
+| finger still 400 ms, then `preventDefault()` | nothing scrolls |
+| first move skipped, veto on the second | page scrolls 356 px, later moves `cancelable: false` |
+
+So `preventDefault()` **does** beat an explicit `touch-action: pan-y`, settling the question the research left open.
+But it only works on the first move, and the gesture is unrecoverable afterwards. That makes hold-to-paint
+unreliable in principle: it wins only if **no** `touchmove` fires at all while the finger rests, and a finger on
+glass twitches. The repo owner's own device confirmed it, holding for a second and still scrolling.
+
+**Do not try to share the surface again.** The dead ends are: a noise floor that skips small first moves (spends
+the one chance), flipping `touch-action` mid-gesture (ignored from touchdown, PE3 S8.2), and deciding from
+`pointercancel` (arrives after the scroll is running).
+
+beta12 therefore has two modes, `touch-action: none` for painting and `pan-y` for scrolling, with a **two-finger
+tap** on the grid to swap. Two fingers never paint, so there is nothing to undo and no race with a stroke. A
+single double-tap was considered and rejected: `SEND_DELAY_MS` is 80 ms and a double-tap window is ~300 ms, so the
+first tap would already have reached the light and left a stray LED.
 
 Also fixed: `_columns()` ignored group headings when sizing the grid to 55% of screen height, so a card with
 groups came out taller than intended, which is what made the toolbar scroll out of reach in the first place.
