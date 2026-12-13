@@ -261,7 +261,7 @@ Pick a colour on the **Colour** tab, from the presets, from the colours already 
 | Clear | Turns every LED off (it asks first). |
 | Send all | Sends the whole picture again, for when the light and Home Assistant disagree, for example after the light lost power. |
 | Groups | Turns the group headings on and off. Only shown when the card has `groups`. See **Groups** below. |
-| Lock | Stops the card painting at all, for scrolling past it. On a touch screen the card starts locked. See **Scrolling past the card** below. |
+| Lock | Switches between painting and scrolling the page. A two-finger tap on the grid does the same. On a touch screen the card starts in scrolling mode. See **Scrolling past the card** below. |
 
 The header counts the LEDs that are lit, and the row under the sliders lists the colours already in the picture, so a repainted stripe matches the one beside it.
 
