@@ -172,20 +172,19 @@ the rare one, and the decision to keep a single entity is on firmer ground than 
 They also built a template select (Off / Disc / Ring / Both) on `set_channel_power` plus the two attributes, and
 report it works on both lamps, which says the current API is sufficient from inside Home Assistant.
 
-**One argument did survive, and it is new.** They want to turn the ring on by voice through Alexa, and a single
-light entity cannot express "the ring only" to a voice assistant; a template select does not help there either.
-That is a functional gap rather than tidiness.
+**The one surviving argument was withdrawn, 13 December 2026, and issue #184 is closed.** Voice control of the
+ring alone was the single functional gap a one-entity design could not express. The owner has since said it "isn't
+important enough to justify adding it to the integration": they would build two template switches on
+`set_channel_power` themselves if they ever needed one, and Alexa already drives the lamps through the Briturn
+cloud today.
 
-Splitting the light is not the cheapest way to close it. Two `switch` entities for the halves, alongside the
-existing light, would give a voice assistant something to name without changing any entity ID or touching the
-colour-mode rules. Worth considering after 4.0.0; nobody has asked for it twice yet.
+So there is now **no open argument for splitting product 61**, and no reason to build the two `switch` entities
+that were proposed as the cheaper alternative. Do not build either on the strength of this issue alone. A second
+reporter asking for the same thing would be a new case; this one is settled.
 
-The owner says two lights would be a nice-to-have, that they would not mind updating their entity IDs, and that
-they are happy to test it, but that it is not a priority for them.
-
-If it is ever reopened, `LEDNetWFBackgroundLight` in `light.py` is the working precedent for a second light entity
-on one device, and the open protocol question is what the whole-lamp power byte does when both channels go off: the
-log never shows `pwr=23` with `ch=00`, so whether both-off reports the lamp as off is unknown.
+If a second reporter ever makes the case, `LEDNetWFBackgroundLight` in `light.py` is the working precedent for a
+second light entity on one device, and the open protocol question is what the whole-lamp power byte does when both
+channels go off: the log never shows `pwr=23` with `ch=00`, so whether both-off reports the lamp as off is unknown.
 
 ### 1b. Issue #190: touch arbitration on the paint card, and what is not proven
 
