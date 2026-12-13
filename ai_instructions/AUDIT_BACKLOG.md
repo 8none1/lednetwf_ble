@@ -129,10 +129,12 @@ hassfest and HACS validation. Nothing loads an entry or checks the registries.
 `adverts_routing-05`, `adverts_routing-06`, `adverts_routing-09`, `adverts_routing-10`.
 See the report for the one-line fix proposed for each.
 
-## Open after 4.0.0-beta8 (12 December 2026, issues #184, #190, #191)
+## After 4.0.0-beta8 (issues #184, #190, #191)
 
-Three issues were fixed and shipped in 4.0.0-beta8. What follows is what is **not** settled, so a later session does
-not have to rediscover it.
+Three issues were fixed and shipped in 4.0.0-beta8, then followed up through beta13. **#184 and #190 are closed**
+(13 December 2026) and #191 is confirmed on the reporter's hardware. What follows is the reasoning behind each,
+so a later session does not reopen a question that was already answered, or retry an approach that was already
+measured and dropped.
 
 ### 1. Ceiling lamp (product 61): one light entity or two? **Decided: keep one.**
 
@@ -186,10 +188,11 @@ If a second reporter ever makes the case, `LEDNetWFBackgroundLight` in `light.py
 second light entity on one device, and the open protocol question is what the whole-lamp power byte does when both
 channels go off: the log never shows `pwr=23` with `ch=00`, so whether both-off reports the lamp as off is unknown.
 
-### 1b. Issue #190: touch arbitration on the paint card, and what is not proven
+### 1b. Issue #190: touch handling on the paint card. **Closed 13 December 2026, confirmed on iOS**
 
-4.0.0-beta11 replaces the paint card's all-or-nothing `touch-action` with arbitration. Two things were wrong in
-beta9 and both are fixed:
+Closed by the reporter after testing 4.0.0-beta13 in both the Home Assistant iOS app and Safari on iOS: the
+toolbar stays in view and the two-finger tap swaps mode. That is the first confirmation on WebKit, and it matters
+because every measurement below is Blink-only. Three things were wrong in beta9 and all three are fixed:
 
 - The sticky toolbar was **working**, and pinning the toolbar to viewport y=0, which is where Home Assistant's own
   `position: fixed` app header already sits. Measured on a real dashboard at 390x844: toolbar top 0, header bottom
@@ -199,6 +202,7 @@ beta9 and both are fixed:
   Two theories were raised and both are **wrong**: `container-type: inline-size` on `ha-card` does not confine
   sticky or fixed (checked in Blink and WebKit), and the containing block is `div.body`, which is tall enough.
 - Sharing one surface between painting and scrolling was tried in beta11 and **dropped in beta12**. See below.
+- A two-finger tap on an unlocked grid painted the LEDs under both fingers, fixed after beta13. See below.
 
 Why the first move is the only chance: iOS commits a touch to the scroller when it handles the **first**
 `touchmove`, not at touchdown, and WebKit PR #2785 (July 2022) added layout tests showing a non-passive listener
@@ -228,17 +232,23 @@ the one chance), flipping `touch-action` mid-gesture (ignored from touchdown, PE
 beta12 therefore has two modes, `touch-action: none` for painting and `pan-y` for scrolling, with a **two-finger
 tap** on the grid to swap.
 
-Two fingers do paint, which beta13 got wrong (rawxbee, 13 December 2026): a browser fires `pointerdown` before
+**Two fingers do paint**, which beta12 and beta13 both got wrong: a browser fires `pointerdown` before
 `touchstart`, so by the time `_onTouchStart` sees the second finger, finger one has already painted and finger
 two is about to. `_onPointerDown` now spots a second **touch** pointer arriving during a live stroke, calls
 `_abortStroke()` and paints nothing. Undo is free because `_set` only schedules the send (`SEND_DELAY_MS`), so
-dropping the entry from `_pending` restores the old colour on screen as well as off the wire.
+dropping the entry from `_pending` restores the old colour on screen as well as off the wire. A mouse is
+unaffected, because `pointerType` decides rather than the presence of a live stroke. Checked in
+`tools/check_paint_card.js`, which drives the real event order rather than the convenient one.
 
 A single double-tap was considered and rejected: `SEND_DELAY_MS` is 80 ms and a double-tap window is ~300 ms, so the
 first tap would already have reached the light and left a stray LED.
 
 Also fixed: `_columns()` ignored group headings when sizing the grid to 55% of screen height, so a card with
 groups came out taller than intended, which is what made the toolbar scroll out of reach in the first place.
+
+**One thing left open, deliberately.** With the toolbar now staying in view, the reporter called the two-finger
+tap "more of a bonus than necessary", so the card carries three ways to do one job: the Lock button, the gesture
+and the hint line under the toolbar. Worth thinning after 4.0.0 is out, on more than one person's phone.
 
 ### 2. Issue #191: the point count is **settled**. Confirmed on the reporter's hardware
 
