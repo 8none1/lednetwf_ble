@@ -226,8 +226,15 @@ the one chance), flipping `touch-action` mid-gesture (ignored from touchdown, PE
 `pointercancel` (arrives after the scroll is running).
 
 beta12 therefore has two modes, `touch-action: none` for painting and `pan-y` for scrolling, with a **two-finger
-tap** on the grid to swap. Two fingers never paint, so there is nothing to undo and no race with a stroke. A
-single double-tap was considered and rejected: `SEND_DELAY_MS` is 80 ms and a double-tap window is ~300 ms, so the
+tap** on the grid to swap.
+
+Two fingers do paint, which beta13 got wrong (rawxbee, 13 December 2026): a browser fires `pointerdown` before
+`touchstart`, so by the time `_onTouchStart` sees the second finger, finger one has already painted and finger
+two is about to. `_onPointerDown` now spots a second **touch** pointer arriving during a live stroke, calls
+`_abortStroke()` and paints nothing. Undo is free because `_set` only schedules the send (`SEND_DELAY_MS`), so
+dropping the entry from `_pending` restores the old colour on screen as well as off the wire.
+
+A single double-tap was considered and rejected: `SEND_DELAY_MS` is 80 ms and a double-tap window is ~300 ms, so the
 first tap would already have reached the light and left a stray LED.
 
 Also fixed: `_columns()` ignored group headings when sizing the grid to 55% of screen height, so a card with
