@@ -197,121 +197,79 @@ function painter(ledCount) {
   check("no matchMedia starts unlocked", vm.runInContext("touchFirst()", ctx), false);
 }
 
-// --- touch arbitration: paint or scroll, decided on the first move (beta11) ---
+// --- two modes, and a two-finger tap to swap (beta12) ---
 //
-// The canvas is pan-y, so a swipe scrolls the dashboard unless the card claims
-// the gesture by calling preventDefault() on the FIRST touchmove. These check
-// which way each gesture goes, and that a gesture given to the page leaves
-// nothing queued for the light.
+// Sharing one surface was tried in beta11 and dropped: a browser commits a
+// touch to its scroller at the first touchmove, and deciding by holding still
+// only wins if no touchmove fires at all while the finger rests. Now the canvas
+// is touch-action: none when painting and pan-y when scrolling, and two fingers
+// swap between them. Two fingers never paint, so nothing has to be undone.
 
 function touchPainter() {
   const c = painter(30);
-  c._showClaimed = () => {};            // no real canvas classList here
+  c._updateModes = function () { this._twoFinger = null; };   // no real DOM here
   return c;
 }
 
-function move(dx, dy) {
-  let vetoed = false;
-  return {
-    event: { touches: [{ clientX: 18 + dx, clientY: 18 + dy }], cancelable: true,
-             preventDefault() { vetoed = true; } },
-    claimed: () => vetoed,
-  };
-}
+function twoFingers() { return { touches: [{}, {}] }; }
 
-// A swipe straight down is a scroll: not claimed, and the LED is given back.
-{
-  const c = touchPainter();
-  c._onTouchStart({ touches: [{ clientX: 18, clientY: 18 }] });
-  c._onPointerDown({ clientX: 18, clientY: 18, button: 0, pointerId: 1, preventDefault() {} });
-  check("a swipe queues an LED before the decision", c._pending.size, 1);
-  const m = move(0, 40);
-  c._onTouchMove(m.event);
-  check("a swipe down is not claimed", m.claimed(), false);
-  check("a swipe down undoes the LED", c._pending.size, 0);
-  check("a swipe down ends the stroke", c._drag, null);
-}
-
-// A stroke across the grid is a paint, with no hold needed.
-{
-  const c = touchPainter();
-  c._onTouchStart({ touches: [{ clientX: 18, clientY: 18 }] });
-  c._onPointerDown({ clientX: 18, clientY: 18, button: 0, pointerId: 1, preventDefault() {} });
-  const m = move(40, 2);
-  c._onTouchMove(m.event);
-  check("a sideways stroke is claimed", m.claimed(), true);
-  check("a sideways stroke keeps the LED", c._pending.size, 1);
-}
-
-// A diagonal that is mostly downward belongs to the page.
-{
-  const c = touchPainter();
-  c._onTouchStart({ touches: [{ clientX: 18, clientY: 18 }] });
-  c._onPointerDown({ clientX: 18, clientY: 18, button: 0, pointerId: 1, preventDefault() {} });
-  const m = move(10, 30);
-  c._onTouchMove(m.event);
-  check("a mostly-down diagonal is not claimed", m.claimed(), false);
-}
-
-// Holding still first claims even a straight downward stroke.
-{
-  const c = touchPainter();
-  c._onTouchStart({ touches: [{ clientX: 18, clientY: 18 }] });
-  c._onPointerDown({ clientX: 18, clientY: 18, button: 0, pointerId: 1, preventDefault() {} });
-  c._touch.held = true;                 // the hold timer has fired
-  const m = move(0, 40);
-  c._onTouchMove(m.event);
-  check("a held stroke down is claimed", m.claimed(), true);
-  check("a held stroke keeps the LED", c._pending.size, 1);
-}
-
-// Once claimed, later moves keep vetoing so the scroller never takes over.
-{
-  const c = touchPainter();
-  c._onTouchStart({ touches: [{ clientX: 18, clientY: 18 }] });
-  c._onTouchMove(move(40, 0).event);
-  const later = move(40, 60);
-  c._onTouchMove(later.event);
-  check("a claimed gesture keeps vetoing", later.claimed(), true);
-}
-
-// Once given to the page, later moves are left alone.
-{
-  const c = touchPainter();
-  c._onTouchStart({ touches: [{ clientX: 18, clientY: 18 }] });
-  c._onTouchMove(move(0, 40).event);
-  const later = move(2, 90);
-  c._onTouchMove(later.event);
-  check("a surrendered gesture is not re-claimed", later.claimed(), false);
-}
-
-// Screen noise must not spend the one chance to claim the gesture.
-{
-  const c = touchPainter();
-  c._onTouchStart({ touches: [{ clientX: 18, clientY: 18 }] });
-  const jitter = move(1, 1);
-  c._onTouchMove(jitter.event);
-  check("a 1px twitch decides nothing", c._touch.decided, false);
-  check("a 1px twitch is not claimed", jitter.claimed(), false);
-  c._touch.held = true;                 // the hold timer fires while still
-  const real = move(0, 40);
-  c._onTouchMove(real.event);
-  check("the hold still wins after a twitch", real.claimed(), true);
-}
-
-// Two fingers are the page's: pinch-zoom must not be stolen.
-{
-  const c = touchPainter();
-  c._onTouchStart({ touches: [{ clientX: 18, clientY: 18 }, { clientX: 90, clientY: 90 }] });
-  check("two fingers start no stroke", c._touch, undefined);
-}
-
-// Locked still arbitrates nothing at all.
+// A quick two-finger tap swaps mode.
 {
   const c = touchPainter();
   c._locked = true;
-  c._onTouchStart({ touches: [{ clientX: 18, clientY: 18 }] });
-  check("locked starts no touch stroke", c._touch, undefined);
+  c._onTouchStart(twoFingers());
+  c._onTouchEnd({ touches: [] });
+  check("a two-finger tap unlocks", c._locked, false);
+  c._onTouchStart(twoFingers());
+  c._onTouchEnd({ touches: [] });
+  check("a second two-finger tap locks again", c._locked, true);
+}
+
+// A pinch is not a tap: it moved.
+{
+  const c = touchPainter();
+  c._locked = true;
+  c._onTouchStart(twoFingers());
+  c._onTouchMove(twoFingers());
+  c._onTouchEnd({ touches: [] });
+  check("a pinch does not swap mode", c._locked, true);
+}
+
+// Two fingers resting are not a tap either.
+{
+  const c = touchPainter();
+  c._locked = true;
+  c._onTouchStart(twoFingers());
+  c._twoFinger.at -= 5000;
+  c._onTouchEnd({ touches: [] });
+  check("a long two-finger rest does not swap mode", c._locked, true);
+}
+
+// One finger is a stroke, never a mode switch.
+{
+  const c = touchPainter();
+  c._locked = true;
+  c._onTouchStart({ touches: [{}] });
+  c._onTouchEnd({ touches: [] });
+  check("one finger does not swap mode", c._locked, true);
+  check("one finger starts no two-finger gesture", c._twoFinger, undefined);
+}
+
+// A finger lifted from a pinch, with one still down, decides nothing yet.
+{
+  const c = touchPainter();
+  c._locked = true;
+  c._onTouchStart(twoFingers());
+  c._onTouchEnd({ touches: [{}] });
+  check("a half-lifted pinch waits", c._locked, true);
+  check("a half-lifted pinch keeps the gesture", !!c._twoFinger, true);
+}
+
+// Three fingers are the page's.
+{
+  const c = touchPainter();
+  c._onTouchStart({ touches: [{}, {}, {}] });
+  check("three fingers start no gesture", c._twoFinger, null);
 }
 
 // Heading rows count towards the automatic column choice, so a card with
@@ -325,5 +283,5 @@ function move(dx, dy) {
   check("groups do not make the grid taller", grouped._columns() >= plain._columns(), true);
 }
 
-console.log(failures ? `\n${failures} FAILED` : "\nall passed (including the touch-arbitration checks)");
+console.log(failures ? `\n${failures} FAILED` : "\nall passed (including the two-mode checks)");
 process.exit(failures ? 1 : 0);

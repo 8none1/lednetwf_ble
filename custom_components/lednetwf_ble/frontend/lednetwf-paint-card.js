@@ -42,17 +42,18 @@ const WS_UPDATE = "lednetwf_ble/paint/update";
 const SEND_DELAY_MS = 80;
 const MIN_AUTO_COLUMNS = 10;  // the vendor app draws 10 per row
 const GRID_SCREEN_SHARE = 0.55;  // automatic columns keep the grid within this share of the screen height
-// Touch arbitration. The canvas is always touch-action: pan-y, so a swipe down
-// scrolls the dashboard unless the card claims the gesture. iOS commits a touch
-// to scrolling at the FIRST touchmove, not at touchdown, so that one event is
-// where the decision has to be made and preventDefault() still counts there
-// (WebKit PR #2785 added layout tests for exactly this). Issue #190.
-const HOLD_TO_PAINT_MS = 250;    // hold still this long and the stroke paints
-const TOUCH_NOISE_PX = 5;        // below this the finger is still: a sensitive screen
-                                 // sends touchmove events for a finger that has not
-                                 // moved, and deciding on one would cancel the hold
-const SIDEWAYS_PX = 5;           // a stroke at least this far across...
-const SIDEWAYS_RATIO = 2;        // ...and this many times further across than down, paints
+// Two modes, and a two-finger tap on the grid to swap between them without
+// reaching for the toolbar (issue #190).
+//
+// Trying to share one surface between painting and scrolling was tried and
+// dropped. A browser commits a touch to its scroller when it handles the FIRST
+// touchmove: preventDefault() on that one event does beat touch-action: pan-y,
+// but every later move arrives cancelable: false and the gesture is gone. So
+// deciding by holding still cannot be made reliable, because it only wins if no
+// touchmove fires at all while the finger rests, and a finger on glass twitches.
+// Measured in Chromium: veto the first move and nothing scrolls; skip it and the
+// page scrolls 356px with every later move uncancelable.
+const TWO_FINGER_TAP_MS = 400;   // two fingers down and up inside this swaps mode
 const DEFAULT_MOTION = { name: "still", reverse: false, density: 80, speed: 100 };
 const STAR_MOTIONS = ["twinkling_stars_strobe", "twinkling_stars_flicker", "twinkling_stars_breathe",
   "stars_appear", "stars_fade"];
@@ -84,8 +85,8 @@ const STRINGS = {
     copy_failed: "Could not copy: select the text and copy it by hand.", pattern_paste: "Paste a pattern", apply_pattern: "Apply",
     pattern_help: "One colour per LED from LED 1, such as #FF0000*15, #0000FF*45. off or - turns an LED off. Apply replaces the whole picture.", automation: "For an automation", copy_automation: "Copy automation",
     lock: "Lock", locked: "Locked", groups: "Groups",
-    lock_help: "Locked: swipe to scroll the page. Nothing is painted.",
-    paint_help: "Hold still a moment to paint, or swipe across the grid. A swipe up or down scrolls the page.",
+    lock_help: "Scrolling: swipes move the page and nothing is painted. Tap with two fingers on the grid to paint.",
+    paint_help: "Painting: the grid takes every touch. Tap with two fingers on the grid to scroll the page again.",
     motions: {
       still: "No motion", flowing_water: "Flowing water", twinkling_stars_strobe: "Twinkling stars: strobe",
       twinkling_stars_flicker: "Twinkling stars: flicker", twinkling_stars_breathe: "Twinkling stars: breathe",
@@ -114,8 +115,8 @@ const STRINGS = {
     copy_failed: "Nie udało się skopiować: zaznacz tekst i skopiuj go ręcznie.", pattern_paste: "Wklej wzór", apply_pattern: "Zastosuj",
     pattern_help: "Jeden kolor na diodę od diody 1, np. #FF0000*15, #0000FF*45. off lub - gasi diodę. Zastosuj zastępuje cały rysunek.", automation: "Do automatyzacji", copy_automation: "Kopiuj automatyzację",
     lock: "Blokada", locked: "Zablokowane", groups: "Grupy",
-    lock_help: "Zablokowane: przesuń, aby przewinąć stronę. Nic nie jest malowane.",
-    paint_help: "Przytrzymaj chwilę, aby malować, lub przesuń w poprzek siatki. Przesunięcie w górę lub w dół przewija stronę.",
+    lock_help: "Przewijanie: przesunięcia poruszają stronę i nic nie jest malowane. Dotknij siatki dwoma palcami, aby malować.",
+    paint_help: "Malowanie: siatka przyjmuje każdy dotyk. Dotknij siatki dwoma palcami, aby znów przewijać stronę.",
     motions: {
       still: "Bez ruchu", flowing_water: "Płynąca woda", twinkling_stars_strobe: "Migoczące gwiazdy: stroboskop",
       twinkling_stars_flicker: "Migoczące gwiazdy: migotanie", twinkling_stars_breathe: "Migoczące gwiazdy: oddychanie",
@@ -144,8 +145,8 @@ const STRINGS = {
     copy_failed: "Kopieren fehlgeschlagen: Den Text markieren und von Hand kopieren.", pattern_paste: "Muster einfügen", apply_pattern: "Anwenden",
     pattern_help: "Eine Farbe pro LED ab LED 1, etwa #FF0000*15, #0000FF*45. off oder - schaltet eine LED aus. Anwenden ersetzt das ganze Bild.", automation: "Für eine Automatisierung", copy_automation: "Automatisierung kopieren",
     lock: "Sperren", locked: "Gesperrt", groups: "Gruppen",
-    lock_help: "Gesperrt: Wischen scrollt die Seite. Es wird nichts gemalt.",
-    paint_help: "Kurz gedrückt halten zum Malen, oder quer über das Raster wischen. Wischen nach oben oder unten scrollt die Seite.",
+    lock_help: "Scrollen: Wischen bewegt die Seite, es wird nichts gemalt. Mit zwei Fingern auf das Raster tippen, um zu malen.",
+    paint_help: "Malen: das Raster nimmt jede Berührung. Mit zwei Fingern auf das Raster tippen, um wieder zu scrollen.",
     motions: {
       still: "Keine Bewegung", flowing_water: "Fließendes Wasser", twinkling_stars_strobe: "Funkelnde Sterne: Stroboskop",
       twinkling_stars_flicker: "Funkelnde Sterne: Flackern", twinkling_stars_breathe: "Funkelnde Sterne: Atmen",
@@ -174,8 +175,8 @@ const STRINGS = {
     copy_failed: "No se pudo copiar: selecciona el texto y cópialo a mano.", pattern_paste: "Pega un patrón", apply_pattern: "Aplicar",
     pattern_help: "Un color por LED desde el LED 1, por ejemplo #FF0000*15, #0000FF*45. off o - apaga un LED. Aplicar reemplaza todo el dibujo.", automation: "Para una automatización", copy_automation: "Copiar automatización",
     lock: "Bloquear", locked: "Bloqueado", groups: "Grupos",
-    lock_help: "Bloqueado: desliza para desplazar la página. No se pinta nada.",
-    paint_help: "Mantén pulsado un momento para pintar, o desliza a lo ancho de la cuadrícula. Deslizar arriba o abajo desplaza la página.",
+    lock_help: "Desplazamiento: los deslizamientos mueven la página y no se pinta nada. Toca la cuadrícula con dos dedos para pintar.",
+    paint_help: "Pintura: la cuadrícula recibe todos los toques. Toca la cuadrícula con dos dedos para volver a desplazar la página.",
     motions: {
       still: "Sin movimiento", flowing_water: "Agua que fluye", twinkling_stars_strobe: "Estrellas centelleantes: estroboscopio",
       twinkling_stars_flicker: "Estrellas centelleantes: parpadeo", twinkling_stars_breathe: "Estrellas centelleantes: respiración",
@@ -204,8 +205,8 @@ const STRINGS = {
     copy_failed: "Copie impossible : sélectionnez le texte et copiez-le à la main.", pattern_paste: "Collez un motif", apply_pattern: "Appliquer",
     pattern_help: "Une couleur par LED à partir de la LED 1, par exemple #FF0000*15, #0000FF*45. off ou - éteint une LED. Appliquer remplace tout le dessin.", automation: "Pour une automatisation", copy_automation: "Copier l'automatisation",
     lock: "Verrouiller", locked: "Verrouillé", groups: "Groupes",
-    lock_help: "Verrouillé : faites glisser pour faire défiler la page. Rien n'est peint.",
-    paint_help: "Maintenez un instant pour peindre, ou faites glisser en travers de la grille. Un glissement vers le haut ou le bas fait défiler la page.",
+    lock_help: "Défilement : les glissements déplacent la page et rien n'est peint. Touchez la grille à deux doigts pour peindre.",
+    paint_help: "Peinture : la grille prend chaque contact. Touchez la grille à deux doigts pour faire défiler la page à nouveau.",
     motions: {
       still: "Aucun mouvement", flowing_water: "Eau qui coule", twinkling_stars_strobe: "Étoiles scintillantes : stroboscope",
       twinkling_stars_flicker: "Étoiles scintillantes : vacillement", twinkling_stars_breathe: "Étoiles scintillantes : respiration",
@@ -234,8 +235,8 @@ const STRINGS = {
     copy_failed: "Não foi possível copiar: selecione o texto e copie-o à mão.", pattern_paste: "Cole um padrão", apply_pattern: "Aplicar",
     pattern_help: "Uma cor por LED a partir do LED 1, por exemplo #FF0000*15, #0000FF*45. off ou - desliga um LED. Aplicar substitui todo o desenho.", automation: "Para uma automação", copy_automation: "Copiar automação",
     lock: "Bloquear", locked: "Bloqueado", groups: "Grupos",
-    lock_help: "Bloqueado: deslize para percorrer a página. Nada é pintado.",
-    paint_help: "Mantenha premido um momento para pintar, ou deslize ao longo da grelha. Deslizar para cima ou para baixo percorre a página.",
+    lock_help: "Deslocamento: os deslizes movem a página e nada é pintado. Toque na grelha com dois dedos para pintar.",
+    paint_help: "Pintura: a grelha recebe todos os toques. Toque na grelha com dois dedos para voltar a percorrer a página.",
     motions: {
       still: "Sem movimento", flowing_water: "Água corrente", twinkling_stars_strobe: "Estrelas cintilantes: estroboscópio",
       twinkling_stars_flicker: "Estrelas cintilantes: tremeluzir", twinkling_stars_breathe: "Estrelas cintilantes: respiração",
@@ -616,7 +617,7 @@ class LednetwfPaintCard extends HTMLElement {
       hint.hidden = !this._locked && !touchFirst();
     }
     if (this._canvas) this._canvas.classList.toggle("locked", this._locked);
-    if (!this._locked) this._endTouch();
+    this._twoFinger = null;
     const groups = this._root && this._root.querySelector('[data-action="groups"]');
     if (groups) {
       groups.hidden = !this._configuredGroups().length;
@@ -752,64 +753,27 @@ class LednetwfPaintCard extends HTMLElement {
     this._drag = null;
   }
 
-  // Touch arbitration. The canvas is pan-y, so without this every swipe over
-  // the grid would scroll the page and nothing could ever be painted by drag.
-  //
-  // iOS decides whether a touch belongs to the page's scroller when it handles
-  // the FIRST touchmove, so the card gets exactly one chance to claim it, and
-  // only from a listener registered {passive: false}. A touch-action change at
-  // that point would be ignored; preventDefault() is the only lever.
+  // A two-finger tap swaps painting and scrolling, so the switch is under your
+  // finger wherever you are on a long card. Two fingers never paint, so there is
+  // nothing to undo and no race with a stroke.
   _onTouchStart(event) {
-    if (this._locked || !this._ledCount || !this._supported) return;
-    if (event.touches.length !== 1) return;   // two fingers belong to the page
-    const touch = event.touches[0];
-    this._touch = { x: touch.clientX, y: touch.clientY, held: false, decided: false, claimed: false };
-    this._touch.timer = setTimeout(() => {
-      if (!this._touch) return;
-      this._touch.held = true;
-      this._showClaimed(true);                // tell them the hold took
-    }, HOLD_TO_PAINT_MS);
+    if (event.touches.length === 2) {
+      this._twoFinger = { at: Date.now(), moved: false };
+      return;
+    }
+    if (event.touches.length > 2) this._twoFinger = null;
   }
 
   _onTouchMove(event) {
-    const touch = this._touch;
-    if (!touch) return;
-    if (touch.decided) {
-      // Keep vetoing: one preventDefault() stops the scroller starting, but a
-      // later move could still hand the gesture over.
-      if (touch.claimed && event.cancelable) event.preventDefault();
-      return;
-    }
-    const point = event.touches[0];
-    if (!point) return;
-    const across = Math.abs(point.clientX - touch.x);
-    const down = Math.abs(point.clientY - touch.y);
-    // Too small to mean anything: leave the gesture undecided rather than spend
-    // the one chance to claim it on screen noise. The system's own pan has a
-    // movement threshold too, so a move this size starts no scroll either.
-    if (across < TOUCH_NOISE_PX && down < TOUCH_NOISE_PX && !touch.held) return;
-    touch.decided = true;
-    clearTimeout(touch.timer);
-    // Held still, or travelling clearly sideways: the stroke is a paint.
-    touch.claimed = touch.held || (across >= SIDEWAYS_PX && across >= down * SIDEWAYS_RATIO);
-    if (touch.claimed) {
-      if (event.cancelable) event.preventDefault();
-      this._showClaimed(true);
-      return;
-    }
-    // It is a scroll. Give the gesture back and undo what pointerdown painted.
-    this._showClaimed(false);
-    this._abortStroke();
+    if (this._twoFinger && event.touches.length === 2) this._twoFinger.moved = true;
   }
 
-  _endTouch() {
-    if (this._touch) clearTimeout(this._touch.timer);
-    this._touch = null;
-    this._showClaimed(false);
-  }
-
-  _showClaimed(on) {
-    if (this._canvas) this._canvas.classList.toggle("claimed", !!on);
+  _onTouchEnd(event) {
+    const two = this._twoFinger;
+    if (!two || event.touches.length) return;
+    this._twoFinger = null;
+    if (two.moved || Date.now() - two.at > TWO_FINGER_TAP_MS) return;  // a pinch or a rest
+    this._setLocked(!this._locked);
   }
 
   // The browser can begin a pointer stroke and then decide the gesture was a
@@ -917,12 +881,11 @@ class LednetwfPaintCard extends HTMLElement {
         button.active { background: var(--primary-color); border-color: var(--primary-color);
           color: var(--text-primary-color, #fff); }
         button ha-icon { --mdc-icon-size: 18px; }
-        /* pan-y always, so a swipe down scrolls the dashboard by default and the
-           card has to earn a stroke. _onTouchMove claims the gesture on the
-           first move when the finger held still or is travelling sideways. */
-        canvas { display: block; width: 100%; touch-action: pan-y; border-radius: 8px; background: #111; cursor: crosshair; }
-        canvas.locked { cursor: default; }
-        canvas.claimed { outline: 2px solid var(--primary-color); outline-offset: -2px; }
+        /* Painting: the grid takes every touch, in any direction. Scrolling:
+           pan-y hands vertical swipes back to the dashboard. One or the other,
+           because a browser cannot be asked to decide mid-gesture. */
+        canvas { display: block; width: 100%; touch-action: none; border-radius: 8px; background: #111; cursor: crosshair; }
+        canvas.locked { touch-action: pan-y; cursor: default; }
         .colour { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; align-items: center; margin-top: 12px; }
         .brush { width: 44px; height: 44px; border-radius: 50%; grid-row: span 3; border: 2px solid var(--divider-color); }
         label { display: grid; grid-template-columns: 6.5em 1fr 3.5em; align-items: center; gap: 8px; font-size: 0.9em; }
@@ -1044,12 +1007,10 @@ class LednetwfPaintCard extends HTMLElement {
     this._canvas.addEventListener("pointermove", (e) => this._onPointerMove(e));
     this._canvas.addEventListener("pointerup", () => this._onPointerUp());
     this._canvas.addEventListener("pointercancel", () => this._onPointerCancel());
-    // {passive: false} is what makes the veto possible at all: with a passive
-    // listener the scroll has already started by the time the card is told.
-    this._canvas.addEventListener("touchstart", (e) => this._onTouchStart(e), { passive: false });
-    this._canvas.addEventListener("touchmove", (e) => this._onTouchMove(e), { passive: false });
-    this._canvas.addEventListener("touchend", () => this._endTouch());
-    this._canvas.addEventListener("touchcancel", () => this._endTouch());
+    this._canvas.addEventListener("touchstart", (e) => this._onTouchStart(e), { passive: true });
+    this._canvas.addEventListener("touchmove", (e) => this._onTouchMove(e), { passive: true });
+    this._canvas.addEventListener("touchend", (e) => this._onTouchEnd(e));
+    this._canvas.addEventListener("touchcancel", () => { this._twoFinger = null; });
     this._canvas.addEventListener("contextmenu", (e) => e.preventDefault());
     for (const button of this._root.querySelectorAll("[data-tool]")) {
       button.addEventListener("click", () => this._setTool(button.dataset.tool));
