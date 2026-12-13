@@ -261,7 +261,7 @@ Pick a colour on the **Colour** tab, from the presets, from the colours already 
 | Clear | Turns every LED off (it asks first). |
 | Send all | Sends the whole picture again, for when the light and Home Assistant disagree, for example after the light lost power. |
 | Groups | Turns the group headings on and off. Only shown when the card has `groups`. See **Groups** below. |
-| Lock | Switches between painting and scrolling the page. On a touch screen the card starts locked. See **Scrolling past the card** below. |
+| Lock | Stops the card painting at all, for scrolling past it. On a touch screen the card starts locked. See **Scrolling past the card** below. |
 
 The header counts the LEDs that are lit, and the row under the sliders lists the colours already in the picture, so a repainted stripe matches the one beside it.
 
@@ -269,13 +269,18 @@ Click the light's name in the header, the one with the small arrow, to open Home
 
 **Scrolling past the card**
 
-To paint, the grid has to take every touch, including the empty space between the LEDs. On a phone that leaves no way to scroll the dashboard past a tall card: a swipe paints a stripe instead of moving the page.
+A finger on the grid is ambiguous: it could mean paint these LEDs, or scroll the page. The card gives the page first claim and takes a stroke only when you have said which you meant.
 
-So on a phone or a tablet the card **starts locked**: swipes scroll the page as they do anywhere else, and nothing is painted. Press **Lock** to paint, and press it again to scroll. With a mouse the card starts unlocked, because a mouse never had the problem.
+**Swiping up or down scrolls**, as it does anywhere else on the dashboard, and the LEDs you passed over are left alone. To paint instead, do either of these:
 
-The buttons stay at the top of the card as you scroll, so **Lock** is always in reach. Nothing in the picture is lost while the card is locked, and the lock is per browser tab rather than a setting: the card goes back to its starting state next time the dashboard loads.
+- **Hold still for a moment**, until the grid shows a coloured border, then drag. The stroke paints in any direction, including straight down.
+- **Start the stroke sideways.** A stroke that sets off across the grid paints without a hold, and can then curve wherever you like.
 
-A swipe that the browser decides is a scroll after it has begun leaves the picture alone, so an unlocked card on a phone does not sprinkle stray LEDs down the page.
+Two fingers always belong to the page, so a pinch or a two-finger scroll over the grid works whatever the stroke rules say.
+
+On a phone or a tablet the card also **starts locked**, which paints nothing at all: useful while you are only passing through the dashboard. Press **Lock** to paint, and press it again to go back. With a mouse the card starts unlocked, because a mouse never had the problem. The lock is per browser tab rather than a setting, so the card goes back to its starting state next time the dashboard loads, and nothing in the picture is lost either way.
+
+The buttons stay in view below Home Assistant's own header as you scroll down a long card, so **Lock** stays in reach.
 
 **Groups**
 

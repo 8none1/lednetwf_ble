@@ -197,5 +197,133 @@ function painter(ledCount) {
   check("no matchMedia starts unlocked", vm.runInContext("touchFirst()", ctx), false);
 }
 
-console.log(failures ? `\n${failures} FAILED` : "\nall passed (including the beta9 checks)");
+// --- touch arbitration: paint or scroll, decided on the first move (beta11) ---
+//
+// The canvas is pan-y, so a swipe scrolls the dashboard unless the card claims
+// the gesture by calling preventDefault() on the FIRST touchmove. These check
+// which way each gesture goes, and that a gesture given to the page leaves
+// nothing queued for the light.
+
+function touchPainter() {
+  const c = painter(30);
+  c._showClaimed = () => {};            // no real canvas classList here
+  return c;
+}
+
+function move(dx, dy) {
+  let vetoed = false;
+  return {
+    event: { touches: [{ clientX: 18 + dx, clientY: 18 + dy }], cancelable: true,
+             preventDefault() { vetoed = true; } },
+    claimed: () => vetoed,
+  };
+}
+
+// A swipe straight down is a scroll: not claimed, and the LED is given back.
+{
+  const c = touchPainter();
+  c._onTouchStart({ touches: [{ clientX: 18, clientY: 18 }] });
+  c._onPointerDown({ clientX: 18, clientY: 18, button: 0, pointerId: 1, preventDefault() {} });
+  check("a swipe queues an LED before the decision", c._pending.size, 1);
+  const m = move(0, 40);
+  c._onTouchMove(m.event);
+  check("a swipe down is not claimed", m.claimed(), false);
+  check("a swipe down undoes the LED", c._pending.size, 0);
+  check("a swipe down ends the stroke", c._drag, null);
+}
+
+// A stroke across the grid is a paint, with no hold needed.
+{
+  const c = touchPainter();
+  c._onTouchStart({ touches: [{ clientX: 18, clientY: 18 }] });
+  c._onPointerDown({ clientX: 18, clientY: 18, button: 0, pointerId: 1, preventDefault() {} });
+  const m = move(40, 2);
+  c._onTouchMove(m.event);
+  check("a sideways stroke is claimed", m.claimed(), true);
+  check("a sideways stroke keeps the LED", c._pending.size, 1);
+}
+
+// A diagonal that is mostly downward belongs to the page.
+{
+  const c = touchPainter();
+  c._onTouchStart({ touches: [{ clientX: 18, clientY: 18 }] });
+  c._onPointerDown({ clientX: 18, clientY: 18, button: 0, pointerId: 1, preventDefault() {} });
+  const m = move(10, 30);
+  c._onTouchMove(m.event);
+  check("a mostly-down diagonal is not claimed", m.claimed(), false);
+}
+
+// Holding still first claims even a straight downward stroke.
+{
+  const c = touchPainter();
+  c._onTouchStart({ touches: [{ clientX: 18, clientY: 18 }] });
+  c._onPointerDown({ clientX: 18, clientY: 18, button: 0, pointerId: 1, preventDefault() {} });
+  c._touch.held = true;                 // the hold timer has fired
+  const m = move(0, 40);
+  c._onTouchMove(m.event);
+  check("a held stroke down is claimed", m.claimed(), true);
+  check("a held stroke keeps the LED", c._pending.size, 1);
+}
+
+// Once claimed, later moves keep vetoing so the scroller never takes over.
+{
+  const c = touchPainter();
+  c._onTouchStart({ touches: [{ clientX: 18, clientY: 18 }] });
+  c._onTouchMove(move(40, 0).event);
+  const later = move(40, 60);
+  c._onTouchMove(later.event);
+  check("a claimed gesture keeps vetoing", later.claimed(), true);
+}
+
+// Once given to the page, later moves are left alone.
+{
+  const c = touchPainter();
+  c._onTouchStart({ touches: [{ clientX: 18, clientY: 18 }] });
+  c._onTouchMove(move(0, 40).event);
+  const later = move(2, 90);
+  c._onTouchMove(later.event);
+  check("a surrendered gesture is not re-claimed", later.claimed(), false);
+}
+
+// Screen noise must not spend the one chance to claim the gesture.
+{
+  const c = touchPainter();
+  c._onTouchStart({ touches: [{ clientX: 18, clientY: 18 }] });
+  const jitter = move(1, 1);
+  c._onTouchMove(jitter.event);
+  check("a 1px twitch decides nothing", c._touch.decided, false);
+  check("a 1px twitch is not claimed", jitter.claimed(), false);
+  c._touch.held = true;                 // the hold timer fires while still
+  const real = move(0, 40);
+  c._onTouchMove(real.event);
+  check("the hold still wins after a twitch", real.claimed(), true);
+}
+
+// Two fingers are the page's: pinch-zoom must not be stolen.
+{
+  const c = touchPainter();
+  c._onTouchStart({ touches: [{ clientX: 18, clientY: 18 }, { clientX: 90, clientY: 90 }] });
+  check("two fingers start no stroke", c._touch, undefined);
+}
+
+// Locked still arbitrates nothing at all.
+{
+  const c = touchPainter();
+  c._locked = true;
+  c._onTouchStart({ touches: [{ clientX: 18, clientY: 18 }] });
+  check("locked starts no touch stroke", c._touch, undefined);
+}
+
+// Heading rows count towards the automatic column choice, so a card with
+// groups aims for the same share of the screen as one without.
+{
+  const plain = card(90, {});
+  const grouped = card(90, { groups: [
+    { name: "A", from: 1, to: 30 }, { name: "B", from: 31, to: 60 }, { name: "C", from: 61, to: 90 },
+  ] });
+  for (const c of [plain, grouped]) c._canvas.clientWidth = 360;
+  check("groups do not make the grid taller", grouped._columns() >= plain._columns(), true);
+}
+
+console.log(failures ? `\n${failures} FAILED` : "\nall passed (including the touch-arbitration checks)");
 process.exit(failures ? 1 : 0);
