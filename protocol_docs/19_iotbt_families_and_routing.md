@@ -1,6 +1,6 @@
 # IOTBT Command Families and Product Routing
 
-**Updated**: 9 December 2026 (product 73 dual colour; `E1 0D` paint 8 December)
+**Updated**: 14 December 2026 (`WiringType` values; product 73 dual colour 9 December)
 
 This document is the reference for devices whose Bluetooth name starts with `IOTBT`. It covers how the vendor app picks a command family for a product, the four families the integration implements, the product ID sets in `const.py`, and the command layouts shared by those families.
 
@@ -439,11 +439,38 @@ E0 14 <mode> <icType> <points_hi> <points_lo> <segments> <wiringType>
 
 - **[asm]** `buildLEDSettingsCommand`, `command_protocol_lib/wifi&ble/common2.0_E0.dart:2241`.
 - The LED-count page sends mode `01`, icType `00`, wiringType `00`. This is what the integration sends. **[capture]** issue #83: `E0 14 01 00 00 3C 01 00` for 60 LEDs and 1 segment.
-- The IC-type page sends mode `00` with the IC index and a wiring type (1, or 2 or 3 with the "W both" toggle): `E0 14 00 <ic> <pH> <pL> <seg> <wiring>`. Both apps have this page **[asm]**. The IOTBT812 capture `E0 14 00 <1-4> 01 90 00 01`, once labelled "effect brightness", fits that layout (IC index 1-4, 400 LEDs, wiring 1). That reading is **[inferred]** from the layout.
-- **`E1 0A 01 <ic> <wiring>`** is the IC-type preview, sent on each IC selection before the `E0 14` save **[asm]** `buildHEXIcTypeCmd`, `symphony_scene/builder.dart:9697` (Dazzle Bright; ZENGGE has the same builder). Whether the last byte is the wiring type (1/2/3) or a `00`/`02` flag is not settled. Not sent by the integration. Products with the `ic_2811FIC` function (83, 86, 87, 88, 91, 94, 97, 100, 119, 121, 124, 170, 173-175, 179, 184, 188, 220, 222, 228) have this page **[json]**.
+- The IC-type page sends mode `00` with the IC index and a wiring type: `E0 14 00 <ic> <pH> <pL> <seg> <wiring>`. Both apps have this page **[asm]**. The IOTBT812 capture `E0 14 00 <1-4> 01 90 00 01`, once labelled "effect brightness", fits that layout (IC index 1-4, 400 LEDs, wiring 1 = `rgb`). That reading is **[inferred]** from the layout.
+- **`E1 0A 01 <ic> <wiring>`** is the IC-type preview, sent on each IC selection before the `E0 14` save **[asm]** `buildHEXIcTypeCmd`, `symphony_scene/builder.dart:9697` (Dazzle Bright; ZENGGE has the same builder). The last byte is the wiring type, the same `WiringType` value the `E0 14` save carries (settled, see the table below). Not sent by the integration. Products with the `ic_2811FIC` function (83, 86, 87, 88, 91, 94, 97, 100, 119, 121, 124, 170, 173-175, 179, 184, 188, 220, 222, 228) have this page **[json]**.
 - A preview without a save does not persist **[device]** (issue #83).
 - The app's own upper limit for the count was not found. The options form accepts up to 1000.
 - This family has no colour-order byte. The IC index selects the order.
+
+### Wiring type values
+
+The `wiringType` byte of `E0 14` and `E1 0A` is the app's `WiringType` enum, which says how many channels
+the controller drives. It is **not** an RGB/GRB channel ordering **[asm]** (`magichome2_control_page/share.dart:2130`
+for the enum, `WiringTypeExt.value` at `share.dart:696`, instances in the Dazzle Bright constant pool at
+`pp+0x1b5f0`, `List<WiringType>(9)`):
+
+| Value | Name | Meaning |
+|---|---|---|
+| 0 | `none` | not set |
+| 1 | `rgb` | three channels |
+| 2 | `rgbw` | RGB plus a white channel |
+| 3 | `rgbwBoth` | RGBW with colour and white lit together |
+| 4 | `rgbcw` | RGB plus warm and cool white |
+| 5 | `rgbcwBoth` | RGBCW with colour and white lit together |
+| 6 | `dimw` | single dimmable warm channel |
+| 7 | `dimc` | single dimmable cool channel |
+| 8 | `cct` | colour temperature only |
+
+The IC-type page's "W both" toggle is what picks 3 over 2, and 5 over 4 (`_onRgbBothChanged` and
+`onUpdateRgbwBoth`, `symphony_settings_page/ic_type_page/effect.dart:665`). So a plain addressable RGB strip
+sends 1, which is what the IOTBT812 capture shows.
+
+Nothing in either app reorders colour channels on the phone. Every read of the IC and wiring fields across
+the whole disassembly is inside the IC-type page, and the hue goes out of `E1 03` raw. A light whose red and
+green are exchanged has the wrong IC index written to it, and only the device can put that right.
 
 The device reports the values in its `EA 81` state: byte 16 is the IC chip type id, bytes 17-18 are the LED count, byte 23 is the segment count (1 when the frame is 23 bytes or shorter), byte 26 is the wiring type **[asm]** (`SymphonyDeviceInfo.formData`, Dazzle Bright `magichome2_control_page/src/bean/symphony_device_info.dart:1673-1924`). Byte 16 was read as the segment count until issue #160: on the #83 capture the IC id happened to be 1, while product 170 lamps report 5 and 52.
 
