@@ -1682,8 +1682,23 @@ def build_iotbt_state_query() -> bytearray:
 # These devices use 0xE1 0x03 for color (not 0xE2) and 0x3B for power (not 0x71)
 # =============================================================================
 
+def reorder_rgb_for_strip(r: int, g: int, b: int, color_order: str = "RGB") -> tuple[int, int, int]:
+    """Pre-permute a colour for a strip whose data order is not what the lamp assumes.
+
+    color_order is the strip's data order ("GRB": the lamp's first channel
+    drives the strip's green LED). To show (r, g, b) the lamp has to output
+    the requested value of each strip position's LED, so GRB gives (g, r, b)
+    and BRG gives (b, r, g). "RGB" (and anything unknown) is a no-op.
+    """
+    if color_order == "RGB" or sorted(color_order) != ["B", "G", "R"]:
+        return r, g, b
+    channels = {"R": r, "G": g, "B": b}
+    return channels[color_order[0]], channels[color_order[1]], channels[color_order[2]]
+
+
 def build_iotbt_segment_color_command(
-    r: int, g: int, b: int, brightness: int = 100, segment_count: int = 20
+    r: int, g: int, b: int, brightness: int = 100, segment_count: int = 20,
+    color_order: str = "RGB",
 ) -> bytearray:
     """
     Build IOTBT segment-based color command (0xE1 0x03 format).
@@ -1720,10 +1735,13 @@ def build_iotbt_segment_color_command(
         r, g, b: RGB color values (0-255)
         brightness: Overall brightness percentage (0-100)
         segment_count: Number of segments (default 20)
+        color_order: the strip's data order, see reorder_rgb_for_strip. Applied
+            to the colour before the HSV conversion; "RGB" changes nothing.
 
     Returns:
         Wrapped command packet
     """
+    r, g, b = reorder_rgb_for_strip(r, g, b, color_order)
     # HSV as floats (hue 0-1, sat 0-1, value 0-1), then rounded like the app.
     # int(x + 0.5) is Dart's round() for the non-negative values here; Python's
     # round() would send halves to the even neighbour instead.

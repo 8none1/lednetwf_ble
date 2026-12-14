@@ -40,6 +40,7 @@
           "led_type": "LED chip type",
           "color_order": "Colour order",
           "iotbt_protocol": "IOTBT protocol",
+          "iotbt_color_order": "Strip colour order (segment lamps)",
           "default_transition": "Default fade time (seconds)"
         },
         "data_description": {
@@ -47,6 +48,7 @@
           "always_available": "Keeps the light available even when Home Assistant has not heard it for a few minutes, so commands still try to connect. Turn on if the light goes unavailable while it still works, for example when few Bluetooth relays reach it. An unplugged light then keeps showing its last state.",
           "led_count": "LED settings are written to the light only when one of the LED fields is changed.",
           "iotbt_protocol": "Leave on auto unless colour or effects do not work. telink is the vendor's curtain-light command set (single-hue colour, numbered effects). segment is for lamps and addressable strips (named scenes). v3 is for bulbs and mood lights.",
+          "iotbt_color_order": "Use when a static colour shows with red and green swapped. auto picks the known order for the lamp (GRB for product 173 with firmware 0x22) and leaves other lamps unchanged. The value is the strip's data order; GRB fixes swapped red and green.",
           "default_transition": "Used when a command gives no transition. Leave blank to keep the light's own default."
         }
       }

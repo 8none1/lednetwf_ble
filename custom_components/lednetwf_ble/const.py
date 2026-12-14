@@ -16,6 +16,7 @@ CONF_SEGMENTS: Final = "segments"
 CONF_LED_TYPE: Final = "led_type"
 CONF_COLOR_ORDER: Final = "color_order"
 CONF_IOTBT_PROTOCOL: Final = "iotbt_protocol"
+CONF_IOTBT_COLOR_ORDER: Final = "iotbt_color_order"
 CONF_DEFAULT_TRANSITION: Final = "default_transition"
 # Show the light as available whatever Home Assistant hears from it (issue #176):
 # for lights whose adverts a sparse set of relays misses now and then.
@@ -330,6 +331,29 @@ IOTBT_PROTOCOL_CHOICES: Final = (
     IOTBT_PROTOCOL_SEGMENT,
     IOTBT_PROTOCOL_V3,
 )
+
+# Host-side colour order for the segment family (E1 03 static colour).
+#
+# E1 03 carries hue/saturation/value, not channels, and the E1 family has no
+# colour-order byte: the lamp turns the HSV into RGB and writes the channels in
+# the order its stored IC type implies (protocol_docs/19 "LED count"). The
+# integration cannot write that IC type (no IOTBT IC table, E0 14 mode 00 is
+# unverified), so a strip whose data order differs from what the lamp assumes
+# shows R and G swapped. The option below pre-permutes the requested colour so
+# the strip shows what was asked. The value is the strip's data order: "GRB"
+# means the lamp's first channel drives the strip's green LED.
+IOTBT_COLOR_ORDER_AUTO: Final = "auto"
+IOTBT_COLOR_ORDERS: Final = ("RGB", "RBG", "GRB", "GBR", "BRG", "BGR")
+IOTBT_COLOR_ORDER_CHOICES: Final = (IOTBT_COLOR_ORDER_AUTO, *IOTBT_COLOR_ORDERS)
+# Segment lamps listed here default to the given order when the option is
+# "auto"; every other segment lamp stays on RGB. Key: (advertised product ID,
+# advertised firmware version), i.e. service-data bytes 8-9 and byte 10.
+# (173, 0x22): IOTBTF65, WS2812B string, app version 80.00AD.22.0D_V10: a
+# requested red shows green and green shows red, blue is right (GRB). Byte 10
+# is the firmware number (0x22), not the LED version, which is 10 ("V10") on
+# this lamp and on the IOTBT6BA of #83 (firmware 0x1F) that shows correct
+# colours, so the LED version cannot tell them apart.
+IOTBT_SEGMENT_DEFAULT_COLOR_ORDER: Final = {(173, 0x22): "GRB"}
 
 # Default values
 DEFAULT_DISCONNECT_DELAY: Final = 30  # seconds; 0 = stay connected (keep-alive)

@@ -30,6 +30,7 @@ from .const import (
     CONF_LED_TYPE,
     CONF_COLOR_ORDER,
     CONF_IOTBT_PROTOCOL,
+    CONF_IOTBT_COLOR_ORDER,
     CONF_DEFAULT_TRANSITION,
     CONF_ALWAYS_AVAILABLE,
     IOTBT_PROTOCOL_AUTO,
@@ -116,6 +117,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     device.set_iotbt_protocol_override(
         entry.options.get(CONF_IOTBT_PROTOCOL, IOTBT_PROTOCOL_AUTO)
     )
+    device.set_iotbt_color_order_override(entry.options.get(CONF_IOTBT_COLOR_ORDER))
 
     # Learn the device's identity (product ID, firmware, IOTBT flags) from the
     # last advert HA has stored, before the entities are created. Product-0x00
@@ -339,6 +341,8 @@ async def async_options_updated(hass: HomeAssistant, entry: ConfigEntry) -> None
     device.set_iotbt_protocol_override(
         entry.options.get(CONF_IOTBT_PROTOCOL, IOTBT_PROTOCOL_AUTO)
     )
+    # Colour order only changes what the next colour command carries: no reload.
+    device.set_iotbt_color_order_override(entry.options.get(CONF_IOTBT_COLOR_ORDER))
     if device.iotbt_protocol_override != old_override:
         # A family change alters the colour modes and effect list, which the
         # light entity builds once at setup, so reload. The LED fields in this

@@ -36,10 +36,13 @@ from .const import (
     CONF_LED_TYPE,
     CONF_COLOR_ORDER,
     CONF_IOTBT_PROTOCOL,
+    CONF_IOTBT_COLOR_ORDER,
     CONF_DEFAULT_TRANSITION,
     CONF_ALWAYS_AVAILABLE,
     IOTBT_PROTOCOL_AUTO,
     IOTBT_PROTOCOL_CHOICES,
+    IOTBT_COLOR_ORDER_AUTO,
+    IOTBT_COLOR_ORDER_CHOICES,
     DEFAULT_DISCONNECT_DELAY,
     DEFAULT_LED_COUNT,
     DEFAULT_SEGMENTS,
@@ -632,6 +635,22 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
                 )
             )
 
+        # Segment-family lamps: host-side colour order for static colours. The
+        # E1 family has no colour-order byte, so a strip wired differently from
+        # what the lamp assumes shows R and G swapped; this compensates.
+        if device is not None and device.is_iotbt_segment:
+            current_order = options.get(CONF_IOTBT_COLOR_ORDER, IOTBT_COLOR_ORDER_AUTO)
+            if current_order not in IOTBT_COLOR_ORDER_CHOICES:
+                current_order = IOTBT_COLOR_ORDER_AUTO
+            schema_dict[
+                vol.Optional(CONF_IOTBT_COLOR_ORDER, default=current_order)
+            ] = SelectSelector(
+                SelectSelectorConfig(
+                    options=list(IOTBT_COLOR_ORDER_CHOICES),
+                    mode=SelectSelectorMode.DROPDOWN,
+                )
+            )
+
         # Native-transition devices: default fade for calls without a transition
         # (Alexa/emulated Hue, dashboard toggles). Unset keeps the device default.
         if device is not None and device.supports_transition:
@@ -705,6 +724,8 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
 
         if CONF_IOTBT_PROTOCOL in user_input:
             new_options[CONF_IOTBT_PROTOCOL] = user_input[CONF_IOTBT_PROTOCOL]
+        if CONF_IOTBT_COLOR_ORDER in user_input:
+            new_options[CONF_IOTBT_COLOR_ORDER] = user_input[CONF_IOTBT_COLOR_ORDER]
         if user_input.get(CONF_DEFAULT_TRANSITION) is not None:
             new_options[CONF_DEFAULT_TRANSITION] = float(user_input[CONF_DEFAULT_TRANSITION])
         if user_input.get(CONF_ALWAYS_AVAILABLE):

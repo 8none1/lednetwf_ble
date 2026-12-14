@@ -56,6 +56,8 @@ from .const import (
     IOTBT_E0_PAINT_WHITE_PRODUCT_IDS,
     IOTBT_V3_PRODUCT_IDS,
     IOTBT_PRODUCT_IDS_AMBIGUOUS_IN_0x81,
+    IOTBT_COLOR_ORDERS,
+    IOTBT_SEGMENT_DEFAULT_COLOR_ORDER,
     IOTBT_SEGMENT_PRODUCT_IDS,
     IOTBT_SEGMENT_WHITE_PRODUCT_IDS,
     SYMPHONY_A1_PRODUCT_ID,
@@ -267,6 +269,8 @@ class LEDNetWFDevice:
         self._advertised_product_id: int | None = None
         # Manual protocol override: None = auto, "telink" or "segment" force it.
         self._iotbt_protocol_override: str | None = None
+        # Manual segment-family colour order from the options (None = auto).
+        self._iotbt_color_order_override: str | None = None
 
         # Callbacks for state updates
         self._callbacks: list[Callable[[], None]] = []
@@ -1318,6 +1322,24 @@ class LEDNetWFDevice:
     def iotbt_protocol_override(self) -> str | None:
         """Return the manual IOTBT protocol override (None = auto)."""
         return self._iotbt_protocol_override
+
+    @property
+    def iotbt_color_order(self) -> str:
+        """Strip data order used for segment-family static colour (E1 03).
+
+        The manual option wins; on auto it is the default for the lamp's
+        (product ID, firmware version) in const.IOTBT_SEGMENT_DEFAULT_COLOR_ORDER,
+        and RGB, meaning no change, for every other lamp.
+        """
+        if self._iotbt_color_order_override:
+            return self._iotbt_color_order_override
+        return IOTBT_SEGMENT_DEFAULT_COLOR_ORDER.get(
+            (self._advertised_product_id, self._firmware_ver), "RGB"
+        )
+
+    def set_iotbt_color_order_override(self, override: str | None) -> None:
+        """Set the manual colour order ('auto'/None or one of const.IOTBT_COLOR_ORDERS)."""
+        self._iotbt_color_order_override = override if override in IOTBT_COLOR_ORDERS else None
 
     def set_iotbt_protocol_override(self, override: str | None) -> None:
         """Set the manual IOTBT protocol override ('auto'/None, 'telink', 'segment', 'v3')."""
@@ -3411,11 +3433,12 @@ class LEDNetWFDevice:
             # Source: User protocol capture (Dec 2025) - IOTBT65C device
             brightness_pct = max(1, round(brightness * 100 / 255)) if brightness > 0 else 0
             packet = protocol.build_iotbt_segment_color_command(
-                rgb[0], rgb[1], rgb[2], brightness_pct
+                rgb[0], rgb[1], rgb[2], brightness_pct,
+                color_order=self.iotbt_color_order,
             )
             _LOGGER.debug(
-                "IOTBT segment device: RGB=(%d,%d,%d), brightness=%d%% -> segment HSB",
-                rgb[0], rgb[1], rgb[2], brightness_pct
+                "IOTBT segment device: RGB=(%d,%d,%d), brightness=%d%%, order=%s -> segment HSB",
+                rgb[0], rgb[1], rgb[2], brightness_pct, self.iotbt_color_order
             )
         elif self.is_iotbt_v3:
             # IOTBT "v3" variant uses 0xE0 0x01 command with packed hue+sat
