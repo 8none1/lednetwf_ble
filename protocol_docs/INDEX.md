@@ -1,7 +1,7 @@
 # LEDnetWF BLE Protocol Documentation
 
-**Version**: 4.3
-**Updated**: 5 December 2026 (command audit against Dazzle Bright and ZENGGE, integration 3.0.0 + #161)
+**Version**: 4.6
+**Updated**: 14 December 2026 (`WiringType` values decoded, doc 19)
 
 These documents describe the Bluetooth protocol of Zengge-platform LED lights as used by the `lednetwf_ble` integration. The protocol was worked out from captures of the vendor apps, from the decompiled apps (the old Zengge Java app, and the Flutter apps Surplife and Dazzle Bright), and from tests on real lights.
 
