@@ -4,6 +4,36 @@ This document tracks significant findings and corrections made during the revers
 
 ## Documentation Errors Found and Fixed
 
+### The `wiringType` byte is a channel layout, not a colour order (issue #207)
+
+**Date**: 14 December 2026 (branch `docs/207-wiring-type-enum`)
+
+`19_iotbt_families_and_routing.md` said the last byte of the IC-type preview `E1 0A 01 <ic> <wiring>` was
+"the wiring type (1/2/3) or a `00`/`02` flag, not settled", and described the matching `E0 14` byte as a
+wiring type of "1, or 2 or 3 with the W both toggle". The 1/2/3 reading invited the obvious guess that it was
+an RGB/GRB/BRG ordering, in the way the legacy `62` family's `sort` byte is.
+
+It is not. The app's `WiringType` enum **[asm]** (`magichome2_control_page/share.dart:2130`, `WiringTypeExt.value`
+at `share.dart:696`, instances at `pp+0x1b5f0` in the Dazzle Bright constant pool) is:
+
+    0 none, 1 rgb, 2 rgbw, 3 rgbwBoth, 4 rgbcw, 5 rgbcwBoth, 6 dimw, 7 dimc, 8 cct
+
+That is how many channels the controller drives, and whether colour and white light together. The IC-type
+page's "W both" toggle is what picks 3 over 2 and 5 over 4 (`_onRgbBothChanged`,
+`symphony_settings_page/ic_type_page/effect.dart:665`). A plain addressable RGB strip sends 1, which is what
+the IOTBT812 `E0 14 00 <1-4> 01 90 00 01` capture shows.
+
+So the segment family really does carry no colour order anywhere. The IC index alone selects it, and that
+index comes from a list the app fetches from Zengge's cloud, so the bundle cannot tell us which index means
+which order.
+
+Also settled while reading: nothing in either app reorders colour channels on the phone. Every read of the IC
+and wiring fields in the whole disassembly sits inside the IC-type page, and `E1 03` carries the hue raw.
+Our `E1 03` for a solid colour is byte-identical to the app's (`buildHEXMultiCmd`,
+`magichome2_send_command/src/symphony_scene/builder.dart:4169`, twin `buildColorfulHEXCommand` at
+`symphony2.0_E1.dart:918`), so a light whose red and green are exchanged has the wrong IC index written to
+it, and the app would show the same swap. Issue #207 is a garland doing exactly that.
+
 ### Animated EC 13 effects fill every zone too (issue #191)
 
 **Date**: 12 December 2026 (branch `fix/191-animation-zone-fill`)

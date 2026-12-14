@@ -1,7 +1,7 @@
 # LEDnetWF BLE Protocol Documentation
 
-**Version**: 4.3
-**Updated**: 5 December 2026 (command audit against Dazzle Bright and ZENGGE, integration 3.0.0 + #161)
+**Version**: 4.6
+**Updated**: 14 December 2026 (`WiringType` values decoded, doc 19)
 
 These documents describe the Bluetooth protocol of Zengge-platform LED lights as used by the `lednetwf_ble` integration. The protocol was worked out from captures of the vendor apps, from the decompiled apps (the old Zengge Java app, and the Flutter apps Surplife and Dazzle Bright), and from tests on real lights.
 
@@ -182,6 +182,7 @@ How to repeat the decompile: [SNIFFING_BLE_TRAFFIC.md](../SNIFFING_BLE_TRAFFIC.m
 
 | Date | Changes |
 |------|---------|
+| 14 Dec 2026 | v4.6 - The `wiringType` byte of `E0 14` and `E1 0A` decoded as the app's `WiringType` enum (channel layout, not a colour order). Doc 19. |
 | 9 Dec 2026 | v4.5 - Whole-picture paint `59` on the FillLight 0x1D and on 0xA3 / 0xA4 / 0xA7 / 0xA9, from the ZENGGE app, tested on a 0x1D and a 0xA3. Doc 06. |
 | 8 Dec 2026 | v4.4 - Segment paint `E1 0D` (single LEDs) from a capture on product 170; state mode `66`. Docs 19 and 08. |
 | 5 Dec 2026 | v4.3 - Command audit against Dazzle Bright and ZENGGE. cmdId rules of both apps; MTU and CCCD order; `63` reply layout (points and segments big-endian after `00/01 63`); per-product IC tables for 0xA1-0xA9; `81` byte 4 is colour order plus wiring on SIMPLE products; `EA 81` SymphonyDeviceInfo tail; `EC 13` header fields and the version 6 rule; `E1 03` header; disagreement items 3, 7, 9, 16 and 20. |
