@@ -1325,7 +1325,7 @@ class LEDNetWFDevice:
 
     @property
     def iotbt_color_order(self) -> str:
-        """Strip data order used for segment-family static colour (E1 03).
+        """Strip data order used for segment-family commands (E1 03, E1 01, E1 05, E1 0D).
 
         The manual option wins; on auto it is the default for the lamp's
         (product ID, firmware version) in const.IOTBT_SEGMENT_DEFAULT_COLOR_ORDER,
@@ -3289,7 +3289,8 @@ class LEDNetWFDevice:
             if index:
                 await asyncio.sleep(paint.COMMAND_GAP_SECONDS)
             packet = protocol.build_iotbt_segment_paint_command(
-                leds, led_count, *colour, **self._paint_motion.command_args()
+                leds, led_count, *colour, **self._paint_motion.command_args(),
+                color_order=self.iotbt_color_order,
             )
             if not await self._send_command(packet):
                 return False
@@ -3916,6 +3917,7 @@ class LEDNetWFDevice:
                     self._advertised_product_id in IOTBT_NAMED_EFFECTS_BY_PRODUCT
                 ),
                 iotbt_mic_e010=self.uses_iotbt_mic_e010,
+                iotbt_color_order=self.iotbt_color_order,
             )
         if packet is None:
             return False

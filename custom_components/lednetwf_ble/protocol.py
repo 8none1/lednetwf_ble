@@ -1531,7 +1531,10 @@ def build_iotbt_effect_command(
     return wrap_command(raw_cmd, cmd_family=0x0a)
 
 
-def build_iotbt_music_command(effect_id: int, brightness: int = 100, sensitivity: int = 100) -> bytearray:
+def build_iotbt_music_command(
+    effect_id: int, brightness: int = 100, sensitivity: int = 100,
+    color_order: str = "RGB",
+) -> bytearray:
     """
     Build IOTBT music reactive command (0xE1 0x05 format).
 
@@ -1556,6 +1559,8 @@ def build_iotbt_music_command(effect_id: int, brightness: int = 100, sensitivity
             accepts is not known.
         brightness: Brightness percentage (0-100)
         sensitivity: Mic sensitivity percentage (0-100)
+        color_order: the strip's data order, see reorder_hue_for_strip; the six
+            palette colours are mapped to it. "RGB" changes nothing.
 
     Packet structure (raw payload, 54 bytes):
         Byte 0: 0xE1 - Music mode opcode
@@ -1595,6 +1600,13 @@ def build_iotbt_music_command(effect_id: int, brightness: int = 100, sensitivity
     raw_cmd[3] = brightness & 0xFF    # Brightness at offset 3
     raw_cmd[4] = effect_id & 0xFF     # Effect ID at offset 4
     raw_cmd[7] = sensitivity & 0xFF   # Sensitivity at offset 7
+
+    # Palette entries are A1 hs_hi hs_lo V from offset 30
+    if color_order != "RGB":
+        for offset in range(30, 54, 4):
+            raw_cmd[offset + 1], raw_cmd[offset + 2] = reorder_hs_for_strip(
+                raw_cmd[offset + 1], raw_cmd[offset + 2], color_order
+            )
 
     return wrap_command(raw_cmd, cmd_family=0x0a)
 
@@ -1694,6 +1706,42 @@ def reorder_rgb_for_strip(r: int, g: int, b: int, color_order: str = "RGB") -> t
         return r, g, b
     channels = {"R": r, "G": g, "B": b}
     return channels[color_order[0]], channels[color_order[1]], channels[color_order[2]]
+
+
+def reorder_hue_for_strip(hue: int, color_order: str = "RGB") -> int:
+    """Hue (degrees) that makes a hue-based command show `hue` on a strip of this order.
+
+    Permuting the channels of a colour moves its hue by an exact affine map
+    (hue -> base +/- hue, mod 360) and leaves saturation and value alone: a
+    swap of two channels mirrors the hue circle, a rotation of three shifts it
+    by 120. The map is read off reorder_rgb_for_strip: where it sends pure red
+    gives the base, where it sends pure green gives the sign. For GRB that is
+    120 - hue (red 0 -> green 120, green 120 -> red 0, blue 240 -> 240). "RGB"
+    and unknown orders return the hue unchanged.
+    """
+    if color_order == "RGB" or sorted(color_order) != ["B", "G", "R"]:
+        return hue
+    red = reorder_rgb_for_strip(255, 0, 0, color_order)
+    green = reorder_rgb_for_strip(0, 255, 0, color_order)
+    base = 120 * red.index(255)
+    sign = 1 if 120 * green.index(255) == (base + 120) % 360 else -1
+    return (base + sign * hue) % 360
+
+
+def reorder_hs_for_strip(hs_hi: int, hs_lo: int, color_order: str = "RGB") -> Tuple[int, int]:
+    """reorder_hue_for_strip on a packed (hue << 7) | saturation byte pair.
+
+    hs_hi is hue // 2 and bit 7 of hs_lo is the odd-hue bit (pack_hue_saturation),
+    so the map is done on the full 9-bit hue, not on hs_hi alone. A pair with
+    saturation 0 (white, grey, black) has no hue and is returned unchanged.
+    """
+    if color_order == "RGB" or sorted(color_order) != ["B", "G", "R"]:
+        return hs_hi, hs_lo
+    packed = ((hs_hi & 0xFF) << 8) | (hs_lo & 0xFF)
+    hue, sat = packed >> 7, packed & 0x7F
+    if sat == 0 or hue >= 360:
+        return hs_hi, hs_lo
+    return pack_hue_saturation(reorder_hue_for_strip(hue, color_order), sat)
 
 
 def build_iotbt_segment_color_command(
@@ -1937,7 +1985,10 @@ def iotbt_segment_scene_speed(effect_id: int) -> int | None:
     return scene.get("speed", IOTBT_SEGMENT_DEFAULT_SCENE_SPEED)
 
 
-def build_iotbt_segment_effect_command(effect_id: int, speed: int = 50, brightness: int = 100, segment_count: int = 100) -> bytearray:
+def build_iotbt_segment_effect_command(
+    effect_id: int, speed: int = 50, brightness: int = 100, segment_count: int = 100,
+    color_order: str = "RGB",
+) -> bytearray:
     """
     Build IOTBT segment effect (scene) command (0xE1 0x01 format).
 
@@ -1959,6 +2010,9 @@ def build_iotbt_segment_effect_command(effect_id: int, speed: int = 50, brightne
         here; the issue #139 reporter confirmed by eye that 20 visibly dims a
         running scene and 100 restores it.
     segment_count: unused (kept for signature compatibility).
+    color_order: the strip's data order, see reorder_hue_for_strip. The palette
+        is hue and saturation, so every colour entry's hue is mapped to the one
+        that shows the template's colour on that strip; "RGB" changes nothing.
     """
     speed = max(1, min(100, speed))
     brightness = max(1, min(100, brightness))
@@ -1980,6 +2034,8 @@ def build_iotbt_segment_effect_command(effect_id: int, speed: int = 50, brightne
         len(palette) & 0xFF,     # palette length
     ])
     for b1, b2, b3 in palette:
+        if color_order != "RGB":
+            b1, b2 = reorder_hs_for_strip(b1, b2, color_order)
         payload.extend([0xA1, b1 & 0xFF, b2 & 0xFF, b3 & 0xFF])
 
     # cmd_family 0x0B (no response) matches the app captures (issues #83, #97).
@@ -2131,6 +2187,7 @@ def build_iotbt_segment_paint_command(
     direction: int = IOTBT_SEGMENT_PAINT_DIRECTION,
     density: int = IOTBT_SEGMENT_PAINT_DENSITY,
     speed: int = IOTBT_SEGMENT_PAINT_SPEED,
+    color_order: str = "RGB",
 ) -> bytearray:
     """
     Build the segment-family paint command (0xE1 0x0D): one colour on chosen LEDs.
@@ -2158,6 +2215,10 @@ def build_iotbt_segment_paint_command(
     a picture takes one command per colour. The app's command for a colour
     carries every LED of that colour on its canvas, not only the ones just
     touched. cmdId 0x0A, as in the capture.
+
+    color_order: the strip's data order, see reorder_hue_for_strip. The colour
+    is hue and saturation, so the hue is mapped to the one that shows the
+    requested colour on that strip (not for saturation 0); "RGB" changes nothing.
     """
     if not 1 <= led_count <= IOTBT_SEGMENT_PAINT_MAX_LEDS:
         raise ValueError(f"led_count {led_count} outside 1-{IOTBT_SEGMENT_PAINT_MAX_LEDS}")
@@ -2165,7 +2226,11 @@ def build_iotbt_segment_paint_command(
     for led in leds:
         if 1 <= led <= led_count:
             mask[(led - 1) // 8] |= 0x80 >> ((led - 1) % 8)
-    hs_hi, hs_lo = pack_hue_saturation(hue % 360, max(0, min(100, saturation)))
+    saturation = max(0, min(100, saturation))
+    hue %= 360
+    if saturation and color_order != "RGB":
+        hue = reorder_hue_for_strip(hue, color_order)
+    hs_hi, hs_lo = pack_hue_saturation(hue, saturation)
     payload = bytearray(IOTBT_SEGMENT_PAINT_COMMAND)
     payload += bytes([
         motion & 0xFF,
@@ -2849,6 +2914,7 @@ def build_effect_command(
     iotbt_e0_product_id: int | None = None,
     iotbt_named_effect: bool = False,
     iotbt_mic_e010: bool = False,
+    iotbt_color_order: str = "RGB",
 ) -> bytearray | None:
     """
     Build effect command based on device effect type.
@@ -2903,10 +2969,14 @@ def build_effect_command(
             # Decode the effect ID and use music command
             music_effect_id = effect_id >> 8
             # Speed is used as sensitivity for music mode
-            return build_iotbt_music_command(music_effect_id, brightness, speed)
+            return build_iotbt_music_command(
+                music_effect_id, brightness, speed, color_order=iotbt_color_order
+            )
         else:
             # Regular effect (1-100) via 0xE0 0x02 command
-            return build_iotbt_segment_effect_command(effect_id, speed, brightness)
+            return build_iotbt_segment_effect_command(
+                effect_id, speed, brightness, color_order=iotbt_color_order
+            )
     elif effect_type == EffectType.IOTBT:
         # Standard IOTBT devices use different commands for regular effects vs music effects
         if effect_id >= 0x100 and iotbt_mic_e010:
