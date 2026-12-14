@@ -5,13 +5,15 @@ state frame the lamp sent back).
 """
 from __future__ import annotations
 
+import asyncio
 from unittest.mock import MagicMock
 
 import pytest
 
+from lednetwf_ble import device as device_mod
 from lednetwf_ble import protocol
 from lednetwf_ble.const import DEFAULT_EFFECT_SPEED
-from lednetwf_ble.device import LEDNetWFDevice
+from lednetwf_ble.device import LEDNetWFDevice, OWN_COMMAND_REPLY_IGNORE_SECONDS
 
 SERVICE_UUID_5A00 = "00005a00-0000-1000-8000-00805f9b34fb"
 ADV_IOTBTC68 = bytes.fromhex("80070865F0065C6800AA210A0107")
@@ -161,16 +163,99 @@ def test_scene_does_not_touch_brightness_or_effect(lamp):
     assert lamp.effect == "Summer Wind"
 
 
-def test_static_colour_frame_leaves_last_sent_colour(lamp):
-    # HA just sent a colour; the reply carries the colour from the command before.
+def test_static_colour_frame_within_window_is_dropped(lamp, monkeypatch):
+    # HA just sent a colour; the reply arriving within 2 s carries the colour
+    # from the command before and is dropped whole by _handle_state_frame.
+    now = 1000.0
+    monkeypatch.setattr(device_mod.time, "monotonic", lambda: now)
     lamp._rgb = (255, 0, 0)
     lamp._brightness = 200
     lamp._effect_speed = 42
-    lamp._parse_device_state2_response(STATIC_LAGGED)
+    lamp._last_command_time = now
+    now += OWN_COMMAND_REPLY_IGNORE_SECONDS - 0.1
+    lamp._handle_state_frame(STATIC_LAGGED)
     assert lamp.rgb_color == (255, 0, 0)
     assert lamp.brightness == 200
     assert lamp.effect_speed == 42
+    assert lamp._held_state_frame is None
+
+
+def test_static_colour_frame_after_window_applies(lamp, monkeypatch):
+    # After OWN_COMMAND_REPLY_IGNORE_SECONDS (or with no recent command), the
+    # static colour in STATIC_LAGGED (hue 139, sat 100, val 100) applies.
+    now = 1000.0
+    monkeypatch.setattr(device_mod.time, "monotonic", lambda: now)
+    lamp._rgb = (255, 0, 0)
+    lamp._brightness = 128
+    lamp._effect = "Summer Wind"
+    lamp._last_command_time = now
+    now += OWN_COMMAND_REPLY_IGNORE_SECONDS + 0.1
+    lamp._handle_state_frame(STATIC_LAGGED)
     assert lamp.is_on is True
+    assert lamp.rgb_color == protocol.hsv_to_rgb(139, 100, 100)
+    assert lamp.brightness == 255
+    assert lamp.effect is None
+
+
+def test_static_colour_query_reply_inside_window_applies(lamp, monkeypatch):
+    now = 1000.0
+    monkeypatch.setattr(device_mod.time, "monotonic", lambda: now)
+    lamp._last_command_time = now
+    now += 0.1
+    lamp._pending_state_response = asyncio.Event()
+    lamp._handle_state_frame(frame("23 24 01 32 f0 78 64 32 00 00"))  # blue at 50%
+    assert lamp.rgb_color == (0, 0, 255)
+    assert lamp.brightness == 128
+
+
+def test_static_colour_value_zero_does_not_overwrite_rgb(lamp):
+    lamp._rgb = (10, 20, 30)
+    lamp._brightness = 150
+    lamp._parse_device_state2_response(frame("23 24 01 32 f0 00 00 00 00 00"))
+    assert lamp.rgb_color == (10, 20, 30)
+    assert lamp.brightness == 150
+
+
+def test_static_colour_readback_undoes_grb_order(monkeypatch):
+    # Product 173 fw 0x22 (IOTBTF65) defaults to GRB: wire green (hue 120)
+    # on the lamp corresponds to requested red (255, 0, 0) in HA.
+    now = 1000.0
+    monkeypatch.setattr(device_mod.time, "monotonic", lambda: now)
+    adv_f65 = bytes.fromhex("80070865f0de4f6500ad220a010d")
+    f65 = make_device(adv_f65, "IOTBTF65")
+    assert f65.iotbt_color_order == "GRB"
+
+    # Wire hue 120 (3c 64 64) -> wire RGB (0, 255, 0) -> HA RGB (255, 0, 0)
+    f65._handle_state_frame(frame("23 24 01 32 f0 3c 64 64 00 00"))
+    assert f65.rgb_color == (255, 0, 0)
+    assert f65.brightness == 255
+
+    # Wire hue 0 (00 64 32) -> wire RGB (255, 0, 0) at 50% -> HA RGB (0, 255, 0)
+    f65._handle_state_frame(frame("23 24 01 32 f0 00 64 32 00 00"))
+    assert f65.rgb_color == (0, 255, 0)
+    assert f65.brightness == 128
+
+    # Wire blue (78 64 64) -> unchanged under GRB
+    f65._handle_state_frame(frame("23 24 01 32 f0 78 64 64 00 00"))
+    assert f65.rgb_color == (0, 0, 255)
+
+
+def test_segment_advert_reads_static_colour_with_reverse_order(monkeypatch):
+    now = 1000.0
+    monkeypatch.setattr(device_mod.time, "monotonic", lambda: now)
+    adv_f65 = bytes.fromhex("80070865f0de4f6500ad220a010d")
+    f65 = make_device(adv_f65, "IOTBTF65")
+    # V2 state bytes: power=0x23, mode=0x24 (static), fx=0x01, speed=0x32,
+    # type=0xF0, hs=0x3C64 (hue 120, sat 100), val=0x32 (50%), cct=0, cctV=0,
+    # plus 15 zero tail bytes to make 25 bytes total.
+    state = bytes.fromhex("23240132f03c64320000") + bytes(15)
+    assert f65.update_from_advertisement(
+        {0x5A5B: bytes([0x80]) + state + b"\x00"},
+        {SERVICE_UUID_5A00: adv_f65},
+    ) is True
+    assert f65.is_on is True
+    assert f65.rgb_color == (255, 0, 0)
+    assert f65.brightness == 128
 
 
 def test_white_mode_power_off(lamp):

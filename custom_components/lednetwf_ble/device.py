@@ -1955,15 +1955,13 @@ class LEDNetWFDevice:
                 self._segments, self._led_count, self._ic_type_id,
             )
 
-        # Segment IOTBT devices also report their output mode, effect speed and
-        # white-mode brightness here (layout in protocol.parse_iotbt_segment_state2).
-        # Only the fields the device updates straight away are applied:
-        #   - white mode: brightness from byte 15
-        #   - scene: effect speed from byte 9
-        # The colour fields (bytes 11-13) are deliberately not applied. They lag by
-        # one command, so after HA sends a colour the frame still carries the
-        # previous one and would make the colour picker jump back. The scene byte
-        # is not mapped to an effect name either, because several scenes in
+        # Segment IOTBT devices also report their output mode, colour, effect speed
+        # and white-mode brightness here (layout in protocol.parse_iotbt_segment_state2).
+        # The colour fields (bytes 11-13) lag by one command, so replies to our
+        # own commands (within OWN_COMMAND_REPLY_IGNORE_SECONDS) are dropped whole
+        # in _handle_state_frame; unsolicited updates and explicit query replies
+        # apply static colour after undoing the strip's iotbt_color_order. The
+        # scene byte is not mapped to an effect name because several scenes in
         # IOTBT_SEGMENT_EFFECTS share a scene byte.
         seg_state = protocol.parse_iotbt_segment_state2(data) if self.is_iotbt_segment else None
         if seg_state:
@@ -1984,10 +1982,28 @@ class LEDNetWFDevice:
                 self._brightness = round(white_pct * 255 / 100)
                 if self.has_segment_white:
                     self._white_mode = True
-            elif seg_state["is_static_colour"] and self.has_segment_white:
-                self._white_mode = False
-            elif seg_state["is_scene_mode"] and 1 <= seg_state["speed"] <= 100:
-                self._effect_speed = seg_state["speed"]
+                self._effect = None
+            elif seg_state["is_static_colour"]:
+                if self.has_segment_white:
+                    self._white_mode = False
+                self._effect = None
+                self._color_temp_kelvin = None
+                val = min(100, seg_state["value"])
+                if val > 0:
+                    wire_rgb = protocol.hsv_to_rgb(
+                        seg_state["hue"] % 360,
+                        min(100, seg_state["saturation"]),
+                        100,
+                    )
+                    self._rgb = protocol.unorder_rgb_for_strip(
+                        *wire_rgb, self.iotbt_color_order
+                    )
+                    self._brightness = round(val * 255 / 100)
+            elif seg_state["is_scene_mode"]:
+                if self.has_segment_white:
+                    self._white_mode = False
+                if 1 <= seg_state["speed"] <= 100:
+                    self._effect_speed = seg_state["speed"]
 
         # Ceiling lamps (product 61) report both halves: byte 16 says which is
         # lit, bytes 11-13 the ring's colour and bytes 14-15 the centre panel's
@@ -2275,7 +2291,7 @@ class LEDNetWFDevice:
         A reply to an explicit state query is always applied at once, because a
         caller is waiting on it.
 
-        On the E0 01 read-back products, a frame within
+        On the E0 01 read-back products and segment-family lights, a frame within
         OWN_COMMAND_REPLY_IGNORE_SECONDS of our last command is the light's
         reply to that command, which carries the state from before it (issue
         #114). HA keeps what it sent, so the frame is dropped whole. The
@@ -2285,7 +2301,7 @@ class LEDNetWFDevice:
         """
         since = time.monotonic() - self._last_command_time
         if (
-            (self.has_e0_readback or self.is_iotbt_curtain)
+            (self.has_e0_readback or self.is_iotbt_curtain or self.is_iotbt_segment)
             and self._pending_state_response is None
             and since < OWN_COMMAND_REPLY_IGNORE_SECONDS
         ):
@@ -3156,22 +3172,56 @@ class LEDNetWFDevice:
         speed: int = 75,
         brightness: int = 255,
     ) -> bool:
-        """Give each zone its own colour (E0 01 family; lednetwf_ble.set_zones).
+        """Give each zone its own colour (E0 01 and segment families; lednetwf_ble.set_zones).
 
-        colors[0] goes to zone 1. Each colour is (r, g, b) or (r, g, b, w),
-        0-255, where w is the warm-white LED. effect is a key of
-        IOTBT_E0_ZONE_EFFECTS: "static" sends EC 13 with the app's fixed
-        effect (16 zones, a shorter list repeats along the string), the others
-        the EC 13 animation with that effect byte. speed 1-100 (animations only),
-        brightness 0-255.
+        On the E0 01 family, colors[0] goes to zone 1, each colour is (r, g, b)
+        or (r, g, b, w) 0-255, effect is a key of IOTBT_E0_ZONE_EFFECTS
+        ("static" sends EC 13 fixed, the others EC 13 animations), speed 1-100
+        (animations only), brightness 0-255.
+
+        On IOTBT segment lights, only effect="static" is supported (E1 03 carries
+        up to 20 colour entries without animations); speed is ignored, a shorter
+        list repeats across 20 entries, and each colour follows iotbt_color_order.
         """
         from .const import IOTBT_E0_ZONE_EFFECTS
 
-        if not self.is_iotbt_e0:
+        if not (self.is_iotbt_e0 or self.is_iotbt_segment):
             _LOGGER.warning(
-                "%s: zone colours are only supported on the E0 01 string-light family",
+                "%s: zone colours are only supported on E0 01 and segment-family lights",
                 self._name,
             )
+            return False
+        if not colors:
+            _LOGGER.warning("%s: set_zones requires at least one colour", self._name)
+            return False
+        if self.is_iotbt_segment:
+            if effect != "static":
+                _LOGGER.warning(
+                    "%s: segment-family lights only support effect='static' in set_zones (got %r)",
+                    self._name, effect,
+                )
+                return False
+            clamped_brightness = max(0, min(255, brightness))
+            brightness_pct = (
+                max(1, round(clamped_brightness * 100 / 255))
+                if clamped_brightness > 0
+                else 0
+            )
+            packet = protocol.build_iotbt_segment_zones_command(
+                colors,
+                brightness=brightness_pct,
+                color_order=self.iotbt_color_order,
+            )
+            if await self._send_command(packet):
+                self._is_on = True
+                self._effect = None
+                self._white_mode = False
+                self._color_temp_kelvin = None
+                self._brightness = clamped_brightness
+                r, g, b = colors[0][:3]
+                self._rgb = (r, g, b)
+                self._notify_callbacks()
+                return True
             return False
         if effect not in IOTBT_E0_ZONE_EFFECTS:
             _LOGGER.warning("%s: unknown zone effect %r", self._name, effect)

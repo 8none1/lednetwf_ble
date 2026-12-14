@@ -57,15 +57,15 @@
   "services": {
     "set_zones": {
       "name": "Set zones",
-      "description": "Give each zone of an E0 01 family string light its own colour, held still or animated. The first colour goes to zone 1. See the README for examples.",
+      "description": "Give each zone of an E0 01 string light or IOTBT segment light its own colour. E0 01 lights support static and animated effects; segment lights support static (up to 20 zones). The first colour goes to zone 1. See the README for examples.",
       "fields": {
         "colors": {
           "name": "Colours",
-          "description": "One [R, G, B] or [R, G, B, W] per zone, each 0-255. W is the warm-white LED. A shorter list repeats along the string, so two colours give an alternating pattern; a longer one is cut to the number of zones the light reports. This is true of every effect, held still or animated."
+          "description": "One [R, G, B] (or [R, G, B, W] on E0 01) per zone, each 0-255. W is the warm-white LED. A shorter list repeats along the string, so two colours give an alternating pattern; a longer one is cut to the number of zones (20 on segment lights, or the LED count on E0 01)."
         },
         "effect": {
           "name": "Effect",
-          "description": "static holds each zone on its colour (the default). The others move the colours along the string."
+          "description": "static holds each zone on its colour (the default, and the only effect on segment lights). The others move the colours along E0 01 strings."
         },
         "speed": {
           "name": "Speed",

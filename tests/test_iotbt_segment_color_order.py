@@ -367,3 +367,197 @@ def test_non_segment_iotbt_effects_ignore_the_order():
     assert protocol.build_effect_command(
         EffectType.IOTBT_E0, 1, 50, 80, iotbt_color_order="GRB"
     ) == protocol.build_effect_command(EffectType.IOTBT_E0, 1, 50, 80)
+
+
+# ---- zones (E1 03 per-zone colour list) and reverse colour order ----------
+
+def zone_entries(packet: bytes) -> list[bytes]:
+    """All A1 hs_hi hs_lo V entries of an E1 03 frame."""
+    raw = bytes(packet[8:])
+    count = raw[6]
+    return [raw[7 + 4 * i: 11 + 4 * i] for i in range(count)]
+
+
+def test_segment_zones_two_colours_repeat_to_twenty_and_rgb_matches_single():
+    pkt = protocol.build_iotbt_segment_zones_command([(255, 0, 0), (0, 255, 0)])
+    assert pkt[7] == 0x0B
+    raw = bytes(pkt[8:])
+    assert raw[:7] == bytes.fromhex("e1030014000014")
+    entries = zone_entries(pkt)
+    assert len(entries) == 20
+    assert entries == [bytes.fromhex("a1006464"), bytes.fromhex("a13c6464")] * 10
+
+    # Single-colour list under RGB produces the exact same frame as single colour
+    assert protocol.build_iotbt_segment_zones_command(
+        [(0, 255, 133)], brightness=100, color_order="RGB"
+    ) == protocol.build_iotbt_segment_color_command(0, 255, 133, 100)
+    assert protocol.build_iotbt_segment_color_command(
+        colors=[(255, 0, 0), (0, 255, 0)]
+    ) == pkt
+
+
+def test_segment_zones_grb_reorders_every_entry():
+    pkt = protocol.build_iotbt_segment_zones_command(
+        [(255, 0, 0), (0, 255, 0), (0, 0, 255)],
+        brightness=50,
+        color_order="GRB",
+    )
+    entries = zone_entries(pkt)
+    assert len(entries) == 20
+    red_grb = bytes.fromhex("a13c6432")
+    green_grb = bytes.fromhex("a1006432")
+    blue_grb = bytes.fromhex("a1786432")
+    expected = ([red_grb, green_grb, blue_grb] * 7)[:20]
+    assert entries == expected
+
+
+def test_segment_zones_truncates_above_twenty_and_rejects_empty():
+    colors = [(i * 10 % 256, 0, 255) for i in range(25)]
+    pkt = protocol.build_iotbt_segment_zones_command(colors)
+    assert len(zone_entries(pkt)) == 20
+    assert pkt == protocol.build_iotbt_segment_zones_command(colors[:20])
+    with pytest.raises(ValueError):
+        protocol.build_iotbt_segment_zones_command([])
+
+
+@pytest.mark.parametrize("order", IOTBT_COLOR_ORDERS)
+def test_unorder_rgb_for_strip_inverts_reorder(order):
+    rgb = (11, 22, 33)
+    wire = protocol.reorder_rgb_for_strip(*rgb, order)
+    assert protocol.unorder_rgb_for_strip(*wire, order) == rgb
+
+
+def test_f65_set_zones_static_repeats_with_grb_and_ignores_speed():
+    d = make("IOTBTF65", ADV_IOTBTF65)
+    assert asyncio.run(
+        d.set_zones([(255, 0, 0), (0, 255, 0)], effect="static", speed=12, brightness=255)
+    )
+    assert len(d.sent) == 1
+    assert zone_entries(d.sent[0]) == [
+        bytes.fromhex("a13c6464"), bytes.fromhex("a1006464"),
+    ] * 10
+    assert d.is_on is True
+    assert d.effect is None
+    assert d.brightness == 255
+
+    # Brightness scales V; speed has no effect; RGB lamp leaves order alone
+    c68 = make("IOTBTC68", ADV_IOTBTC68)
+    assert asyncio.run(
+        c68.set_zones([(255, 0, 0), (0, 255, 0)], effect="static", speed=99, brightness=128)
+    )
+    assert zone_entries(c68.sent[0]) == [
+        bytes.fromhex("a1006432"), bytes.fromhex("a13c6432"),
+    ] * 10
+
+
+def test_segment_set_zones_rejects_unsupported_effect_with_warning(caplog):
+    d = make("IOTBTF65", ADV_IOTBTF65)
+    for bad_effect in ("loop_right", "breath", "spin"):
+        assert asyncio.run(d.set_zones([(255, 0, 0)], effect=bad_effect)) is False
+    assert d.sent == []
+    assert any("static" in r.getMessage() for r in caplog.records)
+
+
+def test_telink_device_rejects_set_zones():
+    d = make("IOTBT812", bytes.fromhex("80070865F017581200C20E030105"))
+    assert asyncio.run(d.set_zones([(255, 0, 0)])) is False
+    assert d.sent == []
+
+
+def test_light_async_set_zones_allows_segment_and_validates_effect(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    import lednetwf_ble
+
+    # Load light.py with minimal Home Assistant stubs and restore sys.modules afterwards.
+    for name in list(sys.modules):
+        if name == "homeassistant" or name.startswith("homeassistant."):
+            monkeypatch.delitem(sys.modules, name, raising=False)
+    had_attr = hasattr(lednetwf_ble, "light")
+    saved_attr = getattr(lednetwf_ble, "light", None)
+    saved_light = sys.modules.pop("lednetwf_ble.light", None)
+
+    def _mod(name, **attrs):
+        import types
+        m = types.ModuleType(name)
+        for k, v in attrs.items():
+            setattr(m, k, v)
+        monkeypatch.setitem(sys.modules, name, m)
+        return m
+
+    try:
+        if "voluptuous" not in sys.modules:
+            _mod("voluptuous", **{n: MagicMock() for n in (
+                "Required", "Optional", "Exclusive", "All", "Any", "Coerce", "Range", "Length",
+                "ExactSequence", "In",
+            )})
+        _mod("homeassistant")
+        _mod("homeassistant.components")
+        _mod(
+            "homeassistant.components.light",
+            **{n: n.lower() for n in (
+                "ATTR_BRIGHTNESS", "ATTR_COLOR_TEMP_KELVIN", "ATTR_EFFECT", "ATTR_HS_COLOR",
+                "ATTR_RGB_COLOR", "ATTR_TRANSITION", "ATTR_WHITE",
+            )},
+            ColorMode=MagicMock(),
+            LightEntity=type("LightEntity", (), {}),
+            LightEntityFeature=MagicMock(),
+        )
+        _mod("homeassistant.config_entries", ConfigEntry=MagicMock)
+        _mod("homeassistant.core", HomeAssistant=MagicMock, ServiceCall=MagicMock, callback=lambda f: f)
+        exc = _mod(
+            "homeassistant.exceptions",
+            HomeAssistantError=type("HomeAssistantError", (Exception,), {}),
+        )
+        exc.ServiceValidationError = type("ServiceValidationError", (exc.HomeAssistantError,), {})
+        helpers = _mod("homeassistant.helpers")
+        helpers.device_registry = _mod("homeassistant.helpers.device_registry", CONNECTION_BLUETOOTH="bluetooth", DeviceInfo=dict)
+        helpers.config_validation = _mod("homeassistant.helpers.config_validation", **{n: MagicMock() for n in ("ensure_list", "byte", "boolean", "string")})
+        helpers.entity_platform = _mod("homeassistant.helpers.entity_platform", AddEntitiesCallback=MagicMock(), async_get_current_platform=MagicMock())
+
+        from lednetwf_ble import light
+
+        d = make("IOTBTF65", ADV_IOTBTF65)
+        d._command_lock = asyncio.Lock()
+        entity = light.LEDNetWFLight.__new__(light.LEDNetWFLight)
+        entity._device = d
+        entity.entity_id = "light.iotbtf65"
+        entity.async_write_ha_state = MagicMock()
+
+        call_ok = SimpleNamespace(data={
+            "colors": [(255, 0, 0), (0, 255, 0)],
+            "effect": "static",
+            "speed": 50,
+            light.ATTR_BRIGHTNESS: 255,
+        })
+        asyncio.run(light._async_set_zones(entity, call_ok))
+        assert len(d.sent) == 1
+        entity.async_write_ha_state.assert_called_once()
+
+        call_bad_effect = SimpleNamespace(data={
+            "colors": [(255, 0, 0)],
+            "effect": "loop_right",
+            "speed": 50,
+            light.ATTR_BRIGHTNESS: 255,
+        })
+        with pytest.raises(light.ServiceValidationError, match="static"):
+            asyncio.run(light._async_set_zones(entity, call_bad_effect))
+        assert len(d.sent) == 1
+
+        telink = make("IOTBT812", bytes.fromhex("80070865F017581200C20E030105"))
+        telink._command_lock = asyncio.Lock()
+        entity_telink = light.LEDNetWFLight.__new__(light.LEDNetWFLight)
+        entity_telink._device = telink
+        entity_telink.entity_id = "light.iotbt812"
+        with pytest.raises(light.ServiceValidationError, match="segment"):
+            asyncio.run(light._async_set_zones(entity_telink, call_ok))
+    finally:
+        if saved_light is not None:
+            sys.modules["lednetwf_ble.light"] = saved_light
+        else:
+            sys.modules.pop("lednetwf_ble.light", None)
+        if had_attr:
+            setattr(lednetwf_ble, "light", saved_attr)
+        elif hasattr(lednetwf_ble, "light"):
+            delattr(lednetwf_ble, "light")

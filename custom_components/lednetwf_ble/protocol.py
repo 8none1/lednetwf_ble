@@ -1708,6 +1708,18 @@ def reorder_rgb_for_strip(r: int, g: int, b: int, color_order: str = "RGB") -> t
     return channels[color_order[0]], channels[color_order[1]], channels[color_order[2]]
 
 
+def unorder_rgb_for_strip(r: int, g: int, b: int, color_order: str = "RGB") -> tuple[int, int, int]:
+    """Inverse of reorder_rgb_for_strip: recover the requested RGB from wire RGB.
+
+    For involutions (RGB, GRB, RBG, BGR) this equals reorder_rgb_for_strip; for
+    the 3-cycles BRG and GBR it applies the inverse permutation.
+    """
+    if color_order == "RGB" or sorted(color_order) != ["B", "G", "R"]:
+        return r, g, b
+    channels = {color_order[0]: r, color_order[1]: g, color_order[2]: b}
+    return channels["R"], channels["G"], channels["B"]
+
+
 def reorder_hue_for_strip(hue: int, color_order: str = "RGB") -> int:
     """Hue (degrees) that makes a hue-based command show `hue` on a strip of this order.
 
@@ -1744,9 +1756,63 @@ def reorder_hs_for_strip(hs_hi: int, hs_lo: int, color_order: str = "RGB") -> Tu
     return pack_hue_saturation(reorder_hue_for_strip(hue, color_order), sat)
 
 
-def build_iotbt_segment_color_command(
-    r: int, g: int, b: int, brightness: int = 100, segment_count: int = 20,
+IOTBT_SEGMENT_MAX_ZONES: Final = 20
+
+
+def build_iotbt_segment_zones_command(
+    colors: list[tuple[int, ...]] | tuple[tuple[int, ...], ...],
+    brightness: int = 100,
+    segment_count: int = IOTBT_SEGMENT_MAX_ZONES,
     color_order: str = "RGB",
+) -> bytearray:
+    """Build IOTBT segment-family E1 03 command with up to 20 zone colours.
+
+    Format matches build_iotbt_segment_color_command:
+        E1 03 <preview 00> <count> 00 00 <count> + count * [A1 hs_hi hs_lo V]
+
+    A colour list shorter than segment_count is repeated via fill_zone_colours;
+    a longer list is truncated to segment_count (capped at 20). Each colour is
+    mapped through reorder_rgb_for_strip before HSV conversion, and V keeps the
+    same brightness * vf rounding as build_iotbt_segment_color_command.
+    """
+    if not colors:
+        raise ValueError("colors must not be empty")
+    count = max(1, min(IOTBT_SEGMENT_MAX_ZONES, segment_count))
+    filled = fill_zone_colours(list(colors), count)
+
+    raw_cmd = bytearray([
+        0xE1, 0x03,
+        0x00,             # preview flag (00 = commit)
+        count & 0xFF,     # constant 0x14 in the app (20 by default here)
+        0x00, 0x00,       # flag, then 00
+        count & 0xFF,     # entry count (max 20)
+    ])
+
+    for colour in filled:
+        r, g, b = colour[:3]
+        r, g, b = reorder_rgb_for_strip(r, g, b, color_order)
+        # HSV as floats (hue 0-1, sat 0-1, value 0-1), then rounded like the app.
+        # int(x + 0.5) is Dart's round() for the non-negative values here; Python's
+        # round() would send halves to the even neighbour instead.
+        hf, sf, vf = colorsys.rgb_to_hsv(r / 255.0, g / 255.0, b / 255.0)
+        h = int(hf * 360 + 0.5) & 0x1FF
+        s = max(0, min(100, int(sf * 100 + 0.5)))
+        hs_hi, hs_lo = pack_hue_saturation(h, s)
+        combined_bright = max(1, min(100, int(brightness * vf + 0.5)))
+        raw_cmd.extend([0xA1, hs_hi, hs_lo, combined_bright & 0xFF])
+
+    # No checksum for this command format.
+    # cmd_family 0x0B matches the app capture (issue #83 findings: `0B E1 03 ...`);
+    # the app uses 0x0A only for queries.
+    return wrap_command(raw_cmd, cmd_family=0x0B)
+
+
+def build_iotbt_segment_color_command(
+    r: int = 0, g: int = 0, b: int = 0, brightness: int = 100,
+    segment_count: int = IOTBT_SEGMENT_MAX_ZONES,
+    color_order: str = "RGB",
+    *,
+    colors: list[tuple[int, ...]] | tuple[tuple[int, ...], ...] | None = None,
 ) -> bytearray:
     """
     Build IOTBT segment-based color command (0xE1 0x03 format).
@@ -1776,57 +1842,27 @@ def build_iotbt_segment_color_command(
     V; Dazzle is followed here. The value is scaled by brightness before it is
     rounded, so at brightness 100 the byte is the app's round(value * 100).
 
-    This sets all segments to the same color. For individual segment control,
-    the segment_data would contain different values per segment.
+    When colors is None, sets all segments to (r, g, b). When colors is given,
+    passes that list through build_iotbt_segment_zones_command.
 
     Args:
         r, g, b: RGB color values (0-255)
         brightness: Overall brightness percentage (0-100)
-        segment_count: Number of segments (default 20)
+        segment_count: Number of segments (default 20, max 20)
         color_order: the strip's data order, see reorder_rgb_for_strip. Applied
             to the colour before the HSV conversion; "RGB" changes nothing.
+        colors: Optional list of (r, g, b) tuples for per-zone colours.
 
     Returns:
         Wrapped command packet
     """
-    r, g, b = reorder_rgb_for_strip(r, g, b, color_order)
-    # HSV as floats (hue 0-1, sat 0-1, value 0-1), then rounded like the app.
-    # int(x + 0.5) is Dart's round() for the non-negative values here; Python's
-    # round() would send halves to the even neighbour instead.
-    hf, sf, vf = colorsys.rgb_to_hsv(r / 255.0, g / 255.0, b / 255.0)
-    h = int(hf * 360 + 0.5) & 0x1FF
-    s = max(0, min(100, int(sf * 100 + 0.5)))
-
-    # Hue and saturation share two bytes: (hue << 7) | sat. The high byte is
-    # hue // 2; the odd-hue bit lands in bit 7 of the low byte.
-    hs_hi, hs_lo = pack_hue_saturation(h, s)
-
-    # Combine brightness from both sources
-    # RGB value gives us "color intensity", brightness param is overall
-    combined_bright = max(1, min(100, int(brightness * vf + 0.5)))
-
-    # Build header: E1 03 <preview> <14> <flag> 00 <count>
-    raw_cmd = bytearray([
-        0xE1, 0x03,
-        0x00,                       # preview flag (00 = commit)
-        segment_count & 0xFF,       # constant 0x14 in the app (20 by default here)
-        0x00, 0x00,                 # flag, then 00
-        segment_count & 0xFF,       # entry count (max 20)
-    ])
-
-    # Add segment data - all segments get same color
-    for _ in range(segment_count):
-        raw_cmd.extend([
-            0xA1,                    # Colour entry marker
-            hs_hi,                   # Packed hue+sat, high byte (hue // 2)
-            hs_lo,                   # Packed hue+sat, low byte (sat, +128 on odd hue)
-            combined_bright & 0xFF   # Brightness (0-100)
-        ])
-
-    # No checksum for this command format.
-    # cmd_family 0x0B matches the app capture (issue #83 findings: `0B E1 03 ...`);
-    # the app uses 0x0A only for queries.
-    return wrap_command(raw_cmd, cmd_family=0x0B)
+    zone_colors = colors if colors is not None else [(r, g, b)]
+    return build_iotbt_segment_zones_command(
+        zone_colors,
+        brightness=brightness,
+        segment_count=segment_count,
+        color_order=color_order,
+    )
 
     
 # Per-scene templates for the IOTBT segment effect list (0xE1 0x01 command).

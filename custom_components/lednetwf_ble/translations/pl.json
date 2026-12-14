@@ -54,15 +54,15 @@
   "services": {
     "set_zones": {
       "name": "Ustaw strefy",
-      "description": "Nadaj każdej strefie girlandy z rodziny E0 01 własny kolor, stały lub animowany. Pierwszy kolor trafia do strefy 1. Przykłady w README.",
+      "description": "Nadaj każdej strefie girlandy z rodziny E0 01 lub lampy segmentowej IOTBT własny kolor. Lampy E0 01 obsługują tryb stały i animacje; lampy segmentowe obsługują tryb static (do 20 stref). Pierwszy kolor trafia do strefy 1. Przykłady w README.",
       "fields": {
         "colors": {
           "name": "Kolory",
-          "description": "Jedno [R, G, B] lub [R, G, B, W] na strefę, każda wartość 0-255. W to dioda ciepłej bieli. Tryb statyczny przyjmuje do 16 kolorów i powtarza krótszą listę wzdłuż girlandy; animacje przyjmują do 30."
+          "description": "Jedno [R, G, B] (lub [R, G, B, W] w E0 01) na strefę, każda wartość 0-255. W to dioda ciepłej bieli. Krótsza lista powtarza się wzdłuż girlandy; dłuższa jest przycinana do liczby stref (20 dla lamp segmentowych, liczba diod dla E0 01)."
         },
         "effect": {
           "name": "Efekt",
-          "description": "static trzyma każdą strefę w jej kolorze (domyślnie). Pozostałe przesuwają kolory wzdłuż girlandy."
+          "description": "static trzyma każdą strefę w jej kolorze (domyślnie i jedyny tryb dla lamp segmentowych). Pozostałe przesuwają kolory wzdłuż girlandy E0 01."
         },
         "speed": {
           "name": "Prędkość",

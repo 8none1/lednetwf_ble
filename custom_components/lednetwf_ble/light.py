@@ -56,7 +56,8 @@ async def async_setup_entry(
     async_add_entities(entities)
 
     # lednetwf_ble.set_zones: a colour per zone on E0 01 string lights
-    # (E1 23 static paint, EC 13 animations). Documented in README.md.
+    # (EC 13) and IOTBT segment lights (E1 03 static, up to 20 entries).
+    # Documented in README.md.
     platform = entity_platform.async_get_current_platform()
     platform.async_register_entity_service(
         SERVICE_SET_ZONES,
@@ -269,15 +270,25 @@ async def _async_set_channel_power(entity: LightEntity, call: ServiceCall) -> No
 async def _async_set_zones(entity: LightEntity, call: ServiceCall) -> None:
     """Handle lednetwf_ble.set_zones for one targeted light."""
     device = getattr(entity, "_device", None)
-    if not isinstance(entity, LEDNetWFLight) or device is None or not device.is_iotbt_e0:
+    if (
+        not isinstance(entity, LEDNetWFLight)
+        or device is None
+        or not (device.is_iotbt_e0 or device.is_iotbt_segment)
+    ):
         raise ServiceValidationError(
             f"{entity.entity_id} does not support zone colours: set_zones only "
-            "works on E0 01 family string lights"
+            "works on E0 01 string lights and segment-family lights"
+        )
+    effect = call.data["effect"]
+    if device.is_iotbt_segment and effect != "static":
+        raise ServiceValidationError(
+            f"{entity.entity_id} only supports effect 'static' in set_zones "
+            f"(got {effect!r})"
         )
     async with device.command_lock:
         ok = await device.set_zones(
             list(call.data["colors"]),
-            call.data["effect"],
+            effect,
             call.data["speed"],
             call.data[ATTR_BRIGHTNESS],
         )
