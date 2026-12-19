@@ -3632,6 +3632,15 @@ def product_id_from_name(device_name: str | None) -> int | None:
     if not device_name:
         return None
 
+    # Some lights pad the advertised name to the full GAP field with NULs, and
+    # Home Assistant keeps the padding: issue #209 reported a dimmer called
+    # "LEDnetWF020041605CF7" followed by six 0x00, which failed the 20-character
+    # check below and so was set up with no product ID at all. Strip the padding
+    # (and any surrounding space) before measuring the name.
+    device_name = device_name.replace("\x00", "").strip()
+    if not device_name:
+        return None
+
     upper = device_name.upper()
 
     # IOTBT family: identified purely by name prefix (same rule as the manufacturer

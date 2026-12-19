@@ -76,3 +76,34 @@ def test_iotbt_entry_is_unchanged():
     d = make_device("IOTBT812", 0x00)
     assert d.product_id == 0x00
     assert d.is_iotbt is True
+
+
+# ----- issue #209: a NUL-padded name -----
+
+# The reporter's dimmer: product 0x41, MAC E4:98:BB:60:5C:F7, advertised with
+# the name padded to 26 characters with NULs. Without the padding stripped the
+# name was 26 characters long, so the product ID in it was missed and the light
+# was set up by probing, which left it with on/off only and no brightness.
+PADDED_DIMMER_NAME = "LEDnetWF020041605CF7" + "\x00" * 6
+
+
+def test_known_product_id_from_name_strips_nul_padding():
+    assert known_product_id_from_name(PADDED_DIMMER_NAME) == 0x41
+
+
+def test_known_product_id_from_name_strips_trailing_space():
+    assert known_product_id_from_name(REPORTER_NAME + "  ") == 0x08
+
+
+def test_known_product_id_from_name_handles_padding_only():
+    assert known_product_id_from_name("\x00\x00") is None
+
+
+def test_padded_name_entry_without_a_product_id_becomes_a_dimmer():
+    d = LEDNetWFDevice(
+        MagicMock(), "E4:98:BB:60:5C:F7", PADDED_DIMMER_NAME, product_id=None
+    )
+    assert d.product_id == 0x41
+    assert d.has_dim is True
+    assert d.has_brightness_cmd is True
+    assert d._capabilities["name"] == "Ctrl_Dim"
