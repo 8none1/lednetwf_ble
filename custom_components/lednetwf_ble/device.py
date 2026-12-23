@@ -25,6 +25,7 @@ from .const import (
     KEEPALIVE_RETRY_MIN,
     KEEPALIVE_RETRY_MAX,
     KEEPALIVE_RECONNECT_DELAY,
+    CLEANUP_DISCONNECT_TIMEOUT,
     WRITE_CHARACTERISTIC_UUID,
     NOTIFY_CHARACTERISTIC_UUID,
     DEFAULT_DISCONNECT_DELAY,
@@ -1436,6 +1437,7 @@ class LEDNetWFDevice:
         )
 
         client = await connect()
+        cleared = False
         try:
             missing = _missing_characteristics(client)
             if missing:
@@ -1443,16 +1445,25 @@ class LEDNetWFDevice:
                     "Service table of %s has no %s, clearing the cache and reconnecting",
                     self._name, ", ".join(missing),
                 )
-                await client.clear_cache()
+                cleared = await client.clear_cache()
                 # A disconnect that fails ends the attempt: no second client over
                 # a link that may still be up. The next command starts clean.
                 await client.disconnect()
-                client = await connect()
+                # The retry asks for discovery rather than the cache, so recovery
+                # does not rest on the clear having emptied every cache the
+                # backend consults. One attempt: the first connect proved the
+                # link, and a second round of retries would hold the connect
+                # lock, and every command queued behind it, for minutes.
+                client = await connect(use_services_cache=False, max_attempts=1)
                 missing = _missing_characteristics(client)
 
             if missing:
                 raise BleakError(
-                    f"Characteristic {missing[0]} not found after refreshing the service cache"
+                    f"Characteristic {', '.join(missing)} not found "
+                    + (
+                        "after refreshing the service cache" if cleared
+                        else "and the service cache could not be cleared"
+                    )
                 )
 
             await client.start_notify(NOTIFY_CHARACTERISTIC_UUID, self._on_notification)
@@ -1465,11 +1476,16 @@ class LEDNetWFDevice:
             # BleakError and the BlueZ backend's 10 s TimeoutError alone.
             # CancelledError is not an Exception, so a cancel still propagates.
             with contextlib.suppress(Exception):
-                await client.disconnect()
+                await asyncio.wait_for(client.disconnect(), CLEANUP_DISCONNECT_TIMEOUT)
             if isinstance(ex, TimeoutError):
                 # An ESPHome proxy that does not answer raises TimeoutError, not
                 # BleakError, and callers treat only a BleakError as a failed connect.
                 raise BleakError(f"Timed out refreshing the connection: {ex}") from ex
+            if isinstance(ex, Exception) and not isinstance(ex, BleakError):
+                # Same reason: _send_command and the keep-alive loop turn a
+                # BleakError into a logged failure, and anything else into a
+                # traceback on the service call that asked for the light.
+                raise BleakError(f"{type(ex).__name__} while connecting: {ex}") from ex
             raise
 
         return client
@@ -1615,19 +1631,24 @@ class LEDNetWFDevice:
 
     async def _disconnect(self) -> None:
         """Disconnect from the device."""
-        if self._client and self._client.is_connected:
+        client = self._client
+        if client and client.is_connected:
             _LOGGER.debug("Disconnecting from %s", self._name)
             try:
-                await self._client.stop_notify(NOTIFY_CHARACTERISTIC_UUID)
+                await client.stop_notify(NOTIFY_CHARACTERISTIC_UUID)
             except BleakError:
                 pass
             try:
-                await self._client.disconnect()
+                await client.disconnect()
             except BleakError:
                 pass
             self._last_disconnect_time = time.monotonic()
             self._schedule_availability_check()
-        self._client = None
+        if self._client is client:
+            # A reconnect that finished while this one was awaiting its
+            # disconnect has stored a live client, which must not be dropped:
+            # the next command would open a second link over the first.
+            self._client = None
 
     @callback
     def _on_disconnected(self, client: BleakClient) -> None:

@@ -28,7 +28,12 @@ class _Client:
         self.services = MagicMock()
         self.services.get_characteristic = lambda uuid: MagicMock() if uuid in uuids else None
         self.start_notify = AsyncMock(side_effect=lambda *a: events.append(f"{name}.start_notify"))
-        self.clear_cache = AsyncMock(side_effect=lambda: events.append(f"{name}.clear_cache"))
+        self.stop_notify = AsyncMock()
+        def cleared() -> bool:
+            events.append(f"{name}.clear_cache")
+            return True  # as BleakClientWithServiceCache.clear_cache reports a real clear
+
+        self.clear_cache = AsyncMock(side_effect=cleared)
         self.disconnect = AsyncMock(side_effect=lambda: events.append(f"{name}.disconnect"))
 
 
@@ -226,3 +231,109 @@ def test_a_failed_connect_is_not_a_dropped_link(monkeypatch: pytest.MonkeyPatch)
     assert events == ["connect", "client.disconnect"]
     assert lamp._last_disconnect_time == float("-inf")
     assert not lamp._link_lost.is_set()
+
+
+def test_the_retry_asks_for_discovery_and_one_attempt(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Recovery must not rest on the clear having emptied every cache the backend consults."""
+    events: list[str] = []
+    stale = _Client("stale", (), events)
+    fresh = _Client("fresh", BOTH, events)
+    queue = iter([stale, fresh])
+    calls: list[dict] = []
+
+    async def connect(*args, **kwargs) -> _Client:
+        calls.append(kwargs)
+        return next(queue)
+
+    monkeypatch.setattr(device_mod, "establish_connection", connect)
+    lamp = LEDNetWFDevice(MagicMock(), "AA:BB:CC:DD:EE:FF", "IOTBT2D9", product_id=0x00)
+
+    assert asyncio.run(lamp._ensure_connected()) is fresh
+
+    assert calls[0]["use_services_cache"] is True
+    assert calls[0]["max_attempts"] == 3
+    assert calls[1]["use_services_cache"] is False
+    assert calls[1]["max_attempts"] == 1
+
+
+def test_both_missing_characteristics_are_named(monkeypatch: pytest.MonkeyPatch) -> None:
+    events: list[str] = []
+    first = _Client("first", (), events)
+    second = _Client("second", (), events)
+    lamp = _lamp(monkeypatch, [first, second], events)
+
+    with pytest.raises(device_mod.BleakError) as raised:
+        asyncio.run(lamp._ensure_connected())
+
+    assert WRITE_CHARACTERISTIC_UUID in str(raised.value)
+    assert NOTIFY_CHARACTERISTIC_UUID in str(raised.value)
+    assert "after refreshing the service cache" in str(raised.value)
+
+
+def test_a_cache_that_could_not_be_cleared_says_so(monkeypatch: pytest.MonkeyPatch) -> None:
+    """clear_cache returns False on a bleak build without it, so the log must not claim a refresh."""
+    events: list[str] = []
+    first = _Client("first", (), events)
+    first.clear_cache.side_effect = None
+    first.clear_cache.return_value = False
+    second = _Client("second", (), events)
+    lamp = _lamp(monkeypatch, [first, second], events)
+
+    with pytest.raises(device_mod.BleakError, match="could not be cleared"):
+        asyncio.run(lamp._ensure_connected())
+
+
+def test_any_connect_error_reaches_the_caller_as_a_bleak_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """_send_command and the keep-alive loop turn a BleakError into a logged failure."""
+    events: list[str] = []
+    stale = _Client("stale", (), events)
+    stale.clear_cache.side_effect = AttributeError("'NoneType' object has no attribute 'clear_cache'")
+    lamp = _lamp(monkeypatch, [stale], events)
+
+    with pytest.raises(device_mod.BleakError, match="AttributeError while connecting"):
+        asyncio.run(lamp._ensure_connected())
+
+    assert events == ["connect", "stale.disconnect"]
+    assert lamp._client is None
+
+
+def test_the_cleanup_disconnect_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A disconnect that never answers must not hold the config flow's 15 s budget."""
+    monkeypatch.setattr(device_mod, "CLEANUP_DISCONNECT_TIMEOUT", 0.01)
+    events: list[str] = []
+    client = _Client("client", BOTH, events)
+    client.start_notify.side_effect = device_mod.BleakError("Characteristic ff02 was not found!")
+
+    async def hang() -> None:
+        await asyncio.Event().wait()
+
+    client.disconnect.side_effect = hang
+    lamp = _lamp(monkeypatch, [client], events)
+
+    with pytest.raises(device_mod.BleakError, match="ff02"):
+        asyncio.run(lamp._ensure_connected())
+
+    assert lamp._client is None
+
+
+def test_disconnect_keeps_a_client_stored_while_it_was_running(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The idle timer's disconnect must not drop a reconnect that finished meanwhile."""
+    events: list[str] = []
+    old = _Client("old", BOTH, events)
+    fresh = _Client("fresh", BOTH, events)
+    lamp = _lamp(monkeypatch, [], events)
+    lamp._client = old
+
+    async def replace() -> None:
+        events.append("old.disconnect")
+        lamp._client = fresh  # a reconnect finishing mid-disconnect
+
+    old.disconnect.side_effect = replace
+
+    asyncio.run(lamp._disconnect())
+
+    assert lamp._client is fresh
