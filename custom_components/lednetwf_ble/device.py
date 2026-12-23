@@ -5,10 +5,12 @@ Handles BLE connection, state management, and command sending.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import dataclasses
 import logging
 import time
 import warnings
+from functools import partial
 from typing import Any, Callable
 
 from bleak import BleakClient
@@ -141,6 +143,15 @@ def _client_mtu(client: Any) -> int | None:
     if isinstance(mtu, int) and not isinstance(mtu, bool) and mtu > 3:
         return mtu
     return None
+
+
+def _missing_characteristics(client: BleakClient) -> list[str]:
+    """Return the write and notify characteristic UUIDs absent from the client's service table."""
+    return [
+        uuid
+        for uuid in (WRITE_CHARACTERISTIC_UUID, NOTIFY_CHARACTERISTIC_UUID)
+        if client.services.get_characteristic(uuid) is None
+    ]
 
 
 class LEDNetWFDevice:
@@ -1406,6 +1417,62 @@ class LEDNetWFDevice:
             except Exception as ex:
                 _LOGGER.exception("Error in callback: %s", ex)
 
+    async def _connect_client(self, ble_device: BLEDevice, max_attempts: int) -> BleakClient:
+        """Connect, check the service table, start notifications, and return the client.
+
+        The cached table can go stale (a light's GATT layout can change under
+        the cache), and start_notify would then fail on every command until
+        Home Assistant restarts.
+        """
+        connect = partial(
+            establish_connection,
+            BleakClientWithServiceCache,
+            ble_device,
+            self._name,
+            disconnected_callback=self._on_disconnected,
+            use_services_cache=True,
+            ble_device_callback=lambda: self._ble_device,
+            max_attempts=max_attempts,
+        )
+
+        client = await connect()
+        try:
+            missing = _missing_characteristics(client)
+            if missing:
+                _LOGGER.debug(
+                    "Service table of %s has no %s, clearing the cache and reconnecting",
+                    self._name, ", ".join(missing),
+                )
+                await client.clear_cache()
+                # Best effort: the reconnect and its table check are what matter.
+                with contextlib.suppress(BleakError, TimeoutError):
+                    await client.disconnect()
+                client = await connect()
+                missing = _missing_characteristics(client)
+
+            if missing:
+                raise BleakError(
+                    f"Characteristic {missing[0]} not found after refreshing the service cache"
+                )
+
+            await client.start_notify(NOTIFY_CHARACTERISTIC_UUID, self._on_notification)
+        except BaseException as ex:
+            # A link nobody holds locks the light out of its own app (one central
+            # at a time), so every exit before the caller owns the client
+            # disconnects first. Cancellation included: the setup timeout in
+            # config_flow cancels a connect in progress. The disconnect's own
+            # error (bleak's BlueZ backend times it out at 10 s) must not
+            # replace the one being raised.
+            with contextlib.suppress(BleakError, TimeoutError):
+                await client.disconnect()
+            if isinstance(ex, TimeoutError):
+                # An ESPHome proxy that does not answer raises TimeoutError, not
+                # BleakError, and callers treat only a BleakError as a failed connect.
+                raise BleakError(f"Timed out refreshing the connection: {ex}") from ex
+            raise
+
+        return client
+
     async def _ensure_connected(self, quiet: bool = False) -> BleakClient:
         """Ensure we have an active BLE connection."""
         if self._disconnect_timer:
@@ -1439,21 +1506,7 @@ class LEDNetWFDevice:
                 # In normal mode, use default retries (3) for reliability
                 max_attempts = 1 if self._setup_mode else 3
 
-                self._client = await establish_connection(
-                    BleakClientWithServiceCache,
-                    ble_device,
-                    self._name,
-                    disconnected_callback=self._on_disconnected,
-                    use_services_cache=True,
-                    ble_device_callback=lambda: self._ble_device,
-                    max_attempts=max_attempts,
-                )
-
-                # Start notifications
-                await self._client.start_notify(
-                    NOTIFY_CHARACTERISTIC_UUID,
-                    self._on_notification,
-                )
+                self._client = await self._connect_client(ble_device, max_attempts)
 
                 # Give BLE stack a moment to register the notification handler
                 await asyncio.sleep(0.1)
