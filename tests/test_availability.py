@@ -56,7 +56,7 @@ def test_entities_re_render_once_per_availability_change(presence):
     d._notify_callbacks()
     assert renders.call_count == 2  # a state push while connected shows the light available
 
-    d._on_disconnected(MagicMock())
+    d._on_disconnected(d._client)
     assert renders.call_count == 2  # link dropped: still available for the after-disconnect time
     d._hass.loop.call_later.assert_called()  # a check is due when that time is up
 
@@ -78,7 +78,7 @@ def test_available_just_after_a_disconnect_even_when_home_assistant_forgot_the_a
     d = _light()
     d._client = MagicMock(is_connected=True)
     assert d.available is True
-    d._on_disconnected(MagicMock())
+    d._on_disconnected(d._client)
     assert d.available is True
     d._last_disconnect_time -= device_module.AVAILABLE_AFTER_DISCONNECT_SECONDS
     assert d.available is False
@@ -88,7 +88,8 @@ def test_stop_cancels_the_availability_check(presence):
     import asyncio
 
     d = _light()
-    d._on_disconnected(MagicMock())
+    d._client = MagicMock(is_connected=True)
+    d._on_disconnected(d._client)
     timer = d._availability_timer
     assert timer is not None
     asyncio.run(d.stop())
@@ -105,7 +106,8 @@ def test_always_available_option_ignores_presence(presence):
     assert d.available is False  # nothing heard, nothing connected
     d.always_available = True
     assert d.available is True
-    d._on_disconnected(MagicMock())
+    d._client = MagicMock(is_connected=True)
+    d._on_disconnected(d._client)
     d._last_disconnect_time -= device_module.AVAILABLE_AFTER_DISCONNECT_SECONDS
     assert d.available is True  # unplugged or out of range: the option keeps it available
 

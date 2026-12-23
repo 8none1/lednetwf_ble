@@ -27,7 +27,7 @@
     "iot_class": "local_push",
     "issue_tracker": "https://github.com/8none1/lednetwf_ble/issues",
     "requirements": [
-        "bleak-retry-connector>=1.17.1",
+        "bleak-retry-connector>=2.9.0",
         "bleak>=0.17.0"
     ],
     "version": "4.0.1-beta1"

@@ -124,7 +124,8 @@ def test_connecting_counts_as_connected(clock):
 
 def test_ignored_for_60_s_after_disconnect(clock):
     d = make_e0()
-    d._on_disconnected(MagicMock())
+    d._client = MagicMock(is_connected=True)
+    d._on_disconnected(d._client)
     clock.now += ADVERT_STATE_IGNORE_AFTER_DISCONNECT_SECONDS - 1
     assert advert(d, v7_manu(v2_state(hue=240))) is False
     assert d.rgb_color is None
@@ -354,7 +355,7 @@ def test_log_decisions(clock, caplog):
     advert(d, manu, source="proxy-1", rssi=-60, raw=b"\x01")
     d._client = MagicMock(is_connected=True)
     advert(d, v7_manu(v2_state(hue=120)), raw=b"\x02")
-    d._on_disconnected(MagicMock())
+    d._on_disconnected(d._client)
     clock.now += 12
     advert(d, v7_manu(v2_state(hue=120)), raw=b"\x03")
     clock.now += ADVERT_STATE_IGNORE_AFTER_DISCONNECT_SECONDS

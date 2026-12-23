@@ -336,6 +336,10 @@ DEFAULT_DISCONNECT_DELAY: Final = 30  # seconds; 0 = stay connected (keep-alive)
 KEEPALIVE_RECONNECT_DELAY: Final = 2  # seconds after a drop before reconnecting
 KEEPALIVE_RETRY_MIN: Final = 15  # first retry after a failed keep-alive connect, doubling
 KEEPALIVE_RETRY_MAX: Final = 300
+# Bounds the disconnect that cleans up after a failed connect. bleak's BlueZ
+# backend times a disconnect out at 10 s, longer than the config flow's own
+# 15 s budget leaves spare.
+CLEANUP_DISCONNECT_TIMEOUT: Final = 5
 DEFAULT_LED_COUNT: Final = 60
 DEFAULT_SEGMENTS: Final = 1
 DEFAULT_EFFECT_SPEED: Final = 50  # 0-100

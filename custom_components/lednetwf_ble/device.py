@@ -5,10 +5,12 @@ Handles BLE connection, state management, and command sending.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import dataclasses
 import logging
 import time
 import warnings
+from functools import partial
 from typing import Any, Callable
 
 from bleak import BleakClient
@@ -23,6 +25,7 @@ from .const import (
     KEEPALIVE_RETRY_MIN,
     KEEPALIVE_RETRY_MAX,
     KEEPALIVE_RECONNECT_DELAY,
+    CLEANUP_DISCONNECT_TIMEOUT,
     WRITE_CHARACTERISTIC_UUID,
     NOTIFY_CHARACTERISTIC_UUID,
     DEFAULT_DISCONNECT_DELAY,
@@ -141,6 +144,15 @@ def _client_mtu(client: Any) -> int | None:
     if isinstance(mtu, int) and not isinstance(mtu, bool) and mtu > 3:
         return mtu
     return None
+
+
+def _missing_characteristics(client: BleakClient) -> list[str]:
+    """Return the write and notify characteristic UUIDs absent from the client's service table."""
+    return [
+        uuid
+        for uuid in (WRITE_CHARACTERISTIC_UUID, NOTIFY_CHARACTERISTIC_UUID)
+        if client.services.get_characteristic(uuid) is None
+    ]
 
 
 class LEDNetWFDevice:
@@ -1406,6 +1418,78 @@ class LEDNetWFDevice:
             except Exception as ex:
                 _LOGGER.exception("Error in callback: %s", ex)
 
+    async def _connect_client(self, ble_device: BLEDevice, max_attempts: int) -> BleakClient:
+        """Connect, check the service table, start notifications, and return the client.
+
+        The cached table can go stale (a light's GATT layout can change under
+        the cache), and start_notify would then fail on every command until
+        Home Assistant restarts.
+        """
+        connect = partial(
+            establish_connection,
+            BleakClientWithServiceCache,
+            ble_device,
+            self._name,
+            disconnected_callback=self._on_disconnected,
+            use_services_cache=True,
+            ble_device_callback=lambda: self._ble_device,
+            max_attempts=max_attempts,
+        )
+
+        client = await connect()
+        cleared = False
+        try:
+            missing = _missing_characteristics(client)
+            if missing:
+                _LOGGER.debug(
+                    "Service table of %s has no %s, clearing the cache and reconnecting",
+                    self._name, ", ".join(missing),
+                )
+                cleared = await client.clear_cache()
+                # A disconnect that fails ends the attempt: no second client over
+                # a link that may still be up. The next command starts clean.
+                await client.disconnect()
+                # The retry asks for discovery rather than the cache, so recovery
+                # does not rest on the clear having emptied every cache the
+                # backend consults. One attempt: the first connect proved the
+                # link, and a second round of retries would hold the connect
+                # lock, and every command queued behind it, for minutes.
+                client = await connect(use_services_cache=False, max_attempts=1)
+                missing = _missing_characteristics(client)
+
+            if missing:
+                raise BleakError(
+                    f"Characteristic {', '.join(missing)} not found "
+                    + (
+                        "after refreshing the service cache" if cleared
+                        else "and the service cache could not be cleared"
+                    )
+                )
+
+            await client.start_notify(NOTIFY_CHARACTERISTIC_UUID, self._on_notification)
+        except BaseException as ex:
+            # A link nobody holds locks the light out of its own app (one central
+            # at a time), so every exit before the caller owns the client
+            # disconnects first. Cancellation included: the setup timeout in
+            # config_flow cancels a connect in progress. No error from the
+            # cleanup may replace the one being raised, so Exception rather than
+            # BleakError and the BlueZ backend's 10 s TimeoutError alone.
+            # CancelledError is not an Exception, so a cancel still propagates.
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(client.disconnect(), CLEANUP_DISCONNECT_TIMEOUT)
+            if isinstance(ex, TimeoutError):
+                # An ESPHome proxy that does not answer raises TimeoutError, not
+                # BleakError, and callers treat only a BleakError as a failed connect.
+                raise BleakError(f"Timed out refreshing the connection: {ex}") from ex
+            if isinstance(ex, Exception) and not isinstance(ex, BleakError):
+                # Same reason: _send_command and the keep-alive loop turn a
+                # BleakError into a logged failure, and anything else into a
+                # traceback on the service call that asked for the light.
+                raise BleakError(f"{type(ex).__name__} while connecting: {ex}") from ex
+            raise
+
+        return client
+
     async def _ensure_connected(self, quiet: bool = False) -> BleakClient:
         """Ensure we have an active BLE connection."""
         if self._disconnect_timer:
@@ -1439,21 +1523,7 @@ class LEDNetWFDevice:
                 # In normal mode, use default retries (3) for reliability
                 max_attempts = 1 if self._setup_mode else 3
 
-                self._client = await establish_connection(
-                    BleakClientWithServiceCache,
-                    ble_device,
-                    self._name,
-                    disconnected_callback=self._on_disconnected,
-                    use_services_cache=True,
-                    ble_device_callback=lambda: self._ble_device,
-                    max_attempts=max_attempts,
-                )
-
-                # Start notifications
-                await self._client.start_notify(
-                    NOTIFY_CHARACTERISTIC_UUID,
-                    self._on_notification,
-                )
+                self._client = await self._connect_client(ble_device, max_attempts)
 
                 # Give BLE stack a moment to register the notification handler
                 await asyncio.sleep(0.1)
@@ -1561,23 +1631,39 @@ class LEDNetWFDevice:
 
     async def _disconnect(self) -> None:
         """Disconnect from the device."""
-        if self._client and self._client.is_connected:
+        client = self._client
+        if client and client.is_connected:
             _LOGGER.debug("Disconnecting from %s", self._name)
             try:
-                await self._client.stop_notify(NOTIFY_CHARACTERISTIC_UUID)
+                await client.stop_notify(NOTIFY_CHARACTERISTIC_UUID)
             except BleakError:
                 pass
             try:
-                await self._client.disconnect()
+                await client.disconnect()
             except BleakError:
                 pass
             self._last_disconnect_time = time.monotonic()
             self._schedule_availability_check()
-        self._client = None
+        if self._client is client:
+            # A reconnect that finished while this one was awaiting its
+            # disconnect has stored a live client, which must not be dropped:
+            # the next command would open a second link over the first.
+            self._client = None
 
     @callback
     def _on_disconnected(self, client: BleakClient) -> None:
         """Handle disconnection."""
+        if client is not self._client:
+            # Only the client this device is holding reports a link worth
+            # recording. A client replaced during a reconnect can report its
+            # disconnection after the new one is stored, and clearing
+            # self._client then would send the next command down a second link
+            # while the first is still up. A client disconnected by the failed
+            # connect cleanup is not held at all, and counting that as a drop
+            # would keep an unreachable light available for the
+            # after-disconnect time and ignore its adverts for as long.
+            _LOGGER.debug("Ignoring disconnect from a client of %s that is not held", self._name)
+            return
         _LOGGER.debug("Disconnected from %s", self._name)
         self._client = None
         self._last_disconnect_time = time.monotonic()
