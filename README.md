@@ -646,6 +646,7 @@ For a light that is not supported at all, a capture of the vendor app controllin
 - https://github.com/dave-code-ruiz/elkbledom for most of the original Home Assistant integration code
 - https://openclipart.org/detail/185270/light-bulb-icon for the original icon
 - [iceludek](https://github.com/iceludek) (Wojciech Górecki) for per-LED painting and the paint card (#173)
+- [Vivswan](https://github.com/Vivswan) (Vivswan Shah) for availability following Bluetooth presence (#177), and for finding and fixing the stale service cache that left a light unreachable until a restart (#212)
 - Everyone who has provided captures, logs and test reports. Captures are what make support for new devices possible.
 
 Special thanks to those who bought me a coffee:
