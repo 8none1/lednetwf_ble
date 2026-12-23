@@ -1444,9 +1444,9 @@ class LEDNetWFDevice:
                     self._name, ", ".join(missing),
                 )
                 await client.clear_cache()
-                # Best effort: the reconnect and its table check are what matter.
-                with contextlib.suppress(BleakError, TimeoutError):
-                    await client.disconnect()
+                # A disconnect that fails ends the attempt: no second client over
+                # a link that may still be up. The next command starts clean.
+                await client.disconnect()
                 client = await connect()
                 missing = _missing_characteristics(client)
 

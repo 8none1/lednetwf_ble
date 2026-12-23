@@ -132,18 +132,20 @@ def test_cleanup_disconnect_timeout_keeps_the_connect_error(monkeypatch: pytest.
     assert lamp._client is None
 
 
-def test_stale_disconnect_timeout_does_not_abort_the_refresh(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A stale link BlueZ cannot confirm dropped within 10 s must still end in a fresh connection."""
+def test_stale_disconnect_timeout_is_a_failed_connect(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A stale link whose disconnect fails is not reconnected over: the attempt ends, the next command starts clean."""
     events: list[str] = []
     stale = _Client("stale", (), events)
     stale.disconnect.side_effect = TimeoutError()
     fresh = _Client("fresh", BOTH, events)
     lamp = _lamp(monkeypatch, [stale, fresh], events)
 
-    assert asyncio.run(lamp._ensure_connected()) is fresh
+    with pytest.raises(device_mod.BleakError, match="Timed out"):
+        asyncio.run(lamp._ensure_connected())
 
-    assert events == ["connect", "stale.clear_cache", "connect", "fresh.start_notify"]
-    stale.disconnect.assert_awaited_once()
+    assert events == ["connect", "stale.clear_cache"]
+    fresh.start_notify.assert_not_awaited()
+    assert lamp._client is None
 
 
 def test_clear_cache_timeout_is_a_failed_connect(monkeypatch: pytest.MonkeyPatch) -> None:
