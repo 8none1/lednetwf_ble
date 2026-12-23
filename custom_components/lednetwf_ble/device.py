@@ -1460,10 +1460,11 @@ class LEDNetWFDevice:
             # A link nobody holds locks the light out of its own app (one central
             # at a time), so every exit before the caller owns the client
             # disconnects first. Cancellation included: the setup timeout in
-            # config_flow cancels a connect in progress. The disconnect's own
-            # error (bleak's BlueZ backend times it out at 10 s) must not
-            # replace the one being raised.
-            with contextlib.suppress(BleakError, TimeoutError):
+            # config_flow cancels a connect in progress. No error from the
+            # cleanup may replace the one being raised, so Exception rather than
+            # BleakError and the BlueZ backend's 10 s TimeoutError alone.
+            # CancelledError is not an Exception, so a cancel still propagates.
+            with contextlib.suppress(Exception):
                 await client.disconnect()
             if isinstance(ex, TimeoutError):
                 # An ESPHome proxy that does not answer raises TimeoutError, not
@@ -1631,6 +1632,17 @@ class LEDNetWFDevice:
     @callback
     def _on_disconnected(self, client: BleakClient) -> None:
         """Handle disconnection."""
+        if client is not self._client:
+            # Only the client this device is holding reports a link worth
+            # recording. A client replaced during a reconnect can report its
+            # disconnection after the new one is stored, and clearing
+            # self._client then would send the next command down a second link
+            # while the first is still up. A client disconnected by the failed
+            # connect cleanup is not held at all, and counting that as a drop
+            # would keep an unreachable light available for the
+            # after-disconnect time and ignore its adverts for as long.
+            _LOGGER.debug("Ignoring disconnect from a client of %s that is not held", self._name)
+            return
         _LOGGER.debug("Disconnected from %s", self._name)
         self._client = None
         self._last_disconnect_time = time.monotonic()

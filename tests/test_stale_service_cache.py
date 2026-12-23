@@ -144,6 +144,9 @@ def test_stale_disconnect_timeout_is_a_failed_connect(monkeypatch: pytest.Monkey
         asyncio.run(lamp._ensure_connected())
 
     assert events == ["connect", "stale.clear_cache"]
+    # Both disconnects raised before recording themselves: the refresh's own,
+    # and the cleanup's on the way out.
+    assert stale.disconnect.await_count == 2
     fresh.start_notify.assert_not_awaited()
     assert lamp._client is None
 
@@ -160,3 +163,66 @@ def test_clear_cache_timeout_is_a_failed_connect(monkeypatch: pytest.MonkeyPatch
 
     assert events == ["connect", "stale.disconnect"]
     assert lamp._client is None
+
+
+def test_a_replaced_clients_late_disconnect_keeps_the_fresh_client(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The stale client is disconnected mid-connect, so its callback can land late."""
+    events: list[str] = []
+    stale = _Client("stale", (), events)
+    fresh = _Client("fresh", BOTH, events)
+    lamp = _lamp(monkeypatch, [stale, fresh], events)
+
+    assert asyncio.run(lamp._ensure_connected()) is fresh
+
+    lamp._on_disconnected(stale)
+
+    assert lamp._client is fresh
+
+
+def test_the_current_clients_disconnect_still_clears_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    events: list[str] = []
+    client = _Client("client", BOTH, events)
+    lamp = _lamp(monkeypatch, [client], events)
+
+    assert asyncio.run(lamp._ensure_connected()) is client
+
+    lamp._on_disconnected(client)
+
+    assert lamp._client is None
+
+
+def test_a_failed_connect_is_not_a_dropped_link(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The cleanup disconnect fires bleak's callback, and a link never held is not a drop.
+
+    Counting one would keep an unreachable light available for the
+    after-disconnect time and ignore its adverts for as long.
+    """
+    events: list[str] = []
+    client = _Client("client", BOTH, events)
+    client.start_notify.side_effect = device_mod.BleakError("Characteristic ff02 was not found!")
+    captured: dict[str, object] = {}
+
+    async def connect(*args, **kwargs) -> _Client:
+        events.append("connect")
+        captured["callback"] = kwargs["disconnected_callback"]
+        return client
+
+    def disconnect() -> None:
+        events.append("client.disconnect")
+        captured["callback"](client)  # bleak reports the drop from inside disconnect()
+
+    client.disconnect.side_effect = disconnect
+    monkeypatch.setattr(device_mod, "establish_connection", connect)
+    lamp = LEDNetWFDevice(MagicMock(), "AA:BB:CC:DD:EE:FF", "IOTBT2D9", product_id=0x00)
+
+    with pytest.raises(device_mod.BleakError):
+        asyncio.run(lamp._ensure_connected())
+
+    # start_notify raises instead of recording itself, as in the test above.
+    assert events == ["connect", "client.disconnect"]
+    assert lamp._last_disconnect_time == float("-inf")
+    assert not lamp._link_lost.is_set()
