@@ -4,6 +4,50 @@ This document tracks significant findings and corrections made during the revers
 
 ## Documentation Errors Found and Fixed
 
+### The dimmer brightness field is 0-127 below LED version 4 (issue #214)
+
+**Date**: 26 December 2026 (branch `fix/214-dimmer-brightness-scale`)
+
+The dimmer-only products 23 (`Magnetic_Dim`), 33 (`Bulb_Dim`) and 65 (`Ctrl_Dim`) report their brightness
+in the R slot of the 14-byte `81` reply, the `{brightness}` field of their `responseHexDescribes` form
+**[json]** (`81{devType}{open}{mode}00{speed}{brightness}000000{ver}0000{cs}`). The integration read it as
+0-255 from the day dimmer support landed (`a5e46d1`, February 2026), with no capture behind the reading.
+
+It is not one scale. All three products declare two state protocols **[json]** (`ble_devices.json`
+`stateProtocol`): `wifibleBrightness` from version 0 and `wifibleLightStandardV2` from 4, and the brightness
+is on a different scale in each.
+
+- **`wifibleBrightness`, below LED version 4: 0-127.** **[capture]** issue #214, a product 0x41 at LED
+  version 3. A 30% command came back as `0x26` (38) and a 40% command as `0x33` (51), both the percentage
+  times 1.27. Read as 0-255 the slider dropped to half a second after every change.
+- **`wifibleLightStandardV2`, LED version 4 and up: the percentage, unchanged.** **[capture]** issue #119,
+  the same product at LED version 4. Commands of 77%, 57% and 100% came back as `0x4D`, `0x39` and `0x64`.
+  That device answers in an `EA 81` reply, and the advert carries the same percentage at `data[10]`, so a
+  14-byte reply from a device on the newer protocol has still never been seen; such a reply keeps the 0-255
+  reading.
+
+The 100% echo of `0x64` on version 4 also settles what the value in a `3B 01` brightness command means to
+this family: the firmware stores the percentage as sent. That rules out the other reading of issue #214, in
+which the older firmware mis-scales our `3B 01` command (which the vendor database offers these products
+only from version 8) and the light is really at half power with an honest echo. On that reading the vendor
+app could not reach full brightness either, because its legacy `bright_value` form,
+`31{value}000003000f` **[json]**, carries a percentage in the same `{value}` placeholder.
+
+**The app does not do this.** `parserWifiBleLightDIMState` **[asm]** (Dazzle Bright
+`state_protocol_lib/parser/default_state_prootocol_parser.dart:7548`) computes `min(100, byte6 / 255 * 100)`
+with no product or version test: `ldrb w1, [x0, #6]`, `fdiv` by the constant `255.0` at `pp+0x2c28`, `fmul`
+by `100.0` at `pp+0x8948`. The byte index is confirmed twice over, because
+`convertCompleteWifiBleV1StateData` (`state_protocol_lib/utiles.dart:302`) returns an advert untouched and
+otherwise prepends `81 00` to a reply whose own `81 <devType>` has been stripped, so index 6 of what the
+parser reads is byte 6 of the frame on the wire. On the broadcast path both the DIM and CCT parsers then
+read advert bytes 1 and 10 raw, without the `/255` formula, which is the same percentage the integration
+reads at `protocol.py:4149`. So the app shares the split between the two scales and handles only one of
+them; a user on the older firmware would see the same halving in the app's own slider.
+
+This is a deliberate deviation from the app, kept because two captures on the same product disagree with it.
+The integration keys the scale on the declared state protocol
+(`DeviceCapabilities.get_state_protocol`), not on a product and version list.
+
 ### The `wiringType` byte is a channel layout, not a colour order (issue #207)
 
 **Date**: 14 December 2026 (branch `docs/207-wiring-type-enum`)
