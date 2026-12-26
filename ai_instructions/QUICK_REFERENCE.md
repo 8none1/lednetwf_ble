@@ -76,6 +76,11 @@ All of these take `3B B1` for white, which is what the app's CCT pages send (`bu
 | 33 | 0x21 | Bulb_Dim |
 | 65 | 0x41 | Ctrl_Dim |
 
+Brightness goes out as `3B 01` (0-100 percent) at every version. It comes back in byte 6 of the 14-byte
+`81` reply on two scales, by declared state protocol: 0-127 on `wifibleBrightness` (below LED version 4,
+issue #214) and the percentage on `wifibleLightStandardV2` (version 4 and up, issue #119, which answers in
+an `EA 81` reply instead). `LEDNetWFDevice._dimmer_state_scale` picks between them.
+
 ### IOTBT devices
 
 `IOTBT` is a Bluetooth name prefix, not a product. Capabilities resolve as product `0x00`; the advertised product ID (service data bytes 8-9, or `EA 81` bytes 3-4) selects the family. `0x80` is not an IOTBT product ID or status byte, and none of this is Telink mesh. Some older devices advertise under Telink's company ID `0x1102`; that says nothing about the command set.

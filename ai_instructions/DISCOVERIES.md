@@ -405,7 +405,7 @@ Headline corrections to the protocol docs:
 - **`E1 03`**: byte 3 is a constant `0x14`, the count is byte 6 (max 20). `E1 0A 01 ic wiring` and `E0 14` mode
   `00` documented; `E0 0E 01` is sent by Dazzle's points page and only by ZENGGE's calibration page.
 - **ZENGGE routes 170/173/584 to its Symphony (E1/E0) page and 172 to its curtain page with no name test**
-  (`control_router.dart:469-531`). INDEX item 9. Product 0x3C opens `rgbControllerPage` in both apps (INDEX item 20,
+  (`control_router.dart:469-531`). INDEX item 10. Product 0x3C opens `rgbControllerPage` in both apps (INDEX item 21,
   unverified).
 - **Neither app routes on service-data byte 0 (chip ID) or byte 13 (`flags2`, ZENGGE `firmwareFlag`)**; both are
   OTA inputs only (`FlutterOTAPlugin.java:212`). Docs 02 and 19.
