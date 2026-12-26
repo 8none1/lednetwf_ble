@@ -650,6 +650,32 @@ class LEDNetWFDevice:
         """Return True if device is a dimmer-only device."""
         return bool(self._capabilities.get("has_dim"))
 
+    def _dimmer_state_scale(self) -> int:
+        """Return the top of the brightness field in a dimmer 0x81 reply.
+
+        Products 23, 33 and 65 declare two state protocols in
+        ble_devices.json, and the brightness field of a 14-byte reply is on
+        a different scale in each:
+
+        - wifibleBrightness, below LED version 4: 0-127. Captured on a 0x41
+          at LED version 3, which answered a 30% command with 38 and a 40%
+          command with 51 (issue #214).
+        - wifibleLightStandardV2, LED version 4 and up: the percentage the
+          device was sent. Captured on a 0x41 at LED version 4, which
+          answered 77, 57 and 100 with 0x4D, 0x39 and 0x64 (issue #119),
+          although it sent them in an EA 81 reply rather than this one.
+
+        A product with no database entry, and a reply from a product on the
+        newer protocol, both keep the 0-255 reading the integration has
+        always used, because neither has been seen on the wire.
+        """
+        caps = self.json_capabilities
+        if caps is None:
+            return 255
+        if caps.get_state_protocol(self.device_version) == "wifibleBrightness":
+            return 127
+        return 255
+
     @property
     def has_brightness_cmd(self) -> bool:
         """Return True if a brightness-only change can use the 0x3B command.
@@ -2491,15 +2517,35 @@ class LEDNetWFDevice:
 
         elif (self._capabilities.get("has_dim") and
               result["mode_type"] == 0x61):
-            # Dimmer-only device (Ctrl_Dim, Bulb_Dim, Magnetic_Dim):
-            # Brightness is reported in the R channel value (0-255)
+            # Dimmer-only device (Ctrl_Dim, Bulb_Dim, Magnetic_Dim): the
+            # brightness is the R slot, the {brightness} field of the
+            # products' responseHexDescribes form in ble_devices.json.
+            #
+            # Below LED version 4 these products declare the
+            # wifibleBrightness state protocol, and the field is then 0-127,
+            # which is the percentage the device was sent times 1.27:
+            # 30% reads back as 38 and 40% as 51 (issue #214, product 0x41
+            # at LED version 3). From version 4 they declare
+            # wifibleLightStandardV2 and echo the percentage unchanged, but
+            # a device on that protocol answers with an EA 81 reply parsed
+            # elsewhere, so the scale of a 14-byte reply from one has never
+            # been seen; such a reply keeps the old 0-255 reading.
+            #
+            # The vendor app reads this byte as 0-255 whatever the product
+            # and version (parserWifiBleLightDIMState, Dazzle Bright
+            # default_state_prootocol_parser.dart:7548), which matches
+            # neither capture. See ai_instructions/DISCOVERIES.md.
             r = result["r"]
-            self._brightness = max(r, 1) if r > 0 else 0
+            scale = self._dimmer_state_scale()
+            if scale != 255 and r > 0:
+                self._brightness = min(255, max(1, round(r * 255 / scale)))
+            else:
+                self._brightness = max(r, 1) if r > 0 else 0
             self._rgb = None
             self._color_temp_kelvin = None
             self._effect = None
-            _LOGGER.debug("Dimmer mode (0x61): R=%d -> brightness=%d",
-                          r, self._brightness)
+            _LOGGER.debug("Dimmer mode (0x61): R=%d (0-%d) -> brightness=%d",
+                          r, scale, self._brightness)
 
         elif (self.effect_type == EffectType.SIMPLE and
               result["mode_type"] == 0x61):
