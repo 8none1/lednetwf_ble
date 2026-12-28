@@ -35,16 +35,45 @@
           "disconnect_delay": "Atraso de desconexão (segundos)",
           "always_available": "Mostrar sempre como disponível",
           "led_count": "Quantidade de LEDs",
+          "segments": "Número de segmentos",
           "led_type": "Tipo de chip LED",
-          "color_order": "Ordem das cores"
+          "color_order": "Ordem das cores",
+          "iotbt_protocol": "Protocolo IOTBT",
+          "default_transition": "Tempo de transição predefinido (segundos)"
         },
         "data_description": {
-          "always_available": "Mantém a luz disponível mesmo quando o Home Assistant não a ouve há alguns minutos, para que os comandos continuem a tentar ligar. Ative se a luz ficar indisponível embora funcione, por exemplo quando poucos repetidores Bluetooth a alcançam. Uma luz desligada da tomada continua então a mostrar o seu último estado."
+          "disconnect_delay": "Durante quanto tempo a ligação Bluetooth fica aberta depois do último comando. 0 mantém a luz sempre ligada, o que ocupa uma vaga de ligação e impede a aplicação do fabricante de se ligar.",
+          "always_available": "Mantém a luz disponível mesmo quando o Home Assistant não a ouve há alguns minutos, para que os comandos continuem a tentar ligar. Ative se a luz ficar indisponível embora funcione, por exemplo quando poucos repetidores Bluetooth a alcançam. Uma luz desligada da tomada continua então a mostrar o seu último estado.",
+          "led_count": "As definições do LED só são escritas na luz quando um dos campos do LED é alterado.",
+          "iotbt_protocol": "Deixe em auto, a menos que as cores ou os efeitos não funcionem. telink é o conjunto de comandos do fabricante para cortinas de luz (cor de um só tom, efeitos numerados). segment é para candeeiros e fitas endereçáveis (cenas com nome). v3 é para lâmpadas e luzes ambiente.",
+          "default_transition": "Usado quando um comando não indica transição. Deixe vazio para manter a predefinição da própria luz."
         }
       }
     }
   },
   "services": {
+    "set_zones": {
+      "name": "Definir zonas",
+      "description": "Dá a cada zona de uma fiada de luzes da família E0 01 uma cor própria, fixa ou animada. A primeira cor vai para a zona 1. Consulte o README para ver exemplos.",
+      "fields": {
+        "colors": {
+          "name": "Cores",
+          "description": "Um [R, G, B] ou [R, G, B, W] por zona, cada um de 0 a 255. W é o LED branco quente. Uma lista mais curta repete-se ao longo da fiada, por isso duas cores dão um padrão alternado; uma mais longa é cortada para o número de zonas que a luz indica. Isto aplica-se a todos os efeitos, fixos ou animados."
+        },
+        "effect": {
+          "name": "Efeito",
+          "description": "static mantém cada zona na sua cor (a predefinição). Os outros movem as cores ao longo da fiada."
+        },
+        "speed": {
+          "name": "Velocidade",
+          "description": "Velocidade da animação, 1-100 (a predefinição da aplicação é 75). Não é usada pelo static."
+        },
+        "brightness": {
+          "name": "Brilho",
+          "description": "Brilho geral 0-255, aplicado à cor e ao branco."
+        }
+      }
+    },
     "paint_leds": {
       "name": "Pintar LEDs",
       "description": "Pinta de uma só cor os LEDs escolhidos de uma luz. Os restantes LEDs mantêm a sua cor. A integração guarda o desenho, para que o cartão de pintura o possa mostrar. Consulte o README para ver exemplos.",
@@ -106,9 +135,35 @@
           "description": "Códigos de cor HTML como #FF0000, separados por vírgulas ou espaços. off, - ou #000000 desliga um LED. #FF0000*10 repete uma cor 10 vezes. Os LEDs depois do padrão são desligados."
         }
       }
+    },
+    "set_channel_power": {
+      "name": "Ligar/desligar canais",
+      "description": "Liga ou desliga separadamente as duas metades de um candeeiro de teto: o painel central branco e o anel RGB. Só os candeeiros de teto do produto 0x3D têm dois canais.",
+      "fields": {
+        "main": {
+          "name": "Luz principal",
+          "description": "O painel central branco. Deixe sem alteração para mudar apenas o anel."
+        },
+        "secondary": {
+          "name": "Luz secundária",
+          "description": "O anel RGB. Deixe sem alteração para mudar apenas o painel central."
+        }
+      }
     }
   },
   "selector": {
+    "zone_effect": {
+      "options": {
+        "static": "Fixo",
+        "loop_right": "Ciclo para a direita",
+        "loop_left": "Ciclo para a esquerda",
+        "marquee_left": "Letreiro para a esquerda",
+        "marquee_right": "Letreiro para a direita",
+        "back_and_forth": "Vaivém",
+        "blink": "Piscar",
+        "breath": "Respiração"
+      }
+    },
     "paint_motion": {
       "options": {
         "still": "Parado",
@@ -124,6 +179,13 @@
         "jump": "Salto",
         "running": "Corrida",
         "twinkly": "Cintilação"
+      }
+    },
+    "ceiling_channel": {
+      "options": {
+        "unchanged": "Deixar como está",
+        "on": "Ligado",
+        "off": "Desligado"
       }
     }
   },
