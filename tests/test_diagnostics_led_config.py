@@ -31,7 +31,16 @@ def _diagnostics(device: LEDNetWFDevice | None) -> dict:
     entry.title, entry.version = "A light", 1
     entry.data, entry.options = {}, {}
     with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(diagnostics.bluetooth, "async_last_service_info", lambda *a, **k: None)
+        # conftest stubs homeassistant.components.bluetooth as a bare MagicMock.
+        # monkeypatch's existence check does not go through MagicMock's
+        # __getattr__ on every Python version (it passes on 3.14 and fails on
+        # the 3.13 CI runs), so the patch says raising=False.
+        mp.setattr(
+            diagnostics.bluetooth,
+            "async_last_service_info",
+            lambda *a, **k: None,
+            raising=False,
+        )
         return asyncio.run(diagnostics.async_get_config_entry_diagnostics(hass, entry))
 
 
