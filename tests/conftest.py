@@ -41,6 +41,8 @@ if "homeassistant" not in sys.modules:
     _stub("homeassistant")
     _stub("homeassistant.components", bluetooth=MagicMock())
     _stub("homeassistant.core", HomeAssistant=MagicMock(), callback=lambda func: func)
+    # diagnostics.py only; device.py does not import it.
+    _stub("homeassistant.config_entries", ConfigEntry=MagicMock())
 
 if PKG_NAME not in sys.modules:
     pkg = types.ModuleType(PKG_NAME)

@@ -12,7 +12,13 @@ from homeassistant.components import bluetooth
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
-from .const import DOMAIN
+from .const import (
+    DOMAIN,
+    IOTBT_WIRING_TYPE_NAMES,
+    ColorOrder,
+    LedType,
+    SimpleColorOrder,
+)
 from .device import LEDNetWFDevice
 
 
@@ -22,6 +28,27 @@ def _hex(value: int | None) -> str | None:
 
 def _bytes(value: bytes | bytearray | None) -> str | None:
     return " ".join(f"{b:02X}" for b in value) if value else None
+
+
+def _enum_name(enum_cls: type, value: int | None) -> str | None:
+    """Name of an enum member, or None when the value is unset or unknown."""
+    if value is None:
+        return None
+    try:
+        return enum_cls(value).name
+    except ValueError:
+        return None
+
+
+def _color_order_name(device: LEDNetWFDevice) -> str | None:
+    """Name of the stored colour order, in whichever encoding the light uses.
+
+    Simple RGB controllers count 1=RGB, 2=GRB, 3=BRG (SimpleColorOrder) while
+    addressable strips count from 0 (ColorOrder), and the device keeps whichever
+    applies in one field. config_flow picks between the two the same way.
+    """
+    simple = device.has_color_order and not device.has_ic_config
+    return _enum_name(SimpleColorOrder if simple else ColorOrder, device.color_order)
 
 
 async def async_get_config_entry_diagnostics(
@@ -58,6 +85,22 @@ async def async_get_config_entry_diagnostics(
         "last_service_data": _bytes(getattr(device, "_last_service_data", None)),
     }
     data["capabilities"] = dict(device.capabilities)
+    # What the light is configured to drive. On IOTBT segment lights the IC type
+    # and wiring type come from the EA 81 state frame and stay None until one has
+    # arrived; on the other addressable families the chip type and colour order
+    # come from the light's own LED settings reply.
+    data["led_config"] = {
+        "led_count": device.led_count,
+        "segments": device.segments,
+        "total_leds": device.total_leds,
+        "ic_type_id": device.ic_type_id,
+        "wiring_type": device.wiring_type,
+        "wiring_type_name": IOTBT_WIRING_TYPE_NAMES.get(device.wiring_type),
+        "led_type": device.led_type,
+        "led_type_name": _enum_name(LedType, device.led_type),
+        "color_order": device.color_order,
+        "color_order_name": _color_order_name(device),
+    }
     data["state"] = {
         "available": device.available,
         "is_on": device.is_on,

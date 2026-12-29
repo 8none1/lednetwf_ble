@@ -187,3 +187,26 @@ def test_telink_device_ignores_segment_fields():
     assert device.brightness == 128
     assert device.effect_speed == DEFAULT_EFFECT_SPEED
     assert device._segments is None
+
+
+def test_wiring_type_from_byte_26(lamp):
+    # Byte 26 is the wiring type (channel layout), 0x00 "none" in the #114
+    # capture. protocol_docs/19 "Wiring type values".
+    lamp._parse_device_state2_response(WHITE_100)
+    assert lamp.wiring_type == 0
+    data = bytearray(WHITE_100)
+    data[26] = 0x04  # rgbcw
+    lamp._parse_device_state2_response(bytes(data))
+    assert lamp.wiring_type == 4
+
+
+def test_wiring_type_stays_none_on_a_short_frame(lamp):
+    lamp._parse_device_state2_response(bytes(WHITE_100[:24]))
+    assert lamp.wiring_type is None
+    assert lamp._ic_type_id == 5
+
+
+def test_ic_type_id_property_matches_the_parsed_byte(lamp):
+    assert lamp.ic_type_id is None
+    lamp._parse_device_state2_response(WHITE_100)
+    assert lamp.ic_type_id == 5
