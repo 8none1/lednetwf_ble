@@ -102,6 +102,13 @@ Shown for addressable devices. Many values are read from the light during setup.
 
 LED settings are written to the light only when one of these fields is changed. For IOTBT segment devices the form shows the values read from the light.
 
+There is no colour order option for IOTBT segment devices. Those lamps are sent a hue rather than
+separate red, green and blue channels, and the lamp decides the channel order itself, so a strip wired in
+a different order shows red as green. The fix is in the lamp: open it in the vendor app (Surplife, Magic
+Home or Zengge) and run the **colour calibration** page once. The correction is stored in the lamp, so it
+holds for Home Assistant too and survives a power cut. See
+[Colours are wrong](TROUBLESHOOTING.md#colours-are-wrong-or-only-part-of-the-strip-lights-up).
+
 ### IOTBT protocol
 
 Shown for devices named `IOTBT...`. These lights look almost identical over Bluetooth but use different command sets.

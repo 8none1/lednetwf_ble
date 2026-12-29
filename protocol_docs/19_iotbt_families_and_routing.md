@@ -540,6 +540,41 @@ consistent with the paragraph above: a user cannot choose a channel order in eit
 
 The device reports the values in its `EA 81` state: byte 16 is the IC chip type id, bytes 17-18 are the LED count, byte 23 is the segment count (1 when the frame is 23 bytes or shorter), byte 26 is the wiring type **[asm]** (`SymphonyDeviceInfo.formData`, Dazzle Bright `magichome2_control_page/src/bean/symphony_device_info.dart:1673-1924`). Byte 16 was read as the segment count until issue #160: on the #83 capture the IC id happened to be 1, while product 170 lamps report 5 and 52.
 
+### Colour calibration
+
+A segment lamp whose red and green are exchanged is corrected in the lamp, not on the host. Both apps
+carry a colour calibration page that writes the correction into the lamp, where the correction persists:
+`magichome2_device/src/pages/color_calibration_page/` (`action`, `effect`, `reducer`, `state`, `view`,
+`bean/tile_select_item`), reached from the device settings page through
+`SettingLogic._gotoColorCalibrationPage` and the route name `colorCalibrationPage` **[asm]**. Whether a
+product offers the page is a per-device profile attribute, `supportColorCalibration`, value 10 of the
+`ZGExpandAttr` enum beside `icList` above, so the decompile does not say which products show it.
+
+Three builders sit behind the page, in `magichome2_send_command/src/color_calibration/builder.dart`
+**[asm]**:
+
+| Builder | Use |
+|---|---|
+| `buildColorCalibrationPreview` | live preview while a tile is selected (`CommandColorCalibrationPreviewParams`) |
+| `buildColorCalibrationHEXCommand` | the save (`CommandColorCalibrationParams`) |
+| `buildSigMeshColorCalibration` | the same save for mesh devices |
+
+The page walks the user through the channels one at a time: `_sendColor`, `_onNextStep`, `_onChecked`,
+`_onPrevious` and `_onComplete` in `color_calibration_page/effect.dart`, with `_queryChannelSwitchStatus`
+reading the lamp back through `HRSymphonyActionCreator.queryChannelStatus`.
+
+**The frame layout is not decoded.** The params classes keep no field names in the Dart snapshot
+(`field_7`, `field_1b`, `field_2b` and so on in `color_calibration/params.dart`), so the byte order has to
+come from tracing the builder or from an HCI capture of the page. The integration does not implement
+calibration: a user runs the page once in the vendor app and the lamp is right from then on, for Home
+Assistant as well.
+
+Confirmed on hardware: a product 173 / firmware `0x22` lamp driving a GRB strip showed red as green while
+reporting IC type 1, `{mc_universal}`. One run of the app's colour calibration made the lamp render plain
+RGB correctly, with nothing changed on the host and with the reported IC type still 1 (PR #217). The
+correction is therefore held separately from the IC type, and a host-side channel permutation would
+double-swap a calibrated lamp.
+
 ## Open items
 
 - `E1 24` music (87, 88, 100, 195, 253, 514), the `voiceControlPage` scene list (87, 88, 100, 195) and warm white (88, 134) are implemented from the app and not confirmed on a device.
@@ -550,4 +585,7 @@ The device reports the values in its `EA 81` state: byte 16 is the IC chip type 
 - Colour and white together ("Mixed light") on products 88 and 134.
 - Product 73: the vendor app's effect names, and whether the `E1 05` music modes the family is offered work on it (`music_data_v3` in the database suggests another command). Other products with stateProtocol `wifibleChristmasCC` may belong in `IOTBT_DUAL_COLOR_PRODUCT_IDS`; none is added without a device.
 - State from adverts: for BLE version 6 and above the advert carries the whole V2 state. The integration reads power only for `IOTBT` devices.
+- The colour calibration frame. `buildColorCalibrationHEXCommand` and its preview are named in the
+  decompile but the params fields are stripped, so the bytes are unknown. An HCI capture of the
+  calibration page, or a trace of the builder, would let the integration offer the correction itself.
 - Whether `E0 14` mode `01` leaves the stored IC type and wiring type alone. The integration sends `E0 14 01 00 <pH> <pL> <seg> 00` on an LED-count save (`protocol.build_iotbt_segment_led_commit_command`), so if mode `01` does not mean "count only" it writes IC type 0 and wiring type `none` every time. Reading `EA 81` byte 16 before and after an LED-count change on one segment lamp would settle it.
