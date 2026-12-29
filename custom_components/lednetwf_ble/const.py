@@ -345,15 +345,14 @@ IOTBT_PROTOCOL_CHOICES: Final = (
 IOTBT_COLOR_ORDER_AUTO: Final = "auto"
 IOTBT_COLOR_ORDERS: Final = ("RGB", "RBG", "GRB", "GBR", "BRG", "BGR")
 IOTBT_COLOR_ORDER_CHOICES: Final = (IOTBT_COLOR_ORDER_AUTO, *IOTBT_COLOR_ORDERS)
-# Segment lamps listed here default to the given order when the option is
-# "auto"; every other segment lamp stays on RGB. Key: (advertised product ID,
-# advertised firmware version), i.e. service-data bytes 8-9 and byte 10.
-# (173, 0x22): IOTBTF65, WS2812B string, app version 80.00AD.22.0D_V10: a
-# requested red shows green and green shows red, blue is right (GRB). Byte 10
-# is the firmware number (0x22), not the LED version, which is 10 ("V10") on
-# this lamp and on the IOTBT6BA of #83 (firmware 0x1F) that shows correct
-# colours, so the LED version cannot tell them apart.
-IOTBT_SEGMENT_DEFAULT_COLOR_ORDER: Final = {(173, 0x22): "GRB"}
+# Segment lamps stay on RGB by default: the vendor app's colour calibration
+# fixes the lamp's own output (on the product 173 / fw 0x22 lamp an app
+# calibration made red show red with the host on RGB), so a host-side default
+# would double-swap a calibrated lamp. The option is the fallback for a lamp
+# that cannot be recalibrated: pick the strip's data order in the options.
+# The dict can still hold (advertised product ID, advertised firmware) -> order
+# defaults for lamps known to need one; empty means RGB unless the user sets it.
+IOTBT_SEGMENT_DEFAULT_COLOR_ORDER: Final = {}
 
 # Default values
 DEFAULT_DISCONNECT_DELAY: Final = 30  # seconds; 0 = stay connected (keep-alive)

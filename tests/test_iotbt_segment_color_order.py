@@ -106,13 +106,13 @@ def test_grb_swaps_red_and_green_in_the_frame():
 
 # ---- device --------------------------------------------------------------
 
-def test_default_order_by_product_and_firmware():
-    assert IOTBT_SEGMENT_DEFAULT_COLOR_ORDER == {(173, 0x22): "GRB"}
+def test_default_order_is_rgb_for_every_segment_lamp():
+    assert IOTBT_SEGMENT_DEFAULT_COLOR_ORDER == {}
     f65 = make("IOTBTF65", ADV_IOTBTF65)
     assert f65.effect_type == EffectType.IOTBT_SEGMENT
     assert (f65.advertised_product_id, f65.firmware_ver) == (173, 0x22)
     assert f65.led_version == 10          # "V10": the same on the #83 lamp
-    assert f65.iotbt_color_order == "GRB"
+    assert f65.iotbt_color_order == "RGB"
     for name, adv in (("IOTBT6BA", ADV_IOTBT6BA), ("IOTBTC68", ADV_IOTBTC68)):
         d = make(name, adv)
         assert d.effect_type == EffectType.IOTBT_SEGMENT
@@ -121,6 +121,7 @@ def test_default_order_by_product_and_firmware():
 
 def test_red_request_on_f65_sends_green_hue():
     d = make("IOTBTF65", ADV_IOTBTF65)
+    d.set_iotbt_color_order_override("GRB")
     assert asyncio.run(d.set_rgb_color((255, 0, 0), 255))
     assert entry(d.sent[-1]) == bytes.fromhex("a13c6464")
     assert asyncio.run(d.set_rgb_color((0, 255, 0), 255))
@@ -133,15 +134,15 @@ def test_other_segment_lamps_still_send_the_requested_hue():
     assert entry(d.sent[-1]) == bytes.fromhex("a1006464")
 
 
-def test_manual_option_beats_the_default_and_auto_restores_it():
+def test_manual_option_applies_and_auto_returns_to_rgb():
     d = make("IOTBTF65", ADV_IOTBTF65)
-    d.set_iotbt_color_order_override("RGB")
-    assert d.iotbt_color_order == "RGB"
+    d.set_iotbt_color_order_override("GRB")
+    assert d.iotbt_color_order == "GRB"
     assert asyncio.run(d.set_rgb_color((255, 0, 0), 255))
-    assert entry(d.sent[-1]) == bytes.fromhex("a1006464")
+    assert entry(d.sent[-1]) == bytes.fromhex("a13c6464")
     for auto in ("auto", None, "garbage"):
         d.set_iotbt_color_order_override(auto)
-        assert d.iotbt_color_order == "GRB"
+        assert d.iotbt_color_order == "RGB"
     d.set_iotbt_color_order_override("BRG")
     assert d.iotbt_color_order == "BRG"
 
@@ -328,6 +329,7 @@ def scene_hues(packet: bytes) -> list[int]:
 
 def test_f65_sends_scene_palettes_in_its_order():
     d = make("IOTBTF65", ADV_IOTBTF65)
+    d.set_iotbt_color_order_override("GRB")
     assert asyncio.run(d.set_effect(IOTBT_SEGMENT_EFFECTS[5]))
     assert scene_hues(d.sent[-1]) == [0x3C, 0x2D, 0x1E, 0x00, 0x96, 0x78, 0x67]
     d.set_iotbt_color_order_override("RGB")
@@ -337,6 +339,7 @@ def test_f65_sends_scene_palettes_in_its_order():
 
 def test_f65_sends_music_palette_in_its_order():
     d = make("IOTBTF65", ADV_IOTBTF65)
+    d.set_iotbt_color_order_override("GRB")
     name = IOTBT_SEGMENT_MUSIC_EFFECTS[0x0300]
     assert asyncio.run(d.set_effect(name))
     assert bytes(d.sent[-1][8:])[31:54:4].hex() == "3c5a7896001e"
@@ -351,6 +354,7 @@ def test_other_segment_lamp_scene_is_unchanged():
 def test_f65_paint_uses_its_order(monkeypatch):
     monkeypatch.setattr(paint, "COMMAND_GAP_SECONDS", 0)
     d = make("IOTBTF65", ADV_IOTBTF65)
+    d.set_iotbt_color_order_override("GRB")
     d._led_count = 20
     d._send_command = AsyncMock(return_value=True)
     assert asyncio.run(d.paint_leds({1: (0, 100, 100)}))
@@ -429,6 +433,7 @@ def test_unorder_rgb_for_strip_inverts_reorder(order):
 
 def test_f65_set_zones_static_repeats_with_grb_and_ignores_speed():
     d = make("IOTBTF65", ADV_IOTBTF65)
+    d.set_iotbt_color_order_override("GRB")
     assert asyncio.run(
         d.set_zones([(255, 0, 0), (0, 255, 0)], effect="static", speed=12, brightness=255)
     )

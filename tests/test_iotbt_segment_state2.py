@@ -223,6 +223,7 @@ def test_static_colour_readback_undoes_grb_order(monkeypatch):
     monkeypatch.setattr(device_mod.time, "monotonic", lambda: now)
     adv_f65 = bytes.fromhex("80070865f0de4f6500ad220a010d")
     f65 = make_device(adv_f65, "IOTBTF65")
+    f65.set_iotbt_color_order_override("GRB")
     assert f65.iotbt_color_order == "GRB"
 
     # Wire hue 120 (3c 64 64) -> wire RGB (0, 255, 0) -> HA RGB (255, 0, 0)
@@ -245,6 +246,7 @@ def test_segment_advert_reads_static_colour_with_reverse_order(monkeypatch):
     monkeypatch.setattr(device_mod.time, "monotonic", lambda: now)
     adv_f65 = bytes.fromhex("80070865f0de4f6500ad220a010d")
     f65 = make_device(adv_f65, "IOTBTF65")
+    f65.set_iotbt_color_order_override("GRB")
     # V2 state bytes: power=0x23, mode=0x24 (static), fx=0x01, speed=0x32,
     # type=0xF0, hs=0x3C64 (hue 120, sat 100), val=0x32 (50%), cct=0, cctV=0,
     # plus 15 zero tail bytes to make 25 bytes total.
