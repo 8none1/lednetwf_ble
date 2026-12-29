@@ -440,10 +440,10 @@ E0 14 <mode> <icType> <points_hi> <points_lo> <segments> <wiringType>
 - **[asm]** `buildLEDSettingsCommand`, `command_protocol_lib/wifi&ble/common2.0_E0.dart:2241`.
 - The LED-count page sends mode `01`, icType `00`, wiringType `00`. This is what the integration sends. **[capture]** issue #83: `E0 14 01 00 00 3C 01 00` for 60 LEDs and 1 segment.
 - The IC-type page sends mode `00` with the IC index and a wiring type: `E0 14 00 <ic> <pH> <pL> <seg> <wiring>`. Both apps have this page **[asm]**. The IOTBT812 capture `E0 14 00 <1-4> 01 90 00 01`, once labelled "effect brightness", fits that layout (IC index 1-4, 400 LEDs, wiring 1 = `rgb`). That reading is **[inferred]** from the layout.
-- **`E1 0A 01 <ic> <wiring>`** is the IC-type preview, sent on each IC selection before the `E0 14` save **[asm]** `buildHEXIcTypeCmd`, `symphony_scene/builder.dart:9697` (Dazzle Bright; ZENGGE has the same builder). The last byte is the wiring type, the same `WiringType` value the `E0 14` save carries (settled, see the table below). Not sent by the integration. Products with the `ic_2811FIC` function (83, 86, 87, 88, 91, 94, 97, 100, 119, 121, 124, 170, 173-175, 179, 184, 188, 220, 222, 228) have this page **[json]**.
+- **`E1 0A 01 <ic> <wiring>`** is the IC-type preview, sent on each IC selection before the `E0 14` save **[asm]** `buildHEXIcTypeCmd`, `symphony_scene/builder.dart:9697` (Dazzle Bright; ZENGGE has the same builder). The last byte is the wiring type, the same `WiringType` value the `E0 14` save carries (settled, see the table below). Not sent by the integration. Which products show the page is **not** settled: no product in either shipped `ble_devices.json` declares the `ic_2811FIC` function that the app's `_IC2811FICConfig` generator looks for (0 hits in both apps **[json]**), and an earlier list of products here was drawn from that function and is withdrawn. What a given device offers comes from its `icList` profile attribute, see "IC type values" below.
 - A preview without a save does not persist **[device]** (issue #83).
 - The app's own upper limit for the count was not found. The options form accepts up to 1000.
-- This family has no colour-order byte. The IC index selects the order.
+- This family has no colour-order byte. The IC index selects the order, because each IC entry is a chip whose channel order is fixed in silicon. There is no separate order field to write. See "IC type values" below.
 
 ### Wiring type values
 
@@ -472,6 +472,72 @@ Nothing in either app reorders colour channels on the phone. Every read of the I
 the whole disassembly is inside the IC-type page, and the hue goes out of `E1 03` raw. A light whose red and
 green are exchanged has the wrong IC index written to it, and only the device can put that right.
 
+### IC type values
+
+The IC index of `E0 14` and `E1 0A` names a driver chip, not a colour order. The index-to-name table is
+bundled in both apps as `symphonyIC` in
+`packages/zg_app_builtin_assest/assets/js_bundle/60_surplife.js`, reached through
+`getSymphonyICList()` (the whole table) and `getSymphonyIC(icIndex)` (one lookup) **[json]**.
+
+The two app builds disagree. Surplife ships 30 entries, Dazzle Bright 37. Every index they share agrees
+except 22, which is `P9865E` in Surplife and `HSRGBWW` in Dazzle Bright, so an index must not be mapped to
+a name without saying which build the name came from.
+
+| Index | Surplife | Dazzle Bright | `wireType` |
+|---|---|---|---|
+| 1 | `{mc_universal}` | `{mc_universal}` | |
+| 2 | SM16703P | SM16703P | |
+| 3 | WS2812E | WS2812E | |
+| 4 | UC1903B | UC1903B | |
+| 5 | `{mc_universal}` RGBW | `{mc_universal}` RGBW | RGBW |
+| 6 | ASL14040 | ASL14040 | |
+| 7 | IC2811F | IC2811F | |
+| 8 | RGBW_TM1814 | RGBW_TM1814 | RGBW |
+| 9 | `{mc_universal}` RGBCW | `{mc_universal}` RGBCW | RGBCW |
+| 10 | MC-RZ 1.0 | MC-RZ 1.0 | |
+| 11 | PT2086 | PT2086 | |
+| 12 | MC-RZ 3.0-4CH(RGBW) | MC-RZ 3.0-4CH(RGBW) | |
+| 13 | P9866B | P9866B | |
+| 14 | MC-RZ 3.0-3CH(RGB) | MC-RZ 3.0-3CH(RGB) | |
+| 15 | AS1720(RGBW) | AS1720(RGBW) | RGBW |
+| 16 | SM16705P(RGBW) | SM16705P(RGBW) | RGBW |
+| 17 | P9873A(RGBW) | P9873A(RGBW) | RGBW |
+| 18 | R16F096A | R16F096A | |
+| 19 | P9865F | P9865F | |
+| 20 | UCS7604(RGBW) | UCS7604(RGBW) | RGBW |
+| 21 | WS2805(RGBCW) | WS2805(RGBCW) | RGBCW |
+| 22 | **P9865E** | **HSRGBWW** | |
+| 23 | WS2815B(RGBW) | WS2815B(RGBW) | RGBCW |
+| 24 | RGB_3939 | RGB_3939 | |
+| 25 | SM16714(RGBW) | SM16714(RGBW) | RGBCW |
+| 26 | WYRGBW | WYRGBW | |
+| 30 | GJRGBWC | GJRGBWC | |
+| 31 | XXRGBWC | XXRGBWC | |
+| 32 | SM16803PB | SM16803PB | |
+| 33 | MLSP03 | MLSP03 | |
+| 34-40 | - | 1369, 9866J, 9864T, HSRGBWC, WS2815F, SK6816, SM18105E | |
+
+Indices 27, 28 and 29 are in neither build. The `wireType` column is a field on the entry itself,
+`wireType: {name, invalidPid}`, naming the channel layout the chip implies and the products it may not be
+offered to (`invalidPid: [182, 183, 86, 103]` on every entry that has one). It carries the same meaning as
+the `WiringType` enum above and, again, no colour order.
+
+**The table is only the name lookup.** Which indices a given device offers is a per-device profile
+attribute, `icList`, value 4 of the 33-value `ZGExpandAttr` enum that also carries `cloudLib`,
+`supportPointSetting`, `supportColorCalibration` and `supportDeviceMicrophone` **[asm]**
+(`SymphonyControllerConfig.getAttrICList`,
+`magichome2_control_page/src/config/symphony/symphony_controller_config.dart`, reading through `getBean()`
+and failing with "Unsupport ic verison: "). Nothing in the bundled data says which entries product 173, or
+any other product, is shown. Only the device's own profile does, so that question can be answered from a
+phone and not from the decompile.
+
+For completeness: the five non-trivial channel orders `RBG`, `GRB`, `GBR`, `BRG` and `BGR` appear as
+strings in the Dazzle Bright constant pool exactly once each, consecutively at `pp+0x109ce0`, and only inside
+`ble_flash_controller_page/ble_flash_controller_send_page` under the label "排序通道" (sort channel),
+beside brightness algorithm, point count, overall speed and mic sensitivity **[asm]**. That is a factory
+flashing page for writing a controller's defaults, not a setting offered for a paired light, which is
+consistent with the paragraph above: a user cannot choose a channel order in either app.
+
 The device reports the values in its `EA 81` state: byte 16 is the IC chip type id, bytes 17-18 are the LED count, byte 23 is the segment count (1 when the frame is 23 bytes or shorter), byte 26 is the wiring type **[asm]** (`SymphonyDeviceInfo.formData`, Dazzle Bright `magichome2_control_page/src/bean/symphony_device_info.dart:1673-1924`). Byte 16 was read as the segment count until issue #160: on the #83 capture the IC id happened to be 1, while product 170 lamps report 5 and 52.
 
 ## Open items
@@ -484,3 +550,4 @@ The device reports the values in its `EA 81` state: byte 16 is the IC chip type 
 - Colour and white together ("Mixed light") on products 88 and 134.
 - Product 73: the vendor app's effect names, and whether the `E1 05` music modes the family is offered work on it (`music_data_v3` in the database suggests another command). Other products with stateProtocol `wifibleChristmasCC` may belong in `IOTBT_DUAL_COLOR_PRODUCT_IDS`; none is added without a device.
 - State from adverts: for BLE version 6 and above the advert carries the whole V2 state. The integration reads power only for `IOTBT` devices.
+- Whether `E0 14` mode `01` leaves the stored IC type and wiring type alone. The integration sends `E0 14 01 00 <pH> <pL> <seg> 00` on an LED-count save (`protocol.build_iotbt_segment_led_commit_command`), so if mode `01` does not mean "count only" it writes IC type 0 and wiring type `none` every time. Reading `EA 81` byte 16 before and after an LED-count change on one segment lamp would settle it.

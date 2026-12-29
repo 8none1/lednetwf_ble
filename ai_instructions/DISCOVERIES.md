@@ -4,6 +4,38 @@ This document tracks significant findings and corrections made during the revers
 
 ## Documentation Errors Found and Fixed
 
+### The IOTBT IC list is bundled, names only, and `ic_2811FIC` is in no product (PR #217 review)
+
+**Date**: 29 December 2026 (branch `docs/iotbt-ic-type-findings`)
+
+PR #217 proposed a host-side colour order for the segment family, on the premise that the IC type cannot be
+written. The command can be written: `protocol_docs/19` has carried `E0 14 <mode> <icType> <points16>
+<segments> <wiringType>` and the `E1 0A` preview since PR #208. Three things were wrong or missing in the
+documentation, and one claim of the PR's is confirmed.
+
+- **`ic_2811FIC` is declared by no product.** Doc 19 listed 20 products (83, 86, ..., 173-175, ...) as
+  having the IC page "**[json]**" on the strength of that function code. The code appears zero times in
+  either shipped `ble_devices.json`. The app's `_IC2811FICConfig` generator does look for it, so the code is
+  real, but nothing in the shipped data declares it. The list is withdrawn.
+- **The IC table is bundled, and it is names only.** `symphonyIC` in
+  `packages/zg_app_builtin_assest/assets/js_bundle/60_surplife.js` maps index to chip name: 30 entries in
+  Surplife, 37 in Dazzle Bright, agreeing everywhere they overlap except index 22 (`P9865E` against
+  `HSRGBWW`). No entry carries a colour order. Some carry `wireType: {name, invalidPid}`, which is the
+  channel layout of the `WiringType` enum, not an order.
+- **Which indices a device offers is not in the decompile.** `icList` is value 4 of the per-device
+  `ZGExpandAttr` enum that `SymphonyControllerConfig.getAttrICList` reads through `getBean()`. The bundle is
+  only the name lookup. So whether product 173's app offers an entry that suits a GRB strip can be answered
+  from a phone and not from the app's data.
+- **Confirmed: neither app reorders channels on the host.** The six order strings exist only in
+  `ble_flash_controller_send_page`, a factory flashing page. This is the positive evidence behind the
+  sentence PR #208 already put in doc 19, that a light with red and green exchanged has the wrong IC index
+  written to it.
+
+A fourth item is now an open question rather than a finding: the integration's LED-count save sends
+`E0 14 01 00 <pH> <pL> <seg> 00`, with IC type 0 and wiring type `none` in the fields. Doc 19 records that
+the app's LED-count page sends the same, so this matches the app, but whether mode `01` leaves the stored
+values alone has not been checked on a device.
+
 ### The dimmer brightness field is 0-127 below LED version 4 (issue #214)
 
 **Date**: 26 December 2026 (branch `fix/214-dimmer-brightness-scale`)
