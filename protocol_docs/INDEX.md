@@ -1,7 +1,7 @@
 # LEDnetWF BLE Protocol Documentation
 
-**Version**: 4.6
-**Updated**: 14 December 2026 (`WiringType` values decoded, doc 19)
+**Version**: 4.7
+**Updated**: 29 December 2026 (IOTBT IC type list and the `icList` profile attribute, PR #217 review)
 
 These documents describe the Bluetooth protocol of Zengge-platform LED lights as used by the `lednetwf_ble` integration. The protocol was worked out from captures of the vendor apps, from the decompiled apps (the old Zengge Java app, and the Flutter apps Surplife and Dazzle Bright), and from tests on real lights.
 
@@ -183,6 +183,7 @@ How to repeat the decompile: [SNIFFING_BLE_TRAFFIC.md](../SNIFFING_BLE_TRAFFIC.m
 
 | Date | Changes |
 |------|---------|
+| 29 Dec 2026 | v4.7 - The `symphonyIC` index-to-name table, bundled in both apps and differing at index 22; `icList` as a per-device `ZGExpandAttr`, so the offered IC entries are not in the decompile; the `ic_2811FIC` product list withdrawn. Doc 19. |
 | 14 Dec 2026 | v4.6 - The `wiringType` byte of `E0 14` and `E1 0A` decoded as the app's `WiringType` enum (channel layout, not a colour order). Doc 19. |
 | 9 Dec 2026 | v4.5 - Whole-picture paint `59` on the FillLight 0x1D and on 0xA3 / 0xA4 / 0xA7 / 0xA9, from the ZENGGE app, tested on a 0x1D and a 0xA3. Doc 06. |
 | 8 Dec 2026 | v4.4 - Segment paint `E1 0D` (single LEDs) from a capture on product 170; state mode `66`. Docs 19 and 08. |
