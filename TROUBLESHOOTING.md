@@ -96,6 +96,16 @@ Home Assistant could not open a Bluetooth connection.
 
 The LED settings do not match the hardware. Open **Configure** on the device and correct the LED count, chip type and colour order. See the [README](README.md#led-settings).
 
+**IOTBT segment lights have no colour order option.** If red shows as green on one of those, the lamp
+itself is converting the colour into the wrong channel order, and no Home Assistant setting can correct
+it. Open the light in the vendor app (Surplife, Magic Home or Zengge), find the **colour calibration**
+page in the device's settings, and run through it once. The app walks you through the channels one at a
+time and writes the result into the lamp, so the correction holds afterwards in Home Assistant as well.
+You can uninstall the app again once the lamp is right.
+
+If your lamp has no colour calibration page, please open an issue saying which light it is, and include
+the `ic_type_id` attribute from **Developer Tools > States**.
+
 ### Home Assistant shows an old state
 
 - With several Bluetooth proxies, update to 2.0.1-beta34 or later. Earlier releases could apply an old state that a proxy had remembered.

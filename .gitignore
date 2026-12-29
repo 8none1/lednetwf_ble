@@ -1,3 +1,6 @@
 *.pyc
 tools/venv
 lednetwf_ble.code-workspace
+
+# Release build output (the dist/lednetwf tree and zip built in .github/workflows/release.yml)
+dist/
