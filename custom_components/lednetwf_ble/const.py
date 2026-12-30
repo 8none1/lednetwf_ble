@@ -331,6 +331,23 @@ IOTBT_PROTOCOL_CHOICES: Final = (
     IOTBT_PROTOCOL_V3,
 )
 
+# Wiring type (channel layout) reported in byte 26 of a segment lamp's EA 81
+# frame and written by E0 14 / E1 0A. The app's WiringType enum, see
+# protocol_docs/19 "Wiring type values". This is the channel layout, not a
+# colour order: a lamp showing red as green is corrected with the vendor app's
+# colour calibration page, not here.
+IOTBT_WIRING_TYPE_NAMES: Final = {
+    0: "none",
+    1: "rgb",
+    2: "rgbw",
+    3: "rgbwBoth",
+    4: "rgbcw",
+    5: "rgbcwBoth",
+    6: "dimw",
+    7: "dimc",
+    8: "cct",
+}
+
 # Default values
 DEFAULT_DISCONNECT_DELAY: Final = 30  # seconds; 0 = stay connected (keep-alive)
 KEEPALIVE_RECONNECT_DELAY: Final = 2  # seconds after a drop before reconnecting

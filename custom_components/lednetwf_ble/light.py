@@ -470,9 +470,12 @@ class LEDNetWFLight(LightEntity):
             attrs["segments"] = self._device.segments
         if self._device.total_leds:
             attrs["total_leds"] = self._device.total_leds
-        # IOTBT segment family: IC chip type id from the state frame (diagnostic)
-        if getattr(self._device, "_ic_type_id", None) is not None:
-            attrs["ic_type_id"] = self._device._ic_type_id
+        # IOTBT segment family: IC chip type id and wiring type from the state
+        # frame (diagnostic; see protocol_docs/19)
+        if self._device.ic_type_id is not None:
+            attrs["ic_type_id"] = self._device.ic_type_id
+        if self._device.wiring_type is not None:
+            attrs["wiring_type"] = self._device.wiring_type
 
         # Ceiling lamps: which half is lit, so an automation can read it
         # back. Both stay absent until a state frame has been read.

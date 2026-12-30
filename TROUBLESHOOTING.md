@@ -49,7 +49,7 @@ Check that the file has these lines before you attach the file:
 
 ## Downloading diagnostics
 
-From 3.0.2-beta3, each light has a diagnostics file. The file holds the light's identity, settings, capabilities, last known state and last advertisement, so you can attach it to an issue alongside the debug log.
+From 3.0.2-beta3, each light has a diagnostics file. The file holds the light's identity, settings, capabilities, LED configuration (LED count, segments, chip type, colour order, and the IC type and wiring type an IOTBT segment lamp reports), last known state and last advertisement, so you can attach it to an issue alongside the debug log.
 
 1. Go to **Settings** > **Devices & services** > **LEDnetWF BLE**.
 2. Open the three-dot menu on the light and click **Download diagnostics**.
@@ -103,8 +103,8 @@ page in the device's settings, and run through it once. The app walks you throug
 time and writes the result into the lamp, so the correction holds afterwards in Home Assistant as well.
 You can uninstall the app again once the lamp is right.
 
-If your lamp has no colour calibration page, please open an issue saying which light it is, and include
-the `ic_type_id` attribute from **Developer Tools > States**.
+If your lamp has no colour calibration page, please open an issue saying which light it is and attach the
+diagnostics file, whose `led_config` block carries the IC type and wiring type the lamp reports.
 
 ### Home Assistant shows an old state
 

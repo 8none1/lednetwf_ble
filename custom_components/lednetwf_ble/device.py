@@ -235,6 +235,7 @@ class LEDNetWFDevice:
         self._segments: int | None = None
         # IOTBT segment family: IC chip type id from EA 81 byte 16 (read only)
         self._ic_type_id: int | None = None
+        self._wiring_type: int | None = None
         self._direction: int | None = None  # 0 = forward, 1 = reverse
         # Music points/segments from the A2-A9 00/01 63 reply (bytes 8/9)
         self._music_led_count: int | None = None
@@ -1340,6 +1341,29 @@ class LEDNetWFDevice:
         return self._color_order
 
     @property
+    def led_type(self) -> int | None:
+        """LED chip type as configured on the light (LedType), None if unknown."""
+        return self._led_type
+
+    @property
+    def ic_type_id(self) -> int | None:
+        """IOTBT segment family: IC chip type id from byte 16 of the EA 81 frame.
+
+        Names the driver chip the lamp thinks it is driving, see
+        protocol_docs/19 "IC type values". None until a state frame has arrived.
+        """
+        return self._ic_type_id
+
+    @property
+    def wiring_type(self) -> int | None:
+        """IOTBT segment family: wiring type from byte 26 of the EA 81 frame.
+
+        The channel layout (IOTBT_WIRING_TYPE_NAMES), not a colour order. None
+        until a state frame long enough to carry it has arrived.
+        """
+        return self._wiring_type
+
+    @property
     def bg_rgb_color(self) -> tuple[int, int, int] | None:
         """Return background RGB color."""
         return self._bg_rgb
@@ -1928,9 +1952,11 @@ class LEDNetWFDevice:
             self._ic_type_id = data[16] & 0xFF
             self._led_count = (data[17] << 8) | data[18]
             self._segments = (data[23] & 0xFF) if len(data) > 23 else 1
+            if len(data) > 26:
+                self._wiring_type = data[26] & 0xFF
             _LOGGER.debug(
-                "DeviceState2 LED config: segments=%d, leds_per_segment=%d, ic_type_id=%d",
-                self._segments, self._led_count, self._ic_type_id,
+                "DeviceState2 LED config: segments=%d, leds_per_segment=%d, ic_type_id=%d, wiring_type=%s",
+                self._segments, self._led_count, self._ic_type_id, self._wiring_type,
             )
 
         # Segment IOTBT devices also report their output mode, effect speed and
