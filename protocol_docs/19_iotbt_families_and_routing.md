@@ -1,6 +1,6 @@
 # IOTBT Command Families and Product Routing
 
-**Updated**: 14 December 2026 (`WiringType` values; product 73 dual colour 9 December)
+**Updated**: 31 December 2026 (the colour calibration frames `E0 15` / `E0 13` and their `EF 49` / `EF 4A` forms)
 
 This document is the reference for devices whose Bluetooth name starts with `IOTBT`. It covers how the vendor app picks a command family for a product, the four families the integration implements, the product ID sets in `const.py`, and the command layouts shared by those families.
 
@@ -440,7 +440,7 @@ E0 14 <mode> <icType> <points_hi> <points_lo> <segments> <wiringType>
 - **[asm]** `buildLEDSettingsCommand`, `command_protocol_lib/wifi&ble/common2.0_E0.dart:2241`.
 - The LED-count page sends mode `01`, icType `00`, wiringType `00`. This is what the integration sends. **[capture]** issue #83: `E0 14 01 00 00 3C 01 00` for 60 LEDs and 1 segment.
 - The IC-type page sends mode `00` with the IC index and a wiring type: `E0 14 00 <ic> <pH> <pL> <seg> <wiring>`. Both apps have this page **[asm]**. The IOTBT812 capture `E0 14 00 <1-4> 01 90 00 01`, once labelled "effect brightness", fits that layout (IC index 1-4, 400 LEDs, wiring 1 = `rgb`). That reading is **[inferred]** from the layout.
-- **`E1 0A 01 <ic> <wiring>`** is the IC-type preview, sent on each IC selection before the `E0 14` save **[asm]** `buildHEXIcTypeCmd`, `symphony_scene/builder.dart:9697` (Dazzle Bright; ZENGGE has the same builder). The last byte is the wiring type, the same `WiringType` value the `E0 14` save carries (settled, see the table below). Not sent by the integration. Which products show the page is **not** settled: no product in either shipped `ble_devices.json` declares the `ic_2811FIC` function that the app's `_IC2811FICConfig` generator looks for (0 hits in both apps **[json]**), and an earlier list of products here was drawn from that function and is withdrawn. What a given device offers comes from its `icList` profile attribute, see "IC type values" below.
+- **`E1 0A 01 <ic> <wiring>`** is the IC-type preview, sent on each IC selection before the `E0 14` save **[asm]** `buildHEXIcTypeCmd`, `symphony_scene/builder.dart:9697` (Dazzle Bright; ZENGGE has the same builder). That builder has two branches, like the calibration builders below: it takes an optional header list, and with a header it sends `EF 46 <header...> 01 <ic> <wiring>` instead **[asm]**. The last byte is the wiring type, the same `WiringType` value the `E0 14` save carries (settled, see the table below). Not sent by the integration. Which products show the page is **not** settled: no product in either shipped `ble_devices.json` declares the `ic_2811FIC` function that the app's `_IC2811FICConfig` generator looks for (0 hits in both apps **[json]**), and an earlier list of products here was drawn from that function and is withdrawn. What a given device offers comes from its `icList` profile attribute, see "IC type values" below.
 - A preview without a save does not persist **[device]** (issue #83).
 - The app's own upper limit for the count was not found. The options form accepts up to 1000.
 - This family has no colour-order byte. The IC index selects the order, because each IC entry is a chip whose channel order is fixed in silicon. There is no separate order field to write. See "IC type values" below.
@@ -563,11 +563,39 @@ The page walks the user through the channels one at a time: `_sendColor`, `_onNe
 `_onPrevious` and `_onComplete` in `color_calibration_page/effect.dart`, with `_queryChannelSwitchStatus`
 reading the lamp back through `HRSymphonyActionCreator.queryChannelStatus`.
 
-**The frame layout is not decoded.** The params classes keep no field names in the Dart snapshot
-(`field_7`, `field_1b`, `field_2b` and so on in `color_calibration/params.dart`), so the byte order has to
-come from tracing the builder or from an HCI capture of the page. The integration does not implement
-calibration: a user runs the page once in the vendor app and the lamp is right from then on, for Home
-Assistant as well.
+**The frame.** Both builders have two branches, chosen on an optional header list passed as the builder's
+last argument. With no header, or an empty one, the frame takes the older `E0` form; with a header, it
+takes the `EF` form, which carries the header bytes between the opcode and the payload **[asm]**
+`color_calibration/builder.dart:6` and `:676`:
+
+| Step | Builder | No header | With a header |
+|---|---|---|---|
+| Preview | `buildColorCalibrationPreview` | `E0 15 00 00 <r> <g> <b> <w> <c>` | `EF 49 <header...> <r> <g> <b> <w> <c>` |
+| Save | `buildColorCalibrationHEXCommand` | `E0 13 00 <i1> <i2> <i3> <i4> <i5>` | `EF 4A <header...> <i1> <i2> <i3> <i4> <i5>` |
+
+`E0 13` and `E0 15` are the two opcodes [05](05_basic_commands.md) lists as colour calibration and not
+implemented. Which devices take the `EF` branch is **not** settled: the header comes from the params
+object, and nothing in the page says which products supply one.
+
+**The preview payload** is one byte per channel in the enum's own order red, green, blue, warm white,
+cold white, `FF` for the channel being shown and `00` for the rest **[asm]**. The page's `_sendColor`
+maps the const list `[r, g, b, w, c, dim]` (`List<ChannelType>(6)` in the constant pool) through a closure
+that returns 255 on a match and 0 otherwise, then passes the first five. The preview is therefore a raw
+channel drive, which is how the page lights one channel at a time and asks what colour the user sees.
+
+**The save payload** is the user's answers: the 1-based channel index of each tile the user ticked, in the
+order ticked, built in `_onComplete` as `items.where(isChecked).map(ChannelTypeExt.value).toList()` and
+printed by the app under the name `_indexList` **[asm]**. `ChannelTypeExt.value`
+(`color_calibration_page/bean/tile_select_item.dart:6`) gives red 1, green 2, blue 3, warm white 4,
+cold white 5, and maps the `dim` channel to 4 as well. The save is a channel permutation written into the
+lamp, which is why it survives a power cycle and why the reported IC type does not change.
+
+Mesh devices take `buildSigMeshColorCalibration` with the same five values, chosen on an entity type of
+`SIG_M_D` **[asm]** `color_calibration/adapter/fish_redux.dart:120`.
+
+The params classes keep no field names in the Dart snapshot, so the mapping above comes from tracing the
+builders and the page rather than from the class. The integration does not implement calibration: a user
+runs the page once in the vendor app and the lamp is right from then on, for Home Assistant as well.
 
 Confirmed on hardware: a product 173 / firmware `0x22` lamp driving a GRB strip showed red as green while
 reporting IC type 1, `{mc_universal}`. One run of the app's colour calibration made the lamp render plain
@@ -585,7 +613,7 @@ double-swap a calibrated lamp.
 - Colour and white together ("Mixed light") on products 88 and 134.
 - Product 73: the vendor app's effect names, and whether the `E1 05` music modes the family is offered work on it (`music_data_v3` in the database suggests another command). Other products with stateProtocol `wifibleChristmasCC` may belong in `IOTBT_DUAL_COLOR_PRODUCT_IDS`; none is added without a device.
 - State from adverts: for BLE version 6 and above the advert carries the whole V2 state. The integration reads power only for `IOTBT` devices.
-- The colour calibration frame. `buildColorCalibrationHEXCommand` and its preview are named in the
-  decompile but the params fields are stripped, so the bytes are unknown. An HCI capture of the
-  calibration page, or a trace of the builder, would let the integration offer the correction itself.
+- Which devices take the `EF` branch of the colour calibration builders rather than the `E0 13` / `E0 15`
+  branch. The frames themselves are decoded above; what supplies the header list is not. One HCI capture of
+  the calibration page would settle it, and would also confirm the index order the save carries.
 - Whether `E0 14` mode `01` leaves the stored IC type and wiring type alone. The integration sends `E0 14 01 00 <pH> <pL> <seg> 00` on an LED-count save (`protocol.build_iotbt_segment_led_commit_command`), so if mode `01` does not mean "count only" it writes IC type 0 and wiring type `none` every time. Reading `EA 81` byte 16 before and after an LED-count change on one segment lamp would settle it.

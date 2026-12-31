@@ -210,7 +210,7 @@ Products 0xA4 and 0xA6 have `switch_led_v2`, `colour_data_v2`, `temp_value_v2` a
 |---|---|---|
 | Very old power | `11 1A 1B <F0 on, 0F off> cks` | From the old Java app |
 
-Not implemented in the integration: power-on behaviour (`E0 0B`), countdown, timers and clock sync (`10 14 ...`), twinkle (`3A`), colour calibration (`E0 13` / `E0 15`).
+Not implemented in the integration: power-on behaviour (`E0 0B`), countdown, timers and clock sync (`10 14 ...`), twinkle (`3A`), colour calibration (`E0 13` save / `E0 15` preview, decoded in [19](19_iotbt_families_and_routing.md#colour-calibration)).
 
 ---
 

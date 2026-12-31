@@ -4,6 +4,39 @@ This document tracks significant findings and corrections made during the revers
 
 ## Documentation Errors Found and Fixed
 
+### A command builder can hold two opcodes, so its first list literal is not the frame
+
+**Date**: 31 December 2026 (branch `docs/colour-calibration-frames`)
+
+While decoding the colour calibration frames I mapped every `build*` function in the Dazzle Bright
+decompile by extracting the first list literal of each, read the bytes off as tagged Smis (byte = value
+>> 1) and concluded that `buildHEXIcTypeCmd` emits `EF 46`, so doc 19's `E1 0A` citation had to be wrong.
+It is not wrong. The method was.
+
+Many builders in `magichome2_send_command` branch on an optional header list passed as the last argument,
+and each branch has its own list literal:
+
+- header null or empty: the older `E0` / `E1` frame
+- header supplied: an `EF` frame carrying the header between the opcode and the payload
+
+`buildHEXIcTypeCmd` holds both `E1 0A 01 <ic> <wiring>` and `EF 46 <header...> 01 <ic> <wiring>`
+(`symphony_scene/builder.dart:9697`). The calibration builders hold `E0 15` / `EF 49` and `E0 13` / `EF 4A`
+(`color_calibration/builder.dart:6` and `:676`). Taking the first literal finds only one of the two, and
+which one it finds depends on how the compiler laid out the branches.
+
+Two consequences for anyone reading these builders:
+
+- **Read to the end of the function, not to the first literal.** Look for a second `AllocateArray` after a
+  `b` past the first `AllocateGrowableArray`, and for the merge point where both branches continue into the
+  shared tail (in `buildHEXIcTypeCmd` the shared tail is what appends the wiring byte, so neither branch's
+  literal contains it).
+- **The `0xEF` family is a second generation, not a replacement.** The same builder emits the old frame or
+  the new one for the same user action, so an `EF` opcode found in the asm does not mean the old opcode is
+  dead.
+
+The doc was right; it was incomplete. Doc 19 now records the second branch of `buildHEXIcTypeCmd` and the
+full calibration layouts.
+
 ### The IOTBT IC list is bundled, names only, and `ic_2811FIC` is in no product (PR #217 review)
 
 **Date**: 29 December 2026 (branch `docs/iotbt-ic-type-findings`)
