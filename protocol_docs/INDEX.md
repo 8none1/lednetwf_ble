@@ -1,7 +1,7 @@
 # LEDnetWF BLE Protocol Documentation
 
-**Version**: 4.8
-**Updated**: 29 December 2026 (the vendor app's colour calibration page, the device-side fix for swapped channels on a segment lamp)
+**Version**: 4.9
+**Updated**: 31 December 2026 (the colour calibration frames decoded: `E0 15` preview, `E0 13` save, and their `EF` forms)
 
 These documents describe the Bluetooth protocol of Zengge-platform LED lights as used by the `lednetwf_ble` integration. The protocol was worked out from captures of the vendor apps, from the decompiled apps (the old Zengge Java app, and the Flutter apps Surplife and Dazzle Bright), and from tests on real lights.
 
@@ -183,6 +183,7 @@ How to repeat the decompile: [SNIFFING_BLE_TRAFFIC.md](../SNIFFING_BLE_TRAFFIC.m
 
 | Date | Changes |
 |------|---------|
+| 31 Dec 2026 | v4.9 - The colour calibration frames decoded from the builders: preview `E0 15 00 00 <r> <g> <b> <w> <c>` driving one channel at a time, save `E0 13 00 <i1>..<i5>` carrying the channel permutation the user ticked, and the `EF 49` / `EF 4A` forms the same builders send when a header list is supplied. Command builders in this app can hold two opcodes, one per branch. Docs 19 and 05. |
 | 29 Dec 2026 | v4.8 - The vendor app's colour calibration page and its three builders, the device-side fix for a segment lamp with swapped red and green; confirmed on a product 173 / fw `0x22` lamp. The frame is not decoded. Doc 19. |
 | 29 Dec 2026 | v4.7 - The `symphonyIC` index-to-name table, bundled in both apps and differing at index 22; `icList` as a per-device `ZGExpandAttr`, so the offered IC entries are not in the decompile; the `ic_2811FIC` product list withdrawn. Doc 19. |
 | 14 Dec 2026 | v4.6 - The `wiringType` byte of `E0 14` and `E1 0A` decoded as the app's `WiringType` enum (channel layout, not a colour order). Doc 19. |
